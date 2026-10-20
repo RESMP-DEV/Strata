@@ -32,6 +32,8 @@ struct KvTierSessionConfig {
     uint64_t block_bytes = 0;
     uint64_t max_groups = 0;    ///< how many groups the store's directory may hold; 0 refuses every write
     std::vector<KvBlockRun> runs;
+    bool async_io = false;         ///< opt-in Phase C; synchronous publication/read remains the default
+    uint32_t async_workers = 1;    ///< one serialized worker per coordinator
 };
 
 /// The graph-split proof. A CUDA graph cannot perform host-side file I/O or update a host cache from a CPU
@@ -65,6 +67,9 @@ public:
 
     /// Is the cold tier enabled?
     static bool enabled();
+
+    /// Is the session using the opt-in asynchronous I/O path? False is the synchronous fallback.
+    static bool async_io_enabled();
 
     /// The coordinator for a layer, or null when the tier is off. The coordinator is created on first use, so a
     /// layer that never runs costs nothing.

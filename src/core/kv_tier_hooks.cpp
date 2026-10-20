@@ -141,6 +141,8 @@ bool kv_tier_append(int32_t layer, const QsaState& st, const ModelGeometry& g, i
             return false;
         if (!coordinator->complete(layer, (int32_t) block, error)) return false;
     }
+    // A queued put is not a durable put. This host boundary consumes every completion before reporting success.
+    if (KvTierSession::async_io_enabled() && !coordinator->flush(error)) return false;
     return true;
 }
 
@@ -173,6 +175,7 @@ bool kv_tier_commit(int32_t layer, const QsaState& st, const ModelGeometry& g, i
             if (!coordinator->complete(layer, block_index, error)) return false;
         }
     }
+    if (KvTierSession::async_io_enabled() && !coordinator->flush(error)) return false;
     return true;
 }
 
@@ -202,6 +205,14 @@ bool kv_tier_resolve(int32_t layer, const QsaState& st, const ModelGeometry& g, 
     g_batch_stats.groups += batch.size();
     g_batch_stats.requested += batch.requested();
     ++g_batch_stats.foreground;
+
+    if (KvTierSession::async_io_enabled()) {
+        // The graph has already ended and the selection is host-visible. Submit the misses as one background
+        // batch, then consume every explicit completion before this host readiness phase reports success.
+        if (!coordinator->submit_read(batch, error)) return false;
+        if (!coordinator->wait_read(batch, error)) return false;
+        return true;
+    }
 
     for (const KvReadItem& item : batch.items()) {
         if (!coordinator->read(layer, item.group, error)) return false;

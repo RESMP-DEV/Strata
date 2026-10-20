@@ -22,6 +22,8 @@
 
 namespace strata::core {
 
+class KvReadBatch;
+
 /// One immutable group of K/V blocks. `epoch` changes on a rewind or a conversation reset; a new epoch never
 /// reinterprets the bytes of an older one, so a stale key can never be served as current data.
 struct KvBlockKey {
@@ -137,9 +139,13 @@ struct KvTierCounters {
     uint64_t published_groups = 0;
     uint64_t checksum_errors = 0;
     uint64_t readiness_waits = 0;
-    uint64_t async_reads_submitted = 0;
-    uint64_t async_writes_submitted = 0;
-    uint64_t async_cancellations = 0;
+    uint64_t async_reads_submitted = 0;   ///< the background reads the coordinator queued
+    uint64_t async_reads_completed = 0;  ///< the background reads that succeeded
+    uint64_t async_read_failures = 0;    ///< the background reads the store refused
+    uint64_t async_writes_submitted = 0;  ///< the background group puts the coordinator queued
+    uint64_t async_writes_completed = 0; ///< the background group puts that succeeded
+    uint64_t async_write_failures = 0;   ///< the background group puts the store refused
+    uint64_t async_cancellations = 0;    ///< the background operations that were canceled
 };
 
 /// The explicit lifecycle of one background store operation. The store ABI has no hard cancel, so a running
@@ -160,12 +166,20 @@ struct KvAsyncCompletion {
 };
 
 /// One entry of the coordinator's L1: the pinned host slot that holds one group's bytes.
+///
+/// The slot is EXPLICITLY OWNED while a background operation uses it. A slot with an in-flight read holds no
+/// readable bytes yet, so it is not a hit, not evictable, and not consumable: the foreground may only read a
+/// group after its completion says so. The tail serial makes the release of the tail pin exact: a group that was
+/// re-opened after its put was queued keeps its pin.
 struct KvL1Slot {
     int32_t group = -1;
     int32_t layer = -1;
     uint32_t epoch = 0;
-    uint64_t stamp = 0;    ///< the CLOCK reference stamp
-    uint32_t pins = 0;     ///< the open tail is pinned and never evicted
+    uint64_t stamp = 0;      ///< the CLOCK reference stamp
+    uint32_t pins = 0;       ///< the open tail is pinned and never evicted
+    uint32_t put_pins = 0;   ///< a queued background put holds the slot until the store has the group
+    bool in_flight = false;  ///< a background read owns the slot and its bytes are not readable yet
+    uint64_t tail_serial = 0;  ///< which tail pin this slot holds, so a release cannot free a newer tail
 };
 
 /// The coordinator for one session, stage, and slot.
@@ -226,8 +240,9 @@ public:
     /// hands the block over and the coordinator is what serializes, checksums, and publishes it.
     bool write_block(int32_t layer, int32_t block, const void* data, uint64_t bytes, std::string& error);
 
-    /// Is the group free of pending background I/O, so a host consumer or writer may use its bytes?
-    bool group_io_ready(int32_t layer, int32_t group) const;
+    /// Is the group's bytes readable right now? A group with a background read in flight is NOT ready: its slot
+    /// holds the previous content, and a consumer that read it would consume another group's bytes.
+    bool group_ready(int32_t layer, int32_t group) const;
 
     /// Read a block's bytes back out of L1, for the resolve step that fills the VRAM slot.
     bool read_block(int32_t layer, int32_t block, void* dst, uint64_t bytes, std::string& error);
@@ -240,47 +255,49 @@ public:
     /// group is ready, so the resolver never waits on a missing slot.
     bool read(int32_t layer, int32_t group, std::string& error);
 
-    /// Submit the missing groups in a foreground batch. A duplicate group maps to one operation and no second
-    /// store read. Every missing group owns a reserved L1 slot until its completion is consumed.
-    bool submit_read(const KvReadBatch& batch, std::string& error);
+    /// Submit the missing groups of a batch as background reads. A group already in L1 is a hit and is not
+    /// submitted; a group named twice in the batch maps to ONE operation and one store read. Every submitted
+    /// group owns an L1 slot until its completion is consumed, so the bytes of a group nobody waited for are
+    /// never mistaken for a readable group.
+    ///
+    /// The call does not block on the store: the reads run on the coordinator's own worker. A caller that wants
+    /// the synchronous behavior keeps calling `read`.
+    bool submit_read(KvReadBatch& batch, std::string& error);
 
-    /// Consume one explicit read: wait until it succeeds, fails, or is canceled. A failed or canceled read
-    /// releases its slot and does not expose bytes. A group already in L1 succeeds without touching the store.
+    /// Wait for one background read. The call returns only when the read succeeded, failed, or was canceled, so
+    /// the caller knows the group's bytes are ready or that they will never be. A group that was already in L1
+    /// succeeds without touching the store.
     bool wait_read(uint64_t operation, int32_t layer, int32_t group, std::string& error);
 
-    /// Consume every operation in the batch, even after a failure, so a foreground resolver never leaves I/O
-    /// running behind it. The first error is reported.
+    /// Wait for every operation of a batch, even after one of them failed, so a foreground resolver never leaves
+    /// I/O running behind it. The first error is the one reported.
     bool wait_read(const KvReadBatch& batch, std::string& error);
 
-    /// Cancel a read cooperatively: queued work never runs; running work is discarded when the store returns.
-    bool cancel_read(uint64_t operation, std::string& error);
+    /// Cancel a background operation. A queued operation never runs; a running one may finish inside the store
+    /// and is then discarded. A canceled read never exposes bytes, and its slot is released.
+    bool cancel(uint64_t operation, std::string& error);
 
-    /// Poll an operation without blocking.
+    /// The explicit completion of one operation. The state is polled, never assumed.
     bool completion(uint64_t operation, KvAsyncCompletion& state) const;
 
-    /// Wait for one background operation. Failure and cancellation are explicit errors.
-    bool wait(uint64_t operation, std::string& error);
+    /// The number of operations that are queued or running. A foreground path that must not leave I/O running
+    /// behind it can check this instead of guessing.
+    size_t pending_operations() const;
 
-    /// Submit the missing groups in a foreground batch. A duplicate group maps to one operation and no second
-    /// store read. Every missing group owns a reserved L1 slot until its completion is consumed.
-    bool submit_read(const KvReadBatch& batch, std::string& error);
+    /// Wait for every background operation to finish. A failure is reported, and every operation is still
+    /// consumed, so a flush never leaves I/O running behind it.
+    bool flush(std::string& error);
 
-    /// Consume one explicit read: wait until it succeeds, fails, or is canceled. A failed or canceled read
-    /// releases its slot and does not expose bytes. A group already in L1 succeeds without touching the store.
-    bool wait_read(uint64_t operation, int32_t layer, int32_t group, std::string& error);
+    /// The most recent background publication. Zero when nothing was published in the background. The caller
+    /// waits on it with `wait_publication` to learn whether the store has the group.
+    uint64_t last_publication() const;
 
-    /// Consume every operation in the batch, even after a failure, so a foreground resolver never leaves I/O
-    /// running behind it. The first error is reported.
-    bool wait_read(const KvReadBatch& batch, std::string& error);
+    /// Wait for one background publication. A failed publication is an error, and the group is NOT in the store.
+    bool wait_publication(uint64_t operation, std::string& error);
 
-    /// Cancel a read cooperatively: queued work never runs; running work is discarded when the store returns.
-    bool cancel_read(uint64_t operation, std::string& error);
-
-    /// Poll an operation without blocking.
-    bool completion(uint64_t operation, KvAsyncCompletion& state) const;
-
-    /// Wait for one background operation. Failure and cancellation are explicit errors.
-    bool wait(uint64_t operation, std::string& error);
+    /// The counters under the coordinator's lock. The reference `counters()` is the fast path for a caller that
+    /// owns the coordinator; this one is the snapshot a background thread may race with.
+    KvTierCounters counters_snapshot() const;
 
     /// Where a group's bytes are right now.
     KvTier tier_of(int32_t layer, int32_t group) const;
@@ -316,13 +333,13 @@ private:
     bool store_group(int32_t layer, int32_t group, std::string& error);
     bool submit_group(int32_t layer, int32_t group, std::string& error);
     void worker_loop();
-    void finish_operation_locked(uint64_t operation, KvAsyncState state, std::string error);
+    void finish_operation(uint64_t operation, KvAsyncState state, std::string error);
     KvBlockKey operation_key(int32_t layer, int32_t group) const;
     bool has_pending_io_locked() const;
     uint64_t pending_read_locked(int32_t layer, int32_t group) const;
     uint64_t pending_put_locked(int32_t layer, int32_t group) const;
-    void clear_slot_locked(int32_t slot);
-    bool drain_async_completions(std::string& error);
+    bool release_read_slot_locked(uint64_t operation);
+    void clear_slot(int32_t slot);
     void touch(int32_t slot);
     uint64_t group_checksum(int32_t layer, int32_t group) const;
     uint64_t block_bytes() const;
@@ -372,9 +389,16 @@ private:
     bool async_enabled_ = false;
     bool shutdown_ = false;
     uint64_t next_operation_ = 1;
+    uint64_t tail_serial_ = 0;      ///< the serial of the newest tail pin, so a release frees the right one
+    uint64_t last_publication_ = 0; ///< the newest background put
     std::deque<std::shared_ptr<AsyncJob>> queue_;
     std::map<uint64_t, AsyncRecord> operations_;
+    /// The coordinator's state lock. Every access to the slots, the completion flags, the published keys, and
+    /// the counters takes it, because the background worker touches the same state.
     mutable std::mutex io_mutex_;
+    /// The store's lock. The store ABI has no thread-safety promise, so exactly one thread is inside a store
+    /// call at a time: the foreground's synchronous path and the background worker never overlap on the file.
+    mutable std::mutex store_mutex_;
     std::condition_variable io_ready_;
     std::thread worker_;
 };

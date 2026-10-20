@@ -284,6 +284,8 @@ add_library(strata_kv_tier STATIC src/core/kv_coordinator.cpp src/core/kv_tier_s
                                 src/core/kv_file_store.cpp src/core/kv_tier_hooks.cpp src/core/kv_read_batch.cpp
                                 src/core/kv_mooncake_store.cpp src/core/kv_placement.cpp)
 target_include_directories(strata_kv_tier PUBLIC include)
+find_package(Threads REQUIRED)
+target_link_libraries(strata_kv_tier PUBLIC Threads::Threads)
 
 if(STRATA_BUILD_TESTS)
   add_executable(batch_telemetry_test src/core/batch_telemetry_test.cpp)
@@ -309,6 +311,11 @@ if(STRATA_BUILD_TESTS)
   add_executable(kv_read_batch_test src/core/kv_read_batch_test.cpp)
   target_link_libraries(kv_read_batch_test PRIVATE strata_kv_tier)
   add_test(NAME kv_read_batch_test COMMAND kv_read_batch_test)
+  # Phase C's explicit background operations: cancellation, failure, duplicates, partial completion, and
+  # foreground consumption only after readiness.
+  add_executable(kv_async_io_test src/core/kv_async_io_test.cpp)
+  target_link_libraries(kv_async_io_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_async_io_test COMMAND kv_async_io_test)
   # the L3 shared store's contract: opaque payloads, Strata-owned keys, the epoch, the quota, and the refusal
   add_executable(kv_mooncake_store_test src/core/kv_mooncake_store_test.cpp)
   target_link_libraries(kv_mooncake_store_test PRIVATE strata_kv_tier)

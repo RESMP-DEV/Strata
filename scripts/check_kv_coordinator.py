@@ -33,6 +33,7 @@ def main() -> int:
             "kv_file_store_test",
             "kv_tier_graph_test",
             "kv_read_batch_test",
+            "kv_async_io_test",
             "kv_mooncake_store_test",
             "kv_placement_test",
             "kv_failure_injection_test",
@@ -43,7 +44,8 @@ def main() -> int:
             str(BUILD),
             "-R",
             "^(kv_coordinator_test|kv_tier_session_test|kv_file_store_test|kv_tier_graph_test"
-            "|kv_read_batch_test|kv_mooncake_store_test|kv_placement_test|kv_failure_injection_test)$",
+            "|kv_read_batch_test|kv_async_io_test|kv_mooncake_store_test|kv_placement_test"
+            "|kv_failure_injection_test)$",
             "--output-on-failure",
         ],
     )
@@ -61,7 +63,7 @@ def quick_commands() -> tuple[str, ...]:
     return (
         "cmake --build build/kv-coordinator-check --target kv_coordinator_test"
         " kv_tier_session_test kv_file_store_test kv_tier_graph_test kv_read_batch_test"
-        " kv_mooncake_store_test kv_placement_test kv_failure_injection_test",
+        " kv_async_io_test kv_mooncake_store_test kv_placement_test kv_failure_injection_test",
         "python3 scripts/check_kv_coordinator.py",
     )
 

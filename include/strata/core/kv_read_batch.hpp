@@ -44,6 +44,8 @@ public:
 
     /// The groups in the batch, in the order they were added.
     const std::vector<KvReadItem>& items() const { return items_; }
+    /// The groups when a coordinator must attach explicit completions. The caller still owns the batch.
+    std::vector<KvReadItem>& mutable_items() { return items_; }
 
     /// How many groups the batch holds.
     size_t size() const { return items_.size(); }

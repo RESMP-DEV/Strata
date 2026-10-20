@@ -70,6 +70,11 @@ bool KvTierSession::enabled() {
     return instance().enabled_;
 }
 
+bool KvTierSession::async_io_enabled() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return instance().enabled_ && instance().config_.async_io;
+}
+
 KvTierCoordinator* KvTierSession::coordinator_for(int32_t layer) {
     KvTierSession& session = instance();
     // One coordinator per LAYER: the layers have different stores and different geometry identities, so a layer
@@ -88,6 +93,8 @@ KvTierCoordinator* KvTierSession::coordinator_for(int32_t layer) {
     options.blocks_per_group = session.config_.blocks_per_group;
     options.block_bytes = session.config_.block_bytes;
     options.runs = session.config_.runs;
+    options.async_io = session.config_.async_io;
+    options.async_workers = session.config_.async_workers;
     session.coordinators_.push_back(std::make_unique<KvTierCoordinator>(
         KvCoordinatorScope{session.config_.session_id, 0, 0}, options, &session.store_));
     return session.coordinators_.back().get();
