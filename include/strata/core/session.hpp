@@ -382,6 +382,10 @@ struct SessionLoopScratch {
 bool session_loop(const ModelGeometry& g, int64_t pos, int32_t pos_base, SessionState& s, SessionGraphs& gr,
                   PoolFn pool, HitFn hits, void* user, bool overlap, void* stream, std::string& err,
                   float* dump_layers = nullptr, SessionLoopScratch* scratch = nullptr);
+bool session_token(const WeightTable& tables, const ModelGeometry& g, int64_t pos, int32_t pos_base,
+                   SessionState& s, const float* parts, void* stream, bool sync_every_layer,
+                   std::string& err, PoolFn pool = nullptr, void* pool_user = nullptr,
+                   SessionLoopScratch* scratch = nullptr);
 
 // ================================ plan v0.3 P3: THE WHOLE TOKEN AS ONE GRAPH ================================
 //

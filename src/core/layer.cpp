@@ -1,6 +1,7 @@
 
 // src/core/layer.cpp - the GDN layer, composed.  See the header for the operation order and its traps.
 #include "strata/core/layer.hpp"
+#include "strata/core/kv_disk.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/kernels/bf16_bits.hpp"
 #include "strata/kernels/bf16_gemv.hpp"
@@ -39,6 +40,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <filesystem>
 #include <vector>
 namespace strata::core {
 namespace { bool g_shared_early = true; bool g_fused_gr = false; bool g_fast_attn = true; bool g_publish_kernel = true; bool g_fused_gdn = true; bool g_fast_select = true; }
@@ -526,6 +528,7 @@ struct ElasticPool {
     int64_t n_slots = 0, page_size = 0;
 };
 std::vector<std::unique_ptr<ElasticPool>> g_pools;
+std::vector<std::unique_ptr<KvDiskPager>> g_kv_disk_pagers;
 
 int64_t pool_chunks(const ElasticPool& p, size_t a, int64_t slots) {
     const uint64_t G = strata::core::vmm_granularity();
@@ -687,7 +690,7 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
 }
 
 uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, QsaState& st,
-                        const QsaState* share_rope, int64_t ring_cells) {
+                        const QsaState* share_rope, int64_t ring_cells, int64_t layer_ordinal) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
     const int64_t pages = p.pages;
@@ -798,9 +801,24 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.host_step[strata::kernels::kStepCount] = 0;
     // KV streaming: the authoritative K/V of every cell, pinned and device-mapped, in the identity layout
     st.host = strata::kernels::KvHostPools{};
+    const bool cold_disk = qsa_kv_disk_enabled() && p.mode == 1;
+    if (cold_disk && (!st.kv_int8 || st.kv_q4 || st.kv_hybrid)) {
+        std::fprintf(stderr, "strata: KV disk cache v1 supports streamed INT8 K/V only\n");
+        return 0;
+    }
+    if (cold_disk && layer_ordinal < 0) {
+        std::fprintf(stderr, "strata: KV disk cache requires a main-layer ordinal\n");
+        return 0;
+    }
+    if (cold_disk && qsa_kv_disk_host_blocks() < 64) {
+        std::fprintf(stderr, "strata: KV disk cache needs at least 64 host blocks per layer (two groups)\n");
+        return 0;
+    }
     if (p.mode != 0) {
-        const uint64_t hrows = (uint64_t) pages * s.n_head_kv * s.page_size;
-        const uint64_t bytes = (uint64_t) pages * strata::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
+        const uint64_t block_bytes = strata::kernels::kv_block_bytes(s, qsa_kv_format(st));
+        const int64_t host_pages = cold_disk ? std::min<int64_t>(qsa_kv_disk_host_blocks(), pages) : pages;
+        const uint64_t hrows = (uint64_t) host_pages * s.n_head_kv * s.page_size;
+        const uint64_t bytes = (uint64_t) host_pages * block_bytes + 4 * 256;
         uint8_t* h = nullptr;
         uint8_t* d = nullptr;
         if (cudaHostAlloc((void**) &h, bytes, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess ||
@@ -813,6 +831,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             return 0;
         }
         g_kv_host_bytes += bytes;
+        st.disk_host_base = h;
         Cursor hc{d};
         if (st.kv_hybrid) {
             st.host.k_q = hc.take<int8_t>(hrows * s.head_dim);
@@ -829,6 +848,30 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         } else {
             st.host.k_pool = hc.take<uint16_t>(hrows * s.head_dim);
             st.host.v_pool = hc.take<uint16_t>(hrows * s.head_dim);
+        }
+        if (cold_disk) {
+            const uint64_t rows_per_block = (uint64_t) s.n_head_kv * s.page_size;
+            const uint64_t codes = rows_per_block * s.head_dim;
+            const uint64_t scales = rows_per_block * (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2;
+            char leaf[32];
+            std::snprintf(leaf, sizeof(leaf), "qsa-layer-%02lld.bin", (long long) layer_ordinal);
+            const std::filesystem::path file = std::filesystem::path(qsa_kv_disk_path()) / leaf;
+            auto pager = std::make_unique<KvDiskPager>(file.string(), pages, host_pages,
+                                                       std::vector<uint64_t>{codes, codes, scales, scales});
+            std::string error;
+            if (!pager->reset(error)) {
+                std::fprintf(stderr, "strata: %s\n", error.c_str());
+                return 0;
+            }
+            if (cudaMalloc(&st.host_table, (size_t) pages * 4) != cudaSuccess) {
+                std::fprintf(stderr, "strata: KV disk cache: cannot allocate the host block table\n");
+                return 0;
+            }
+            const std::vector<int32_t> table((size_t) pages, -1);
+            cudaMemcpy(st.host_table, table.data(), table.size() * 4, cudaMemcpyHostToDevice);
+            st.host.host_table = st.host_table;
+            st.disk = pager.get();
+            g_kv_disk_pagers.push_back(std::move(pager));
         }
     }
     // THE ROPE TABLE IS BUILT ON THE HOST IN FLOAT64 and uploaded once, because the reference computes its
@@ -889,6 +932,17 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * 4, cs);
     cudaMemsetAsync(st.idx_pooled, 0, (size_t) st.idx_pooled_rows * s.idx_dim * 4, cs);
+    cudaMemsetAsync(st.idx_block_pos, 0, 4, cs);
+    if (st.disk != nullptr) {
+        cudaStreamSynchronize(cs);
+        std::string error;
+        if (!st.disk->reset(error)) {
+            std::fprintf(stderr, "strata: %s\n", error.c_str());
+            std::exit(1);
+        }
+        const std::vector<int32_t> table((size_t) st.n_pages, -1);
+        cudaMemcpy(st.host_table, table.data(), table.size() * 4, cudaMemcpyHostToDevice);
+    }
 }
 
 strata::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
@@ -1018,6 +1072,79 @@ void stage_timing_report(int64_t n_layers) {
     std::fprintf(stderr, "  QSA: %d layers, %.3f ms total, %.4f ms/layer\n", nq, qsa, nq ? qsa / nq : 0.0);
 }
 
+namespace {
+
+std::vector<KvDiskRun> disk_runs(const QsaState& st, const ModelGeometry& g) {
+    const QsaShapes s = qsa_shapes(g);
+    const uint64_t rows = (uint64_t) s.n_head_kv * s.page_size;
+    const uint64_t codes = rows * s.head_dim;
+    const uint64_t scales = rows * (s.head_dim / strata::kernels::KV_Q8_GROUP) * 2;
+    uint8_t* base = st.disk_host_base;
+    return {{base, codes}, {base + codes, codes}, {base + 2 * codes, scales},
+            {base + 2 * codes + scales, scales}};
+}
+
+bool set_host_map(const QsaState& st, int64_t block, std::string& err) {
+    const int32_t slot = st.disk->slot_for(block);
+    if (slot < 0) {
+        err = "KV disk: block has no host-cache slot";
+        return false;
+    }
+    if (cudaMemcpy(st.host_table + block, &slot, 4, cudaMemcpyHostToDevice) != cudaSuccess) {
+        err = "KV disk: host block-table upload failed";
+        return false;
+    }
+    return true;
+}
+
+bool disk_begin_token(const QsaState& st, const ModelGeometry& g, int64_t pos, void* stream, std::string& err) {
+    cudaStreamCaptureStatus status = cudaStreamCaptureStatusNone;
+    if (cudaStreamIsCapturing((cudaStream_t) stream, &status) != cudaSuccess ||
+        status != cudaStreamCaptureStatusNone) {
+        err = "KV disk cache v1 requires --no-capture (selection must page between graph launches)";
+        return false;
+    }
+    const QsaShapes s = qsa_shapes(g);
+    const int64_t block = pos / s.page_size;
+    const int64_t slot = st.disk->writable(block, disk_runs(st, g), err);
+    if (slot < 0) return false;
+    return set_host_map(st, block, err);
+}
+
+bool disk_prefetch(const QsaState& st, const ModelGeometry& g, const int32_t* ids, int64_t max_ids,
+                   void* stream, std::string& err) {
+    const int64_t width = st.host_step[(size_t) strata::kernels::kStepWidth];
+    if (width < 0 || width > max_ids) {
+        err = "KV disk: selected-cell width is outside its capacity";
+        return false;
+    }
+    std::vector<int32_t> selected((size_t) width);
+    if (cudaMemcpyAsync(selected.data(), ids, selected.size() * 4, cudaMemcpyDeviceToHost,
+                        (cudaStream_t) stream) != cudaSuccess ||
+        cudaStreamSynchronize((cudaStream_t) stream) != cudaSuccess) {
+        err = "KV disk: selected-cell download failed";
+        return false;
+    }
+    const QsaShapes s = qsa_shapes(g);
+    int64_t previous_block = -1;
+    for (int32_t cell : selected) {
+        const int64_t block = cell / s.page_size;
+        if (block == previous_block) continue;
+        previous_block = block;
+        if (st.disk->ensure(block, disk_runs(st, g), err) < 0) return false;
+        if (!set_host_map(st, block, err)) return false;
+    }
+    return true;
+}
+
+bool disk_finish_token(const QsaState& st, const ModelGeometry& g, int64_t pos, std::string& err) {
+    const QsaShapes s = qsa_shapes(g);
+    if ((pos + 1) % s.page_size != 0) return true;
+    return st.disk->publish(pos / s.page_size, disk_runs(st, g), err);
+}
+
+}  // namespace
+
 // Declared here because `qsa_layer` is defined above `block_layer_pre`, where the body lives.  The dump buffer
 // is a plain host pointer and the copy is a graph node of whichever layer's capture is running, so the helper
 // needs nothing from the layer it is called for beyond its index.
@@ -1065,6 +1192,7 @@ if (!w_attnk->native_data || !w_attnv->native_data || !w_attnq->native_data) {
         } else
         if (cudaMemcpyAsync(st.step, st.host_step, qsa_step_bytes(), cudaMemcpyHostToDevice,                            (cudaStream_t) stream) != cudaSuccess ||            cudaMemcpyAsync(st.pos_dev, st.host_pos, (size_t) g.n_head * 4, cudaMemcpyHostToDevice,                            (cudaStream_t) stream) != cudaSuccess) {            err = "qsa_layer: the step-state upload failed";            return false;        }    }
 // ---- 3. the indexer's RAW key: appended before any norm, pooled later once per block
+if (st.disk != nullptr && !disk_begin_token(st, g, pos, stream, err)) return false;
 project_bf16(x, b.x_bf16, (const uint16_t*) w_idxk->data, b.idx_raw, g.n_embd, g.idx_key_dim, false, stream);
 // ---- 4. K and V, in Q8_K, then norm and rotate K only
 SForm f_k, f_v, f_o, f_q;    if (!sform_of(*w_attnk, f_k, v.name("attn_k.weight"), err)) return false;    if (!sform_of(*w_attnv, f_v, v.name("attn_v.weight"), err)) return false;    if (!sform_of(*w_attno, f_o, v.name("attn_output.weight"), err)) return false;    if (!sform_of(*w_attnq, f_q, v.name("attn_q.weight"), err)) return false;    Planes p_k, p_v, p_o, p_q;    if (!plane_ptrs(*w_attnk, v.name("attn_k.weight"), p_k, err)) return false;    if (!plane_ptrs(*w_attnv, v.name("attn_v.weight"), p_v, err)) return false;    if (!plane_ptrs(*w_attno, v.name("attn_output.weight"), p_o, err)) return false;    if (!plane_ptrs(*w_attnq, v.name("attn_q.weight"), p_q, err)) return false;
@@ -1131,6 +1259,9 @@ int64_t max_blocks = (st.max_cells / s.idx_block) + 2;
     qsa_index_step(st.idx_pooled, b.q_idx, nullptr, s, st.step, max_blocks, b.cell_scores, stream);    topk_512_step(b.cell_scores, s, cap, st.step, b.ids, stream);
     }
     // KV streaming: every block the selection names is made resident before anything reads it
+    if (st.disk != nullptr &&
+        (!disk_prefetch(st, g, b.ids, cap, stream, err) || !disk_finish_token(st, g, pos, err)))
+        return false;
     qsa_kv_resolve(st, g, b.ids, st.step, 1, cap, stream);
     if (st.kv_rot) strata::kernels::fwht256_inplace_cuda(b.qcur, g.n_head, stream);   // <Hq, Hk> = <q, k>
     if (g_fast_attn && !native_flash_attn_short && dump == nullptr) {

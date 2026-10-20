@@ -26,6 +26,7 @@ constexpr int RT = 1024;   // the resolve block
 struct Runs {
     const uint8_t* src[4];
     uint8_t* dst[4];
+    const int32_t* host_table;
     int len[4];
     int n;
 };
@@ -33,6 +34,7 @@ struct Runs {
 Runs runs_of(const QsaAttnPools& slots, const KvHostPools& host, int fmt, const QsaShapes& s) {
     const int rows = (int) (s.n_head_kv * s.page_size);
     Runs r{};
+    r.host_table = host.host_table;
     if (fmt == kKvHybrid) {   // K8V4: int8 K codes, their scales, rotated q4_0 V
         const int codes = rows * (int) s.head_dim, scales = rows * (int) (s.head_dim / KV_Q8_GROUP) * 2;
         const int v = rows * (int) kv_q4_bytes_per_head((int) s.head_dim);
@@ -168,7 +170,9 @@ __global__ void __launch_bounds__(RT) resolve_kernel(KvStreamMap m, const int32_
 __global__ void copy_kernel(KvStreamMap m, Runs r) {
     const int need = m.ctl[2];
     for (int k = blockIdx.x; k < need; k += gridDim.x) {
-        const long long b = m.miss_block[k], sl = m.miss_slot[k];
+        const long long logical = m.miss_block[k], sl = m.miss_slot[k];
+        const long long b = r.host_table ? r.host_table[logical] : logical;
+        if (b < 0) continue;
         for (int a = 0; a < r.n; ++a) {
             const uint4* src = reinterpret_cast<const uint4*>(r.src[a] + b * r.len[a]);
             uint4* dst = reinterpret_cast<uint4*>(r.dst[a] + sl * r.len[a]);

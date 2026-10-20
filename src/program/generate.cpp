@@ -31,6 +31,7 @@
 #include "strata/core/on_device.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/core/layer.hpp"
+#include "strata/core/kv_disk.hpp"
 #include "strata/core/layout.hpp"
 #include "strata/core/session.hpp"
 #include "strata/core/weights.hpp"
@@ -378,6 +379,8 @@ struct Options {
     bool ple_sync_submit = false;      ///< A/B arm: submit reads on the token thread, no I/O worker
     std::string kv = "fp16";           ///< plan v0.3 P7: KV storage, fp16 (default) or int8 (half the VRAM)
     int64_t kv_resident = 0;           ///< KV streaming: resident cells per QSA layer (0: all in VRAM)
+    std::string kv_disk;               ///< opt-in cold KV directory (v1: streamed INT8, no capture, prefill 0)
+    int64_t kv_disk_host_blocks = 8192; ///< bounded host-cache 4-cell blocks per QSA layer
     bool kv_grow = false;              ///< the elastic K/V (--kv-grow, STRATA_KV_GROW=1; kvg_ensure)
     std::string dump_residual;
     /// The head input, `bb.mixed`.  It exists so the head can be SPLIT: steps 1-4 (the per-stream norm, the two
@@ -674,6 +677,13 @@ void usage() {
                  "  --kv-resident N      KV streaming: keep N cells of each QSA layer in VRAM (min 20480) and the\n"
                  "                       whole K/V in pinned RAM; the freed VRAM goes to expert slots. 0 (default):\n"
                  "                       all of it in VRAM. A context of N cells or fewer is not streamed\n"
+                 "  --kv-disk DIR        experimental cold KV tier: immutable 32-block groups on SSD/Optane with\n"
+                 "                       a bounded pinned-RAM cache, page-in inside the attention resolve. v1 needs\n"
+                 "                       --kv int8, --kv-resident N and --kv-disk-host-blocks N (min 64); the MTP\n"
+                 "                       drafter ring, --batch, --peer-device, --layer-split and --kv-grow are refused\n"
+                 "                       with it\n"
+                 "  --kv-disk-host-blocks N\n"
+                 "                       bounded 4-cell host-cache blocks per QSA layer (default 8192; min 64)\n"
                  "  --kv-grow            the K/V takes VRAM only for the cells the requests reach and the expert\n"
                  "                       cache holds the rest, giving slots back as the context grows (one GPU, with\n"
                  "                       --expert-profile; STRATA_KV_GROW=1/0 also). Default: the whole --max-context\n"
@@ -1686,6 +1696,8 @@ int main(int argc, char** argv) {
         else if (a == "--ple-sync-submit") o.ple_sync_submit = true;
         else if (a == "--kv") o.kv = next("--kv");
         else if (a == "--kv-resident") o.kv_resident = std::atoll(next("--kv-resident"));
+        else if (a == "--kv-disk") o.kv_disk = next("--kv-disk");
+        else if (a == "--kv-disk-host-blocks") o.kv_disk_host_blocks = std::atoll(next("--kv-disk-host-blocks"));
         else if (a == "--kv-grow") o.kv_grow = true;
         else if (a == "--no-kv-grow") o.kv_grow = false;
         else if (a == "--stream-token") o.stream_token = true;
@@ -2186,6 +2198,28 @@ int main(int argc, char** argv) {
         return 2;
     }
     strata::core::qsa_set_kv_resident(o.kv_resident);
+    if (!o.kv_disk.empty()) {
+        // The MTP ring state is created from a DIFFERENT global KV format than the main layers: under --kv
+        // k8v4 the drafter is created plain INT8 (mtp.cpp), and `kv_plan` picks the ring only when
+        // `g_kv_resident > 0` at that moment. So the check is made after the drafter's creation would set
+        // the format, at the point where `o.mtp` is already resolved and the intent is unambiguous.
+        const bool kv_disk_mtp = !o.mtp.empty() || o.spec >= 2 || o.suffix_draft > 0 || o.lookup_chain > 0;
+        if (o.kv != "int8" || o.kv_resident <= 0 || o.kv_disk_host_blocks < 64 || !o.layer_split.empty() ||
+            std::any_of(o.expert_cache_remote.begin(), o.expert_cache_remote.end(),
+                        [](int n) { return n > 0; }) ||
+            o.batch > 0 || o.peer_device >= 0 || o.kv_grow || kv_disk_mtp) {
+            std::fprintf(stderr, "strata generate: --kv-disk v1 needs --kv int8, a positive --kv-resident and\n"
+                                 "--kv-disk-host-blocks >= 64; the MTP ring (--mtp/--spec/--lookup-chain),\n"
+                                 "--batch, --peer-device, a layer split, the helper expert caches and\n"
+                                 "--kv-grow are refused with it\n");
+            return 2;
+        }
+        strata::core::qsa_set_kv_disk(o.kv_disk, o.kv_disk_host_blocks);
+        std::fprintf(stderr,
+                     "strata generate: experimental KV disk tier: %lld 4-cell host blocks per QSA layer, groups of\n"
+                     "32 blocks (33 x 4 KiB in INT8); initial correctness path is synchronous and uncaptured\n",
+                     (long long) o.kv_disk_host_blocks);
+    }
     // Prompt lookup (the suffix drafter, on by default): the MTP keeps its --spec windows and a lookup window may be
     // up to 2 tokens longer; the draft policy (strata/spec/draft_policy.hpp) takes one only where it pays. Code
     // edits +6-11%, ordinary text unchanged (bench/results/2026-09-27-spec). --suffix-draft 0 turns it off.
@@ -2582,6 +2616,13 @@ int main(int argc, char** argv) {
     }
     strata::core::NativeEmbed native_embed;
     if (native_pack) {
+        if (strata::core::qsa_kv_disk_enabled()) {
+            std::fprintf(stderr,
+                         "strata generate: --kv-disk with a native (IQ) pack: that pack runs its experts "
+                         "natively and its decode path needs --spec T (the MTP ring), and v1 refuses the "
+                         "ring; use a canonical (Q2_0) pack for the cold tier\n");
+            return 2;
+        }
         if (o.native_preset.empty() || o.spec < 2 || o.keep_canonical ||
             (o.prefill_chunk <= 0 && o.tokens.size() > 1)) {
             std::fprintf(stderr, "strata generate: %s is a native (IQ) pack: it needs --native SHARD1, --spec T (T >= 2) "
@@ -5134,7 +5175,7 @@ int main(int argc, char** argv) {
     // routed experts is not a slow measurement of this model, it is a measurement of a different model.
     //
     // Refusing is the fix.  `--no-pool` is the explicit way to say "I want the GPU-only floor".
-    if (o.no_capture && !o.no_pool) {
+    if (o.no_capture && !o.no_pool && o.kv_disk.empty()) {
         std::fprintf(stderr,
                      "strata generate: --no-capture runs `session_token`, which has NO CPU expert pool hook, so "
                      "the routed experts would silently contribute nothing. Pass --no-pool as well if the "
@@ -8741,6 +8782,10 @@ int main(int argc, char** argv) {
                 if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
                 if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
                 if (o.prompt_cache <= 0) { refuse("session files need --prompt-cache > 0"); continue; }
+                if (strata::core::qsa_kv_disk_enabled()) {
+                    refuse("session files do not support the experimental KV disk tier in v1");
+                    continue;
+                }
                 if (!ver.wait_commit(err)) {
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
@@ -11313,7 +11358,7 @@ int main(int argc, char** argv) {
         err.clear();
         if (o.no_capture) {
             if (!strata::core::session_token(wt, g, pos, /*pos_base=*/0, ss, d_parts, main_cs,
-                                             o.sync_every_layer, err)) {
+                                             o.sync_every_layer, err, pool_fn, pool_user, &loop_scratch)) {
                 std::fprintf(stderr, "strata generate: session_token: %s\n", err.c_str());
                 return 1;
             }

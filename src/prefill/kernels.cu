@@ -1697,8 +1697,12 @@ __global__ void kv_append_kernel(const float* __restrict__ K, const float* __res
         if (threadIdx.x == 0) (is_v ? v_scale : k_scale)[row * 4 + g] = sb;
     }
     if (host.k_q != nullptr) {
-        (is_v ? host.v_q : host.k_q)[row_id * 256 + d] = (int8_t) q;
-        if (threadIdx.x == 0) (is_v ? host.v_scale : host.k_scale)[row_id * 4 + g] = sb;
+        const int64_t host_page = host.host_table ? host.host_table[pos / page_size] : pos / page_size;
+        if (host_page >= 0) {
+            const int64_t host_row = ((host_page * 2 + kvh) * page_size + pos % page_size) * 256 + d;
+            (is_v ? host.v_q : host.k_q)[host_row] = (int8_t) q;
+            if (threadIdx.x == 0) (is_v ? host.v_scale : host.k_scale)[host_row / 64] = sb;
+        }
     }
     if (stage.k_q != nullptr) {
         (is_v ? stage.v_q : stage.k_q)[row_id * 256 + d] = (int8_t) q;

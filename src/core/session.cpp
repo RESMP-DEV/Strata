@@ -113,7 +113,8 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
     // attention read null host pointers at the first request ("illegal memory access"), so the session fails here
     for (int64_t j = 0; j < s.qsa_alloc; ++j)
         if (qsa_state_init(g, max_cells, qp + (j == 0 ? 0 : first + (uint64_t) (j - 1) * rest),
-                           s.qsa_states[s.qsa_ord0 + j], j == 0 ? nullptr : &s.qsa_states[s.qsa_ord0]) == 0)
+                           s.qsa_states[s.qsa_ord0 + j], j == 0 ? nullptr : &s.qsa_states[s.qsa_ord0], 0,
+                           s.qsa_ord0 + j) == 0)
             return 0;
     qsa_buffers_init(g, max_cells, s.qsa_buf_arena, s.qsa_bufs);
 
@@ -787,8 +788,19 @@ bool session_loop(const ModelGeometry& g, int64_t pos, int32_t pos_base, Session
 
 bool session_token(const WeightTable& tables, const ModelGeometry& g, int64_t pos, int32_t pos_base,
                    SessionState& s, const float* parts, void* stream, bool sync_every_layer,
-                   std::string& err) {
+                   std::string& err, PoolFn pool, void* pool_user, SessionLoopScratch* scratch) {
     cudaStream_t cs = (cudaStream_t) stream;
+    const size_t parts_bytes = (size_t) s.k * g.n_embd * 4;
+    SessionLoopScratch local;
+    if (pool != nullptr && scratch == nullptr) {
+        if (!local.init(parts_bytes, err)) return false;
+        scratch = &local;
+    }
+    struct LocalFree {
+        SessionLoopScratch* p;
+        ~LocalFree() { if (p != nullptr) p->free(); }
+    } local_free{scratch == &local ? &local : nullptr};
+    if (pool != nullptr) doorbell_reset(*s.db);
     int64_t qsa_index = 0;
     int64_t gdn_index = 0;
 
@@ -802,13 +814,29 @@ bool session_token(const WeightTable& tables, const ModelGeometry& g, int64_t po
             ++gdn_index;
         }
 
+        QsaState& qst = is_qsa_layer(g, l) ? s.qsa_states[qsa_index] : s.qsa_states[0];
         err.clear();
-        const bool ok = is_qsa_layer(g, l)
-            ? block_layer(tables, g, l, pos, pos_base, s.gdn, s.qsa_states[qsa_index], s.qsa_bufs, s.moe, s.k,
-                          s.block, parts, stream, err, nullptr, s.ple.ready() ? &s.ple : nullptr)
-            : block_layer(tables, g, l, pos, pos_base, s.gdn, s.qsa_states[0], s.qsa_bufs, s.moe, s.k,
-                          s.block, parts, stream, err, nullptr, s.ple.ready() ? &s.ple : nullptr);
-        if (!ok) {
+        if (!block_layer_pre(tables, g, l, pos, pos_base, s.gdn, qst, s.qsa_bufs, s.moe, s.k,
+                             s.block, stream, err, pool ? s.db : nullptr,
+                             s.ple.ready() ? &s.ple : nullptr)) {
+            err = "layer " + std::to_string(l) + ": " + err;
+            return false;
+        }
+        const float* layer_parts = parts;
+        if (pool != nullptr) {
+            if (cudaStreamSynchronize(cs) != cudaSuccess) {
+                err = "layer " + std::to_string(l) + ": uncaptured pool prelude failed";
+                return false;
+            }
+            pool(pool_user, s.db->h_x_f, s.db->h_ids, s.db->h_weights, g.n_embd, s.k, scratch->y_miss);
+            if (cudaMemcpyAsync(const_cast<float*>(parts), scratch->y_miss, parts_bytes,
+                                cudaMemcpyHostToDevice, cs) != cudaSuccess) {
+                err = "layer " + std::to_string(l) + ": uncaptured pool upload failed";
+                return false;
+            }
+            layer_parts = parts;
+        }
+        if (!block_layer_post(tables, g, l, s.k, s.moe, s.block, layer_parts, stream, err)) {
             err = "layer " + std::to_string(l) + ": " + err;
             return false;
         }
