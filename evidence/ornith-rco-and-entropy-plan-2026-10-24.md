@@ -316,3 +316,53 @@ engineering step.
    is retrieval training, not LLM fine-tuning. A new training harness using
    `fake_quantize_mxfp4` with LoRA on the Qwen3.5 MoE architecture is the
    primary engineering gap.
+
+## Activations, attention, and sequence length
+
+Ornith has 40 layers: 10 full-attention (every fourth) and 30 gated DeltaNet
+linear-attention layers. The linear-attention layers maintain O(1) state per
+token, not O(n) KV. Only the 10 full-attention layers allocate KV cache.
+
+At 2,048-token training sequences (the QAT target):
+
+- KV cache, 10 full-attention layers: 10 x 2048 x 2 heads x 256 dim x 2
+  (K+V) x 2 bytes = 40 MiB.
+- Hidden activations with gradient checkpointing: approximately 8 MiB per
+  checkpoint boundary, 40 boundaries = 320 MiB.
+- MoE intermediate per layer: 8 experts x 512 x 2048 tokens x 2 bytes = 16
+  MiB, but only 6 active experts at a time with checkpointing.
+- Total activation budget: under 2 GiB at 2,048 tokens.
+
+At 8,192 tokens the full-attention KV grows linearly to 160 MiB, still
+manageable. The linear-attention state does not grow. This architecture is
+specifically designed for long-context efficiency; activations are not the
+bottleneck. The 4-bit MXFP4 weights at approximately 13 GiB dominate.
+
+## Corpus inventory: substantially more data available
+
+The previous 6.5 MB corpus was only the B550-held agentic coding text. The
+Mac has:
+
+| Source | Size | Content |
+| :--- | ---: | :--- |
+| PTQ calibration corpus (RESMP-DEV) | 15.3 MB | Full calibration + kernelbench + protected |
+| Local calibration files | 10.2 MB | v3/v5 dedup, Kimi agentic, kernelbench agentic |
+| Heldout agentic coding | 14 MB | Separate from training |
+| Codex CLI MultiTeacher Traces | 760 MB cached | 64,964 coding agent records |
+| Total text corpus (conservative) | **25.5 MB** | Deduplicated across sources |
+
+The PTQ corpus and local calibration files have overlap (the local
+`kimi_kernelbench_agentic_dedup` at 7.5 MB matches the PTQ corpus's
+`full_calibration_corpus` at 7.2 MB). The Codex MultiTeacher traces at 760 MB
+are the largest untapped source and are specifically agentic coding.
+
+Next step is merging these sources with cross-corpus deduplication, then
+tokenizing for Ornith's tokenizer (248,320 vocab, different from Flint's
+150,144).
+
+## B550 kernel build
+
+Docker is available on B550 with CUDA tune environments. A
+`pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel` container was launched to
+build `causal-conv1d` against the matching CUDA version, but the build was
+still running when this was recorded.
