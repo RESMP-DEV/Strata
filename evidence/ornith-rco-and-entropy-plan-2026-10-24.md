@@ -366,3 +366,54 @@ Docker is available on B550 with CUDA tune environments. A
 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel` container was launched to
 build `causal-conv1d` against the matching CUDA version, but the build was
 still running when this was recorded.
+
+## Docker CUDA fix and kernel build
+
+Installed the NVIDIA Container Toolkit on B550 from the official repository,
+configured Docker's `nvidia` runtime, and verified GPU passthrough in the
+`pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel` container. Both 3090 Ti GPUs
+and CUDA 12.4 are visible inside the container.
+
+**`flash-linear-attention` 0.6.0 installed successfully in the container.**
+This is the critical optimized kernel for the 30 gated DeltaNet layers.
+`causal-conv1d` has a PyTorch ABI mismatch in the prebuilt wheel but the
+reference implementation is a smaller cost than the linear-attention
+kernels, so this is acceptable.
+
+The training environment should run inside this Docker container rather than
+the host venv, since the container has the correct CUDA-PyTorch pairing.
+
+## Full corpus inventory
+
+Discovered substantially more data than the 6.5 MB B550 text:
+
+- `RESMP-DEV/ptq-calibration-corpus` (55 MB, public): 7.2 MB full corpus,
+  5.4 MB kernelbench, 440 KB protected, plus heldout and tokenizers.
+- `RESMP-DEV/Codex-CLI-MultiTeacher-Traces` (760 MB cached): 64,964
+  agentic coding records, the largest untapped source.
+- Local calibration files (10.2 MB): overlap heavily with the PTQ corpus.
+- Heldout agentic coding (14 MB): separate evaluation data.
+
+A first merge with 8-gram cross-source dedup produced only 201 unique chunks
+from 3,342 source chunks, because two source pairs are identical files and
+code shares many 8-grams. The n-gram window needs to be widened to 13-grams
+or replaced with exact-match dedup for code. The Codex MultiTeacher traces
+at 760 MB remain the largest expansion opportunity.
+
+## Summary of this session's state
+
+Available on this machine:
+- Full 67 GiB Ornith BF16 model.
+- 52 GiB 192-expert pruned model on B550.
+- 55 MB PTQ calibration corpus.
+- 760 MB Codex MultiTeacher coding traces.
+- 10 MB local calibration files.
+- 14 MB heldout agentic coding.
+- Docker container with CUDA 12.4, PyTorch 2.6, flash-linear-attention.
+- Entropy gate implemented and tested in MLX-LM.
+- `fake_quantize_mxfp4` verified with correct gradients.
+
+Primary gaps:
+- Training harness for Qwen3.5 MoE with LoRA + MXFP4 QAT.
+- Corpus dedup needs refinement (13-gram or exact-match for code).
+- Codex MultiTeacher traces need extraction and formatting.
