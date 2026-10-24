@@ -2759,3 +2759,24 @@ The artifact is sealed at
 `RecursiveSI-Flint-40B-A2.5B-RCO-224-MIXED-MLX-GPTQ-MXFP4` with 21 verified
 files. The resident `dev.resmp.flint224-mxfp4` service was repointed to it and
 passed health, completion, streaming, top-20 logprob, and burst checks.
+
+### 2026-10-24 — Inference comparison and KV-cache reuse limits
+
+The three artifacts were benchmarked through the same resident service on the
+four serving profiles that matter for the deployment: single agentic turn,
+four-agent fan-out, long-context comprehension, and two parallel long-context
+agents. The 224-expert variants save about 2.3 GB and run 9 to 10 percent
+faster single-stream than the 256-expert model; the mixed and sliced artifacts
+are equivalent in speed and memory, so the mixed artifact stays the serving
+default on quality.
+
+The MLX-LM prefix cache was then probed live. Exact repeats and strict
+extensions reuse KV and cut a 2.4 second prefill to 0.33 to 0.41 seconds, but
+a shared 2,900-token prefix with a different final suffix gets zero reuse.
+The cause is concrete: `RotatingKVCache.is_trimmable()` returns false once a
+sliding layer passes 513 tokens, so the whole 49-layer Flint cache becomes
+non-trimmable on any realistic prompt and the trim-based reuse path is
+disabled. Separately, every cache hit deep-copies the cache instead of sharing
+pages. Restoring divergent-prefix reuse is worth roughly 2.0 seconds, or 87
+percent of prefill, on the dominant agentic pattern. Evidence:
+`evidence/flint-rco224-inference-and-cache-2026-10-24.md`.
