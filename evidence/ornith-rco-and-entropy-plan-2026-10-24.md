@@ -1,0 +1,132 @@
+# Ornith-1.5-35B-A3B RCO and entropy-gated reasoning plan
+
+## Model profile
+
+`ornith-ai/Ornith-1.5-35B-A3B`, MIT license, revision
+`10fbf86fed7ecee4a061f8b499a618f46001cac1`. Architecture `qwen3_5_moe`, a
+mixture-of-experts reasoning model with `<think>...</think>` blocks.
+
+- 35B total parameters, about 3B active per token, 67 GiB in BF16.
+- 256 routed experts, top-8 routing, 40 decoder layers.
+- 10 full-attention layers at every fourth position (3, 7, 11, ..., 39).
+- 30 linear-attention (gated DeltaNet) layers between them.
+- Hidden size 2048, MoE intermediate 512, shared expert intermediate 512.
+- 16 attention heads, 2 KV heads, head dimension 256.
+- Linear attention: 32 value heads, 16 key heads, 128-dim each.
+- Max context 262,144 tokens.
+
+## Part 1: RCO expert pruning
+
+### What transfers from Flint
+
+The Flint RCO pipeline has: exact quantized leave-one-out mask search under
+deployed routing, expert-ID map materialization, BF16 checkpoint
+materialization, GPTQ calibration, and MLX injection. The conceptual pipeline
+transfers directly, but the model adapter must change.
+
+### What is new for Ornith
+
+1. **Architecture adapter.** Ornith uses `qwen3_5_moe`, not `flint`. The
+   Strata repository has a `materialize_pruned_qwen4exp.py` from earlier
+   Qwen MoE work, but Qwen3.5 MoE differs from Qwen4-Exp in its mixed
+   linear-attention and full-attention layers, attention output gating, and
+   the gated DeltaNet state. A new Torch adapter is needed that mirrors the
+   routing semantics (sigmoid, top-8, normalization) and handles both layer
+   types.
+
+2. **Top-8 routing.** Flint uses top-6. With 8 active experts per token, the
+   pruning search must simulate promoting the 9th expert when one of the
+   top-8 is removed, not the 7th as in Flint.
+
+3. **Linear-attention layers.** The 30 gated DeltaNet layers carry recurrent
+   state in addition to KV. The leave-one-out search must run the full model
+   forward so the state propagation is correct; it cannot shortcut through
+   only the attention outputs.
+
+4. **Expert budget.** Flint's validated cut is 32 of 256 experts (224 kept,
+   12.5 percent). Ornith activates 8 of 256 (3.1 percent), so the marginal
+   cost per removed expert is higher relative to active count. A 224-expert
+   budget is the starting point, but the wider acceptance band should
+   include 240 and 232 because the active fraction is lower.
+
+5. **Calibration corpus.** The model is agentic-coding focused. The existing
+   agentic-coding token set is the natural calibration corpus, but Ornith's
+   tokenizer is different and the corpus must be re-tokenized.
+
+### Execution plan
+
+1. Download the 67 GiB BF16 checkpoint to the Mac (staging) and B550
+   (calibration).
+2. Write the Qwen3.5 MoE Torch adapter with routing capture, mirroring
+   `flint_torch.py`.
+3. Run the exact quantized leave-one-out mask search under QDQ MXFP4
+   weights on B550, with top-8 promotion semantics.
+4. Materialize the pruned BF16 checkpoint.
+5. Run GPTQ calibration to MXFP4 on the pruned model.
+6. Build the MLX artifact. MLX-LM does not currently list a
+   `qwen3_5_moe` adapter, so the model file must be added to our fork.
+
+## Part 2: Shannon entropy reasoning repair
+
+### Concept
+
+The model produces `<think>...</think>` chains before answering. Entropy
+gating measures the Shannon entropy of the next-token distribution during
+reasoning and uses it to decide whether to continue or terminate the chain.
+High entropy near the `</think>` boundary signals the model is ready to
+commit; sustained high entropy earlier signals it is wandering and should be
+redirected.
+
+### Design
+
+1. **Entropy probe.** At each generated token, compute
+   `H = -sum p_i log p_i` over the top-k logits. Normalize by `log(vocab)`
+   to `[0,1]`.
+
+2. **Gating policy.** Three states:
+   - **Reasoning productive**: entropy is moderate, the model is exploring.
+     Continue generating.
+   - **Reasoning converged**: entropy drops below a threshold (the model is
+     confident) near the end of the think block. Emit `</think>` and
+     transition to answer.
+   - **Reasoning wandering**: entropy stays high for a sustained window.
+     Inject a redirect token or truncate and restart the think block.
+
+3. **Integration point.** In MLX-LM's `stream_generate`, after sampling each
+   token during the reasoning phase, compute entropy and apply the policy.
+   This is a server-side feature, not a model-weight change, so it applies
+   to any reasoning model.
+
+4. **Calibration.** The entropy thresholds need tuning on a held-out
+   reasoning corpus. Start with:
+   - Convergence threshold: normalized entropy below 0.15 for 3 consecutive
+     tokens triggers `</think>` injection.
+   - Wandering threshold: normalized entropy above 0.75 for 20 consecutive
+     tokens triggers redirection.
+
+5. **Measured benefit.** Track tokens-to-answer and answer quality with and
+   without gating on the agentic holdout. The goal is fewer wasted reasoning
+   tokens at equal or better quality.
+
+## Serving integration
+
+Both features become options in the MLX-LM server:
+
+- `--expert-mask <path>` loads a pruning mask and reduces the expert bank at
+  load time.
+- `--entropy-gate` enables the reasoning gate with configurable thresholds.
+
+The existing `flint_mlx_server.py` wrapper already passes through
+mlx_lm.server arguments, so both flags integrate without a new wrapper.
+
+## Prerequisites
+
+1. Download Ornith-1.5-35B-A3B (67 GiB) — about 30 minutes at 35 MiB/s.
+2. Add `qwen3_5_moe` model support to our MLX-LM fork (the architecture is
+   not in upstream MLX-LM as of this date).
+3. Write the Torch adapter for calibration on B550.
+4. B550 must be reachable; ZeroTier is currently down but LAN works.
+
+Non-claims: this is a plan, not a completed implementation. The entropy
+thresholds are initial guesses requiring calibration. No download or training
+has run.
