@@ -2818,3 +2818,21 @@ without training. An MLX port therefore needs QADD-style distillation toward
 the frozen decoder's representations before any two-pathway serving or SSD
 streaming is worth building. Evidence:
 `evidence/disaggregated-prefill-study-2026-10-24.md`.
+
+### 2026-10-24 — Prefill methodology: architecture-matched BF16 prefill
+
+Per-layer divergence localization shows the full-256 to mixed-224 handoff gap
+enters exactly at layer 2, the first routed layer, at 0.062 relative L2 and
+accumulates to roughly 0.31. A per-channel affine correction on the MoE output
+barely helps because the divergence is token-dependent: different expert banks
+produce different outputs per token.
+
+The pruned BF16-224 checkpoint was therefore captured layer-streamed on B550,
+one decoder layer resident at a time, saving post-RoPE pre-expansion KV that
+matches the MLX cache layout. Injecting that KV into the mixed-224 decoder
+gives +0.009038 nats mean handoff drift, a 21x reduction versus the +0.190231
+from the mismatched full-256 prefiller, and statistically indistinguishable
+from zero on 8 windows. The prefill methodology is architecture-matched
+high-precision prefill with layer streaming, and the already-materialized
+BF16-224 checkpoint is the prefiller. Evidence:
+`evidence/flint-prefill-methodology-2026-10-24.md`.
