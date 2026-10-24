@@ -2836,3 +2836,16 @@ from zero on 8 windows. The prefill methodology is architecture-matched
 high-precision prefill with layer streaming, and the already-materialized
 BF16-224 checkpoint is the prefiller. Evidence:
 `evidence/flint-prefill-methodology-2026-10-24.md`.
+
+### 2026-10-24 — Agentic serving throughput
+
+The realistic agentic benchmark over a 5,720-token shared system prompt
+shows the repaired prefix cache delivering the dominant win: 1.17 seconds
+per steady-state turn with 99.8 percent prompt-token reuse, a 45x reduction
+from the cold turn. Concurrent bursts saturate near 184 aggregate tok/s at
+decode concurrency four. BF16 prefill at this prompt size is 2.6x slower
+than MXFP4 because macOS evicts its file-backed pages while the MXFP4
+service stays resident, and the disaggregated handoff quality effect is
+within noise. The serving recommendation is to keep mixed-224 MXFP4 for both
+phases and revisit a separate prefiller only for sub-4-bit decode. Evidence:
+`evidence/flint-agentic-throughput-2026-10-24.md`.
