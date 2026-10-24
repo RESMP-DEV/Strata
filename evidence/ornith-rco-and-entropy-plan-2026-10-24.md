@@ -249,3 +249,53 @@ Recommended progression:
 1. QLoRA CPT on B550 (fits, cheapest, starts immediately).
 2. QAT SFT on a cloud 80 GB GPU (needs full model residency).
 3. RL only if the QAT checkpoint justifies it.
+
+## QAT architecture: MXFP4 fake quantization, not BF16 distillation
+
+The user correctly pushed back on the claim that QAT requires BF16 weights for
+comparison. QAT with fake quantization stores weights at 4-bit, dequantizes
+during the forward pass, and uses straight-through estimation for gradients.
+The existing `mlx_gptq/qat.py` already provides `fake_quantize_mxfp4` which
+was verified working on B550: gradients flow through and the function is
+deterministic.
+
+For the 192-expert Ornith on B550's 24 GB GPU:
+
+- MXFP4 weights: approximately 13 GiB (52 GiB BF16 at 4 bits per element).
+- LoRA adapters: under 1 GiB.
+- Activations and gradients with checkpointing: approximately 8-10 GiB.
+- Total: approximately 22-24 GiB, which fits the RTX 3090 Ti.
+
+No BF16 reference model is needed. No distillation loss is needed. The
+quantization noise is present in every forward pass, so the LoRA adapters
+learn to compensate for it directly.
+
+## Dataset preparation pipeline
+
+`tools/prepare_ornith_datasets.py` implements a five-stage pipeline:
+
+1. Contamination filter: excludes known benchmark repositories and test-case
+   patterns (assert-based tests, Test classes, TODO markers).
+2. Chunking: splits repository blocks at natural boundaries to a configurable
+   maximum character count.
+3. N-gram deduplication: removes chunks sharing an 8-gram with a previously
+   seen chunk.
+4. Train/test split: 90/10 with seeded shuffling.
+5. Dual output: raw text for CPT and instruction-response pairs for SFT.
+
+First run on the existing 6.5 MB agentic corpus produced 37 deduped chunks
+(33 train, 4 test) after removing 5 of 6 source repositories as contaminated
+and deduplicating 28 of 65 chunks. This is too small for training but proves
+the pipeline works. A larger source corpus is needed.
+
+## Training environment status
+
+Tetra is unreachable (no route to host on ZeroTier, hostname does not
+resolve on LAN). B550's single RTX 3090 Ti is idle and sufficient for QLoRA
+QAT with MXFP4 fake quantization at the 192-expert budget.
+
+The `tune-env-fixed-pilot` directory on B550 contains retrieval-focused
+training infrastructure, not LLM fine-tuning. The existing Strata
+`moesq-nvfp4-pack` worktree has Qwen MoE tooling but no trainer.
+A dedicated training harness for the Ornith QAT pipeline is the next
+engineering step.
