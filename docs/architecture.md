@@ -2733,3 +2733,29 @@ The release is public at
 `3946881277321da077df0b34d88c5303007adb70`. All 19 released files were
 verified by remote content hash. Evidence:
 `evidence/flint-rco224-recalibration-rejection-2026-10-24.md`.
+
+### 2026-10-24 — Mixed calibration: layers 25-36 improve, early layers regress
+
+Whole-model post-pruning recalibration was rejected because it costs +0.070559
+nats. A follow-up block bisection shows that number hides two opposite
+effects. Recalibrating layers 2-12 costs +0.031547 nats and layers 13-24 costs
++0.052682; recalibrating layers 25-36 improves by -0.026921 with CI
+[-0.039068, -0.015124], and layers 37-48 cost +0.010140. Every block is
+individually significant.
+
+The layers 25-36 gain replicates independently in both halves of the window
+set: windows 0-15 improve by -0.021496 nats and windows 16-31 by -0.032347.
+The band was still selected on the same 32-window holdout, so it is recorded
+as a measured engineering decision rather than a general law.
+
+`tools/inject_flint_mlx_mxfp4.py` gained a tested `--layers` selection. The
+production run injected 120 tensors for layers 25-36, intentionally skipped
+364 tensors outside the band, and consumed every relevant calibration
+artifact. The result measures PPL 6.041248, mean NLL 1.798611, and top-1
+67.035%, against 6.206095 / 1.825532 / 66.675% for the previous release and
+6.207109 / 1.825695 / 66.891% for full 256.
+
+The artifact is sealed at
+`RecursiveSI-Flint-40B-A2.5B-RCO-224-MIXED-MLX-GPTQ-MXFP4` with 21 verified
+files. The resident `dev.resmp.flint224-mxfp4` service was repointed to it and
+passed health, completion, streaming, top-20 logprob, and burst checks.

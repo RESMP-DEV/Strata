@@ -215,6 +215,23 @@ class InjectFlintMlxMxfp4Test(unittest.TestCase):
             MODULE.injection_plan(weights, FakeReader([MODULE.expert_artifact(key, 0)]))
 
 
+class InjectFlintMlxMxfp4LayerSelectionTest(unittest.TestCase):
+    def test_parse_layers_accepts_integers_and_ranges(self) -> None:
+        self.assertEqual(MODULE.parse_layers("3,25-27,48"), {3, 25, 26, 27, 48})
+
+    def test_parse_layers_rejects_backwards_ranges(self) -> None:
+        with self.assertRaisesRegex(ValueError, "backwards"):
+            MODULE.parse_layers("9-3")
+
+    def test_parse_layers_rejects_empty_selection(self) -> None:
+        with self.assertRaisesRegex(ValueError, "empty"):
+            MODULE.parse_layers(" , ")
+
+    def test_layer_of_extracts_the_decoder_index(self) -> None:
+        self.assertEqual(MODULE.layer_of("model.layers.25.mlp.gate.weight"), 25)
+        self.assertIsNone(MODULE.layer_of("model.embed_tokens.weight"))
+
+
 @unittest.skipIf(torch is None, "torch and safetensors are required")
 class InjectFlintMlxMxfp4IntegrationTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -297,6 +314,20 @@ class InjectFlintMlxMxfp4IntegrationTest(unittest.TestCase):
         (self.base / "config.json").write_text(json.dumps(config), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "declares 256 experts"):
             MODULE.inject(self.base, self.calib, self.root / "out")
+
+    def test_partial_inject_matches_full_inject_for_selected_layer(self) -> None:
+        full = MODULE.inject(self.base, self.calib, self.root / "out-full")
+        partial = MODULE.inject(self.base, self.calib, self.root / "out-partial", layers={0})
+        self.assertEqual(full["injected_tensors"], partial["injected_tensors"])
+        self.assertEqual(partial["skipped_outside_layers"], [])
+        before = load_file(str(self.root / "out-full" / SHARD))
+        after = load_file(str(self.root / "out-partial" / SHARD))
+        for key in before:
+            self.assertTrue(torch.equal(before[key], after[key]), key)
+
+    def test_partial_inject_rejects_selection_without_artifacts(self) -> None:
+        with self.assertRaisesRegex(ValueError, "matched no calibration artifacts"):
+            MODULE.inject(self.base, self.calib, self.root / "out", layers={9})
 
     def test_inject_rejects_expert_count_override(self) -> None:
         with self.assertRaisesRegex(ValueError, "must carry 224 experts"):

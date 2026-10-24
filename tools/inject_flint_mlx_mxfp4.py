@@ -87,6 +87,35 @@ def load_artifacts(reader: Any, names: list[str], bits: int) -> tuple[np.ndarray
     return pack_q(codes, bits), factors
 
 
+def parse_layers(spec: str) -> set[int]:
+    """Parse a comma-separated list of integers and inclusive ranges."""
+    layers: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            low, _, high = part.partition("-")
+            start, end = int(low), int(high)
+            if start > end:
+                raise ValueError(f"layer range runs backwards: {part}")
+            layers.update(range(start, end + 1))
+        else:
+            layers.add(int(part))
+    if not layers:
+        raise ValueError("layer selection is empty")
+    return layers
+
+
+def layer_of(key: str) -> int | None:
+    marker = ".layers."
+    if marker not in key:
+        return None
+    tail = key.split(marker, 1)[1]
+    digits = tail.split(".", 1)[0]
+    return int(digits) if digits.isdigit() else None
+
+
 def physical_experts(weights: dict[str, torch.Tensor]) -> int | None:
     for key, tensor in weights.items():
         if key.endswith(MODEL_WEIGHT) and ".switch_mlp." in key and tensor.ndim == 3:
@@ -99,6 +128,7 @@ def inject(
     calibration: Path,
     output: Path,
     expected_experts: int | None = None,
+    layers: set[int] | None = None,
 ) -> dict[str, Any]:
     from mlx_gptq.artifacts import ArtifactReader
 
@@ -134,6 +164,7 @@ def inject(
     rtn = []
     shard_rows = []
     physical = None
+    skipped: list[str] = []
     for shard_name in shard_names:
         weights = load_file(str(base_model / shard_name), device="cpu")
         found = physical_experts(weights)
@@ -147,6 +178,10 @@ def inject(
                     f"base model config declares {declared} experts but {shard_name} holds {found}"
                 )
         plan, kept = injection_plan(weights, reader)
+        if layers is not None:
+            inside = [key for key in plan if layer_of(key) in layers]
+            skipped.extend(key for key in plan if key not in inside)
+            plan = inside
         rtn.extend(kept)
         for key in plan:
             base = key[: -len(MODEL_WEIGHT)]
@@ -177,7 +212,12 @@ def inject(
         del weights
     if physical is None:
         raise ValueError("base model holds no fused expert tensors")
-    unused = sorted(set(reader.tensors) - used)
+    relevant = set(reader.tensors)
+    if layers is not None:
+        relevant = {name for name in reader.tensors if layer_of(name) in layers}
+        if not relevant:
+            raise ValueError(f"layer selection matched no calibration artifacts: {sorted(layers)}")
+    unused = sorted(relevant - used)
     if unused:
         raise ValueError(f"{len(unused)} calibration artifacts were not consumed: {unused[0]}")
     receipt = {
@@ -196,6 +236,7 @@ def inject(
         "group_size": 32,
         "injected_tensors": injected,
         "rtn_kept": rtn,
+        "skipped_outside_layers": skipped,
         "unused_artifacts": 0,
         "shards": shard_rows,
         "payload_bytes": sum(row["bytes"] for row in shard_rows),
@@ -216,8 +257,14 @@ def main() -> int:
     parser.add_argument("--calibration", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--experts", type=int, default=None)
+    parser.add_argument(
+        "--layers",
+        default=None,
+        help="comma-separated layers or ranges; only these layers are injected",
+    )
     args = parser.parse_args()
-    result = inject(args.base_model, args.calibration, args.output, args.experts)
+    selected = parse_layers(args.layers) if args.layers else None
+    result = inject(args.base_model, args.calibration, args.output, args.experts, selected)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

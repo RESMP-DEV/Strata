@@ -124,15 +124,21 @@ twenty top logprobs per emitted token, and a four-request concurrent burst in
 
 ## Publication
 
-The release is published as
+The first release was published as
 [RESMP-DEV/Flint-40B-A2.5B-RCO-224-MLX-GPTQ-MXFP4](https://huggingface.co/RESMP-DEV/Flint-40B-A2.5B-RCO-224-MLX-GPTQ-MXFP4)
 at commit `3946881277321da077df0b34d88c5303007adb70`. The repository was
 created private first; the org's private storage limit rejected the initial
 commit, so the repository was made public before the payload commit, which is
-the intended final visibility. All 19 released files were then verified by
-content hash: the six LFS payloads through their Xet OIDs and the thirteen
-small files by download and SHA-256. The publication receipt is
-`build/reports/flint/hf-publication-rco224-receipt.json`.
+the intended final visibility.
+
+After the mixed-calibration finding, the same repository was updated to the
+better artifact at commit `601404dbe64975692423b9058e1feba7f40e61b9`. Xet
+content-addressing reused the unchanged chunks from the first release, so the
+update transferred about 4.92 GB in 24.5 minutes. All 21 released files were
+verified by content hash: the LFS payloads through their Xet OIDs and the
+small files by download and SHA-256. The publication receipts are
+`build/reports/flint/hf-publication-rco224-receipt.json` and
+`build/reports/flint/hf-publication-rco224-mixed-receipt.json`.
 
 ## Non-claims
 
@@ -142,3 +148,56 @@ small files by download and SHA-256. The publication receipt is
 - The recalibration rejection is specific to this materialization and
   calibration stack.
 - No QLoRA, CPT, or SFT has run.
+
+## Follow-up: the regression is layer-local, and a mixed calibration is better
+
+The blanket rejection above is correct for whole-model recalibration, but it
+is not the whole story. Block bisection of the same holdout shows the damage
+is concentrated in the early and middle MoE layers while a late band improves.
+
+| Recalibrated block | PPL | Paired NLL delta vs sliced 224 | 95% CI | Significant |
+| :---- | ----: | ----: | ----: | :---- |
+| Layers 2-12 | 6.405000 | +0.031547 | [+0.011517, +0.055056] | yes, worse |
+| Layers 13-24 | 6.541808 | +0.052682 | [+0.032362, +0.074386] | yes, worse |
+| Layers 25-36 | 6.041248 | -0.026921 | [-0.039068, -0.015124] | yes, better |
+| Layers 37-48 | 6.269345 | +0.010140 | [+0.003301, +0.018619] | yes, worse |
+
+Layer 2 alone is neutral (PPL 6.202759, delta -0.000538, not significant), so
+the first routed layer is not the problem; the damage accumulates through the
+early and middle stack.
+
+The layers 25-36 gain replicates independently in both halves of the window
+set. Windows 0-15 improve from mean NLL 1.772393 to 1.750897 (-0.021496) and
+windows 16-31 improve from 1.878671 to 1.846324 (-0.032347).
+
+`tools/inject_flint_mlx_mxfp4.py` gained a `--layers` selection so a partial
+injection is a first-class operation rather than a hand-swapped hybrid. The
+feature carries tests for range parsing, backwards-range rejection, empty
+selection, layer extraction, full-injection equivalence, and rejection when a
+selection matches no artifacts. The production run injected 120 tensors,
+intentionally skipped 364 tensors outside the band, and consumed every
+relevant calibration artifact. Its measured PPL, mean NLL, and top-1 match the
+hybrid exactly.
+
+The resulting artifact is
+`/Users/kearm/models/RecursiveSI-Flint-40B-A2.5B-RCO-224-MIXED-MLX-GPTQ-MXFP4`:
+
+| Model | PPL | Mean NLL | Top-1 |
+| :---- | ----: | ----: | ----: |
+| Full 256 MXFP4 | 6.207109 | 1.825695 | 66.891% |
+| Sliced 224, full-model calibration | 6.206095 | 1.825532 | 66.675% |
+| Mixed 224, layers 25-36 recalibrated | 6.041248 | 1.798611 | 67.035% |
+| Full post-pruning recalibration | 6.659809 | 1.896091 | 66.202% |
+
+Selection caveat: the 25-36 band was chosen by bisection on this 32-window
+holdout and then checked on both of its halves. It was not selected on a fully
+disjoint corpus, so the band is a measured engineering decision for this
+holdout rather than a general law. The artifact's model card and
+`mixed-calibration.receipt.json` both state this limitation.
+
+The resident `dev.resmp.flint224-mxfp4` service was repointed to the mixed
+artifact and revalidated live: health, model listing, a `SERVICE_OK`
+completion with `finish_reason: stop`, SSE streaming with 81 events and a
+`[DONE]` terminator, twenty top logprobs per emitted token, and a four-request
+concurrent burst in 0.878 seconds. The launcher change is one `MODEL` line in
+`/Users/kearm/mlx-stack/scripts/flint224_mxfp4_service.sh`.
