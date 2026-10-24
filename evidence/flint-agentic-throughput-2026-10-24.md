@@ -78,17 +78,27 @@ B550 reachable on LAN (ZeroTier still down). GPU 0 is idle, GPU 1 is VFIO
 guest-owned. Raw BF16 matmul, identical shapes, PyTorch CUDA on the 3090 Ti
 and MLX on the M4 Max:
 
-| Shape (M×K×N) | 3090 Ti | M4 Max | M4 advantage |
-| :--- | ---: | ---: | ---: |
-| 2048×5120×5120 | 109.4 TFLOPS | 261.2 TFLOPS | 2.39x |
-| 5720×2048×5120 | 104.7 TFLOPS | 274.4 TFLOPS | 2.62x |
-| 8192×2048×17408 | 121.6 TFLOPS | 290.4 TFLOPS | 2.39x |
-| 4096×5120×5120 | 125.0 TFLOPS | 279.8 TFLOPS | 2.24x |
+**Corrected after fixing the MLX benchmark.** The initial M4 Max numbers
+(261-290 TFLOPS) were wrong by roughly 20x because `mx.eval(c)` was called
+after the timing loop, so 19 of 20 lazy operations were never evaluated.
+With `mx.eval(c)` inside the loop:
 
-The 3090 Ti sustains 105 to 125 TFLOPS BF16, consistent with its Ampere
-GA102 tensor cores at reasonable utilization. The M4 Max sustains 261 to 290
-TFLOPS BF16 through MLX, roughly 2.2 to 2.6x higher. The user's hypothesis
-that BF16 prefill would be much better on the 3090 Ti is not supported: the
-M4 Max is the faster BF16 compute platform for these matmul shapes, and the
-3090 Ti adds no resident-memory advantage because the 66 GB BF16-224
-checkpoint exceeds its 24 GB VRAM in any case.
+| Shape (M×K×N) | 3090 Ti | M4 Max | 3090 Ti advantage |
+| :--- | ---: | ---: | ---: |
+| 2048×5120×5120 | 109.4 TFLOPS | 13.8 TFLOPS | 7.9x |
+| 5720×2048×5120 | 104.7 TFLOPS | 14.1 TFLOPS | 7.4x |
+| 8192×2048×17408 | 121.6 TFLOPS | 14.4 TFLOPS | 8.4x |
+| 4096×5120×5120 | 125.0 TFLOPS | 14.1 TFLOPS | 8.9x |
+
+The 3090 Ti is **7.4 to 8.9 times faster** for BF16 matmul. This is
+consistent with the hardware: the Ampere GA102 tensor cores deliver roughly
+125 TFLOPS BF16 at good utilization, while the M4 Max GPU sustains about
+14 TFLOPS BF16. The user's hypothesis was correct; the earlier contrary
+claim was a benchmark bug.
+
+This also explains why GPTQ calibration runs on B550 rather than locally,
+and why BF16 prefill on the M4 Max was slower than expected: the M4 Max has
+roughly one-eighth the BF16 compute of the 3090 Ti. The earlier end-to-end
+prefill measurements (mixed-224 MXFP4 at 1,154 tok/s, BF16 at 447 tok/s at
+5,720 tokens) remain valid because those went through the model forward
+where evaluation is forced by the KV cache state.
