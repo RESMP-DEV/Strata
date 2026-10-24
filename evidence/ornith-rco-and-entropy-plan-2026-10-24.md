@@ -197,3 +197,55 @@ with training planned to recover quality. The 208-expert (18.75%) and
 - No quality evaluation of any budget has run yet.
 - The `causal-conv1d` and `flash-linear-attention` packages are still
   compiling on B550, which will speed up future passes significantly.
+
+## 192-expert materialization: complete
+
+The 192-expert budget mask was materialized on B550. The first pass sliced
+zero tensors because the checkpoint uses `model.language_model.layers.*`
+rather than `model.layers.*`. The tensor-path matching was corrected and the
+run repeated.
+
+Results at `/home/kearm/ornith-1.5-35B-A3B-192experts`:
+
+- 52 GiB payload (from 67 GiB source), 16 shards.
+- 120 tensors sliced: 40 layers times 3 tensors each (gate_up_proj,
+  down_proj, router gate weight).
+- Expert `down_proj` shape verified `[192, 2048, 512]` from `[256, 2048,
+  512]`.
+- Router weight shape verified `[192, 2048]` from `[256, 2048]`.
+- Config `num_experts=192`, `original_num_experts=256`.
+- Expert-ID map written and materialization receipt sealed.
+
+## Training environment plan
+
+The user identified the training pipeline: QLoRA continuous pre-training on
+a small dataset, then QAT with a standard SFT pass, with optional RL later.
+
+### On-premise: B550
+
+Hardware: one RTX 3090 Ti (24 GB VRAM, sm_86), 32 CPU cores, 91 GB RAM.
+The 52 GiB pruned model does not fit on the single GPU in BF16, but:
+
+- **QLoRA with 4-bit base weights**: approximately 13 GiB base model in
+  NF4, leaving 11 GiB for activations, gradients, and LoRA adapters. Feasible
+  for 2048-token sequences with gradient checkpointing.
+- **KTSFT / standard SFT**: the same QLoRA constraint applies; full-weight
+  fine-tuning does not fit.
+- **QAT**: requires dequantized weights for straight-through estimation,
+  approximately 26 GiB in BF16 for the pruned model, which exceeds the 24 GB
+  VRAM. Layer-streamed QAT with offloading is possible but slow.
+
+Bottleneck: single GPU with 24 GB VRAM is marginal for a 35B model. QLoRA
+at 4-bit is the only on-premise option.
+
+### Cloud: on-demand GPU
+
+For QAT and eventual RL, a single 80 GB GPU (A100 or H100) would hold the
+52 GiB pruned BF16 model plus optimizer state with headroom. The standing
+spend order puts the monthly Modal credit lane first, then the cheapest
+RTX PRO 6000 or equivalent with native low-bit acceleration.
+
+Recommended progression:
+1. QLoRA CPT on B550 (fits, cheapest, starts immediately).
+2. QAT SFT on a cloud 80 GB GPU (needs full model residency).
+3. RL only if the QAT checkpoint justifies it.
