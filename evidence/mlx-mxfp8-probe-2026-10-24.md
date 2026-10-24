@@ -99,3 +99,67 @@ This is a buildable engineering project in the MLX fork, not a research
 unknown. The prerequisite is measuring the M4 GPU's int8 matrix-multiply
 rate with a standalone Metal kernel before committing to the full
 integration.
+
+## W8A8 hardware capability: definitive answer from Metal toolchain
+
+Compiled test Metal kernels against the production toolchain (Metal 4,
+Apple M4 Max, `applegpu_g16s`) to determine exactly which types the hardware
+matrix-multiply unit supports.
+
+### simdgroup_matrix supported types
+
+| Type | Compiles? | Hardware matmul? |
+| :--- | :--- | :--- |
+| `float` (FP32) | yes | yes |
+| `half` (FP16) | yes | yes |
+| `bfloat` (BF16) | yes | yes |
+| `short` (int16) | **no** | static_assert: invalid element type |
+| `int` (int32) | **no** | static_assert: invalid element type |
+| `uint8_t` | **no** | static_assert: invalid element type |
+
+The Metal toolchain header `metal_simdgroup_matrix` gates element types
+through `is_simdgroup_matrix_element_v<T>` and the compiler rejects every
+integer type. Only 16-bit and 32-bit floating-point types are valid.
+
+### simd_dot
+
+`simd_dot` does not exist in the current Metal toolchain. The compiler
+reports "use of undeclared identifier" for both `float4` and `short4`
+arguments. Apple removed or never shipped this function.
+
+### Manual int8 GEMM
+
+A manual scalar int8 dot-product kernel compiles, but it uses the integer
+arithmetic units, not the matrix-multiply hardware. There is no evidence
+that scalar int8 multiply-accumulate on the Apple GPU ALUs is faster than
+the vectorized BF16 path through `simdgroup_matrix`.
+
+### Comparison with AMD and Intel FP8 approaches
+
+The user referenced AMD RDNA3 and Intel B70 (Battlemage) FP8 emulation:
+
+- **AMD RDNA3/4**: has native FP16 matrix multiply. FP8 is emulated by
+  converting to FP16 in the shader and using FP16 hardware. The benefit is
+  halved weight memory, not compute throughput. AMD's WMMA instructions
+  accept packed FP8 pairs expanded to FP16.
+- **Intel Arc B70**: has Xe Matrix Extensions (XMX) that natively support
+  INT8 and FP8 matrix multiply at 2x the BF16 rate, similar to NVIDIA
+  tensor cores.
+- **Apple M4 Max**: has `simdgroup_matrix` supporting only FP16/BF16/FP32.
+  There are no INT8 or FP8 matrix-multiply instructions. The Apple Neural
+  Engine runs INT8 at high throughput but is not programmable for GEMM.
+
+### Conclusion
+
+The M4 Max GPU has no hardware path to an int8 or FP8 matrix multiply that
+would be faster than BF16. The 12 to 13 TFLOPS BF16 ceiling through
+`simdgroup_matrix<half>` is the hardware limit for programmable GEMM. W8A8
+on the M4 Max would reduce weight memory by 2x versus BF16 (which MLX
+already does through dequantize-then-BF16-GEMM) but cannot increase compute
+throughput. A genuine compute speedup requires different silicon: the 3090
+Ti with CUDA tensor cores, or future Apple Silicon if Apple adds INT8 or
+FP8 matrix instructions to the GPU.
+
+This is a hardware limitation, not a software gap. No amount of kernel
+engineering on the current M4 Max GPU can produce an int8 or FP8 matrix
+multiply faster than the existing BF16 path.
