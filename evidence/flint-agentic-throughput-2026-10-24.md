@@ -102,3 +102,40 @@ roughly one-eighth the BF16 compute of the 3090 Ti. The earlier end-to-end
 prefill measurements (mixed-224 MXFP4 at 1,154 tok/s, BF16 at 447 tok/s at
 5,720 tokens) remain valid because those went through the model forward
 where evaluation is forced by the KV cache state.
+
+## Extreme-context prefill sweep, corrected benchmark
+
+In-process, three passes per size, `mx.eval` forced on every KV-cache state.
+The M4 Max BF16 matmul throughput correction (14 TFLOPS, not 280) predicts
+that BF16 should never reach parity with MXFP4 for prefill on this host. The
+sweep confirms it at every context length:
+
+| Tokens | MXFP4 warm tok/s | BF16 warm tok/s | MXFP4 advantage |
+| ---: | ---: | ---: | ---: |
+| 1,024 | 1,974 | 128 | 15.4x |
+| 2,048 | 1,862 | 651 | 2.9x |
+| 4,096 | 1,466 | 626 | 2.3x |
+| 8,192 | 981 | 534 | 1.8x |
+| 16,384 | 468 | 306 | 1.5x |
+| 32,768 | 184 | 140 | 1.3x |
+
+MXFP4 prefill is faster at every measured context length. The gap narrows
+from 15x at 1K to 1.3x at 32K as both become compute-bound, but BF16 never
+reaches parity. The earlier claim of BF16 parity at 4K and superiority at 8K
+was an artifact of the same lazy-evaluation benchmark bug: those numbers had
+not forced evaluation of every operation.
+
+Both formats degrade sharply beyond 8K: MXFP4 drops from 981 to 184 tok/s at
+32K, and BF16 from 534 to 140. The degradation is quadratic-in-context
+attention cost overtaking the linear-in-context linear-layer cost, not a
+weight-loading effect, since the MXFP4 weights are fully resident.
+
+BF16's low resident working set (55 MiB at 32K, versus 7,762 MiB for MXFP4)
+reflects mmap paging only the active experts, but macOS aggressively evicts
+those clean pages, so BF16 keeps re-reading from NVMe and never achieves a
+stable warm state at short context.
+
+Conclusion for disaggregated serving on the M4 Max: MXFP4 is the correct
+prefill format at every context length. A BF16 prefiller only makes sense on
+hardware with substantially higher BF16 compute throughput, such as the
+3090 Ti at 125 TFLOPS versus the M4 Max at 14 TFLOPS.
