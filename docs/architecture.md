@@ -2698,3 +2698,38 @@ parameter bytes. A single 64-token greedy run measured 124.373 tok/s at 31.285
 GB peak versus 121.660 tok/s at 35.481 GB for full 256; the memory reduction is
 a direct result, while the small decode difference is not yet a throughput
 claim. The artifact is validated but not uploaded.
+
+### 2026-10-24 — RCO-224 post-pruning recalibration rejected, release sealed and published
+
+The 224-expert mask was recalibrated end to end on B550 against the
+materialized pruned BF16 checkpoint: MXFP4, group 32, safe-scale search, 256
+windows of 2,048 tokens, seed 17. The finished Stage-A manifest holds 31,927
+tensors and `mlx_gptq.validate_artifacts` reported zero failures. The
+calibration artifacts transferred with 54/54 SHA-256 matches.
+
+`tools/inject_flint_mlx_mxfp4.py` injected 484 tensors with zero RTN-kept and
+zero unused artifacts. Its fixture test caught a real single-tensor stacking
+bug before the 18 GB run, and a canonical `mlx_gptq.pack.inject` rebuild
+reproduced the recalibrated artifact's metrics exactly.
+
+The recalibration is a statistically significant regression. On the same 32
+spread agentic windows, the release artifact holds PPL 6.206095 while the
+recalibrated artifact measures 6.659809. The paired NLL delta is +0.070559
+with a 95% bootstrap CI of [+0.039346, +0.108662]. Swapping only the routed
+experts costs +0.029112 and swapping only the non-expert tensors costs
++0.033592; both intervals exclude zero. Batch size was ruled out because a
+batch-4 layer-2 probe produced byte-identical q/scales.
+
+The decision is to reject post-pruning recalibration for this stack and keep
+the validated full-model GPTQ calibration in the sliced 224 release. The
+release directory now carries the RCO, GPTQ, Flint, MLX, and MXFP4 citations,
+a `CITATION.cff`, third-party notices, the rejection receipt, a resealed
+`artifact-manifest.json`, and a verified `SHA256SUMS`. The resident
+`dev.resmp.flint224-mxfp4` service passed health, completion, streaming,
+top-20 logprob, and four-request burst checks on the same artifact.
+
+The release is public at
+`RESMP-DEV/Flint-40B-A2.5B-RCO-224-MLX-GPTQ-MXFP4`, commit
+`3946881277321da077df0b34d88c5303007adb70`. All 19 released files were
+verified by remote content hash. Evidence:
+`evidence/flint-rco224-recalibration-rejection-2026-10-24.md`.
