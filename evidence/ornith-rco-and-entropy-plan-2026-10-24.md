@@ -130,3 +130,24 @@ mlx_lm.server arguments, so both flags integrate without a new wrapper.
 Non-claims: this is a plan, not a completed implementation. The entropy
 thresholds are initial guesses requiring calibration. No download or training
 has run.
+
+## Progress: entropy gate implemented, Ornith downloaded
+
+### Entropy gate
+
+`mlx_lm/reasoning_entropy.py` is committed as
+`RESMP-DEV/mlx-lm@ad60d09` with nine unit tests in
+`tests/test_reasoning_entropy.py`. The gate computes normalized Shannon
+entropy over the top-64 logits, tracks low- and high-entropy streaks, and
+emits three states: reasoning, converged (sustained low entropy, ready to
+close the think block), and wandering (sustained high entropy, needs
+redirect). All nine tests pass.
+
+Integration into `stream_generate` and the server remains to be done.
+
+### Ornith download
+
+The full 67 GiB checkpoint downloaded in 20 minutes to
+`/Users/kearm/models/ornith-ai/Ornith-1.5-35B-A3B`, 16 safetensors shards,
+all present and matching the index. The next step is transferring to B550
+for the RCO calibration, then writing the Qwen3.5 MoE Torch adapter.
