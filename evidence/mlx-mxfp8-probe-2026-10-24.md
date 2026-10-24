@@ -55,3 +55,47 @@ expose one) or running prefill on the 3090 Ti where BF16 sustains 105 to
 125 TFLOPS. MXFP8's value on the M4 Max is therefore accuracy, not speed,
 and it would need to justify its 2x weight-memory cost over MXFP4 through
 a measured quality gain on the deployment holdout.
+
+## Correction: W8A8 is not impossible, it is unbuilt
+
+The statement that dynamic activation quantization does not exist in MLX is a
+statement about the current codebase, not about the hardware. The M4 Max GPU
+runs Metal 4 on 40 cores and supports integer SIMD operations including
+`simd_matrix` with 8-bit types. The gap is a kernel, not a capability.
+
+### Why current quantized matmul gains no compute
+
+Reading `mlx/backend/metal/kernels/quantized.h`: the kernels load packed
+`uint8_t` weights, dequantize them to float through the `dequantize<>`
+template, and then feed the standard Steel GEMM which operates on BF16. This
+is confirmed by measurement at both 4K and 8K context: MXFP4 runs at 1.03x
+BF16 and MXFP8 at 0.98x BF16, meaning all quantized formats hit the same
+12 to 13 TFLOPS BF16 ceiling.
+
+### What a W8A8 kernel would need
+
+1. A new GEMM kernel in MLX's Steel framework that:
+   - Loads int8 or FP8 weights without dequantizing
+   - Quantizes BF16 activations to int8/FP8 on the fly (dynamic A8)
+   - Uses `simd_matrix` or `simd_dot` with 8-bit integer types for the
+     multiply-accumulate
+   - Applies the per-group scales in the epilogue
+
+2. Integration as a new `quantized_matmul` mode or a separate custom op.
+
+3. Calibration tooling to produce int8 weights with the right scales.
+
+### What is unknown
+
+The throughput advantage of int8 over BF16 on the M4 Max GPU is not
+published by Apple and has not been measured here. The Apple Neural Engine
+runs int8 at much higher throughput than the GPU runs float, suggesting the
+silicon has the capability, but the GPU's integer GEMM rate needs a probe.
+If int8 gives even a 1.5x advantage over BF16, the prefill ceiling rises
+from 12 to 18 TFLOPS. If it gives 2x, it reaches 25 TFLOPS, still below the
+3090 Ti but a material improvement for local serving.
+
+This is a buildable engineering project in the MLX fork, not a research
+unknown. The prerequisite is measuring the M4 GPU's int8 matrix-multiply
+rate with a standalone Metal kernel before committing to the full
+integration.
