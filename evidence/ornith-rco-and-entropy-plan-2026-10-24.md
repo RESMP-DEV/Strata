@@ -299,3 +299,20 @@ training infrastructure, not LLM fine-tuning. The existing Strata
 `moesq-nvfp4-pack` worktree has Qwen MoE tooling but no trainer.
 A dedicated training harness for the Ornith QAT pipeline is the next
 engineering step.
+
+## Blockers identified
+
+1. **CUDA version mismatch for optimized kernels**: B550's system CUDA is
+   13.0 but PyTorch was compiled against 12.4. `causal-conv1d` and
+   `flash-linear-attention` fail to build. The reference implementations work
+   but are approximately 4 minutes per 1025-token sequence on CPU.
+
+2. **Corpus too small**: The only agentic coding corpus on B550 is the
+   6.5 MB `agentic-coding-long-context.txt`, which yields only 37 deduped
+   chunks after contamination filtering. A training corpus of at least
+   100-500 MB is needed for meaningful QLoRA QAT.
+
+3. **No LLM training harness**: The existing `tune-env-fixed-pilot` on B550
+   is retrieval training, not LLM fine-tuning. A new training harness using
+   `fake_quantize_mxfp4` with LoRA on the Qwen3.5 MoE architecture is the
+   primary engineering gap.
