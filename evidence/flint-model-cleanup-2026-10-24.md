@@ -75,3 +75,48 @@ Five retry attempts all failed at connect. The partial copy remains at
 `/Users/kearm/models/flint-qdq-224-bf16`; the authoritative copy is intact on
 B550 at `/home/kearm/flint-qdq-224-bf16`. The transfer resumes with the same
 rsync command once the host returns to the overlay.
+
+## Correction: prefill is the relevant BF16 cost, not decode
+
+The decode table above answered the wrong question for disaggregated serving.
+Decode always stays on the mixed-224 MXFP4 artifact; BF16 only prefills. The
+BF16 decode numbers are retained only as the all-BF16 fallback comparison.
+
+### What the paper actually specifies
+
+Panferov et al. Table 1, prefill speedup relative to BF16: BF16 1.00x,
+weight-only NVFP4A16 1.00x, compute-native NVFP4 1.49x. So in the paper's
+terms BF16 prefill is the baseline and compute-native 4-bit prefill is the
+accelerator. The M4 Max has no block-scaled FP4 MMA, so MLX MXFP4 behaves
+closer to the weight-only row than to the NVFP4 row. The paper also warns
+explicitly that ODP does not transfer well to mixture-of-experts models
+because the active-parameter fraction lowers the compute-to-load ratio.
+
+### Measured prefill throughput, M4 Max, identical harness
+
+| Prompt tokens | BF16 warm tok/s | MXFP4 warm tok/s | BF16/MXFP4 |
+| ---: | ---: | ---: | ---: |
+| 512 | 73 | 1,936 | 0.04x |
+| 2048 | 1,340 | 1,889 | 0.71x |
+| 4096 | 1,563 | 1,499 | 1.04x |
+
+BF16 prefill reaches parity with MXFP4 at roughly 4K context and is slightly
+faster beyond it, because prefill becomes compute-bound and the M4 Max BF16
+matmul throughput is high. The penalty is concentrated in short, cold
+prompts: the first 512-token BF16 pass took 41.3 seconds while mmap paged the
+75 GB checkpoint from NVMe, versus 0.28 seconds for MXFP4 whose 19 GB weight
+set is resident at load.
+
+The BF16-256 model is a proxy for the pruned BF16-224 (B550 transfer still
+blocked). Per-token prefill compute is comparable because both route six
+experts per layer; the 224-expert bank is about 12 percent smaller, so the
+real prefiller pages in slightly less and should be slightly faster cold.
+
+### Verdict for disaggregated serving
+
+For this deployment's long agentic prompts, the shared system prompt is about
+5.7K tokens and the prefix checkpoint now prefills it once, so BF16 prefill
+runs in the parity-or-better regime. BF16-224 prefill plus mixed-224 MXFP4
+decode is the right split. Short cold prompts should fall back to MXFP4
+prefill, or keep a warmed BF16 working set, because BF16 cold start is the
+only place it is genuinely expensive.
