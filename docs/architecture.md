@@ -2798,3 +2798,23 @@ reduction. Raw completions without a system segment still need block-level
 checkpointing, which stays on the paged-KV track. Fix published as
 `RESMP-DEV/mlx-lm@51d6db2`. Evidence:
 `evidence/flint-chat-prefix-cache-fix-2026-10-24.md`.
+
+### 2026-10-24 — Disaggregated prefill study
+
+The resident Flint service gained a prompt-cache byte bound, idle warm-up,
+and a real status verb; the prefix-cache repair still holds after restart.
+The ISTA-DASLab NVFP4 prefiller was decoded block-by-block: one transformer
+layer per GGUF, NVFP4 projections, BF16 gated-DeltaNet state shared with the
+decoder, and FP32 global scales in KV metadata. Its runtime needs Blackwell
+block-scaled FP4 MMA, so it cannot execute on the M4 Max or the Ampere B550;
+39 of 64 IQ2_S blocks are staged and the rest resume when the Hub's large-file
+endpoint recovers.
+
+The decisive local experiment prefilled 512 tokens with the full-256 MXFP4
+artifact and decoded with the mixed-224 artifact over a shared KV cache. The
+handoff costs +0.190231 nats mean (perplexity 5.09 to 6.16), with per-window
+drift up to +0.488257. Two individually strong checkpoints do not compose
+without training. An MLX port therefore needs QADD-style distillation toward
+the frozen decoder's representations before any two-pathway serving or SSD
+streaming is worth building. Evidence:
+`evidence/disaggregated-prefill-study-2026-10-24.md`.
