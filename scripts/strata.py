@@ -244,6 +244,8 @@ def quality() -> int:
                         "tools/test_qwen4exp_quant_aware_rco.py",
                         "tools/qwen4exp_ple_stream.py",
                         "tools/test_qwen4exp_ple_stream.py",
+                        "tools/moesq_pack.py",
+                        "tools/test_moesq_pack.py",
                     ],
                 ),
                 run_logged(
@@ -290,6 +292,8 @@ def quality() -> int:
                         "tools/test_qwen4exp_quant_aware_rco.py",
                         "tools/qwen4exp_ple_stream.py",
                         "tools/test_qwen4exp_ple_stream.py",
+                        "tools/moesq_pack.py",
+                        "tools/test_moesq_pack.py",
                     ],
                 ),
                 run_logged(
