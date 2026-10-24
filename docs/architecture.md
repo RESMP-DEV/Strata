@@ -2780,3 +2780,21 @@ disabled. Separately, every cache hit deep-copies the cache instead of sharing
 pages. Restoring divergent-prefix reuse is worth roughly 2.0 seconds, or 87
 percent of prefill, on the dominant agentic pattern. Evidence:
 `evidence/flint-rco224-inference-and-cache-2026-10-24.md`.
+
+### 2026-10-24 — Chat system-prefix checkpoint repaired
+
+The missing divergent-prefix reuse had a one-line root cause in MLX-LM's chat
+segmentation: Flint's `system + empty user` template render is an exact token
+prefix of the full prompt, so the first-mismatch loop never fired and the
+system boundary stayed at zero. No segment meant no KV checkpoint, so every
+turn re-prefilled the entire shared context.
+
+`_system_prefix_end` now returns the render length when the render is an exact
+prefix. The existing segment machinery stores the checkpoint with no change to
+generation semantics. Live measurement on the resident mixed RCO-224 service:
+a divergent user turn over a 5,709-token shared system prompt drops from
+4.084 s to 0.366 s and reuses 5,709 of 5,716 tokens, an 11.2x latency
+reduction. Raw completions without a system segment still need block-level
+checkpointing, which stays on the paged-KV track. Fix published as
+`RESMP-DEV/mlx-lm@51d6db2`. Evidence:
+`evidence/flint-chat-prefix-cache-fix-2026-10-24.md`.
