@@ -151,3 +151,49 @@ The full 67 GiB checkpoint downloaded in 20 minutes to
 `/Users/kearm/models/ornith-ai/Ornith-1.5-35B-A3B`, 16 safetensors shards,
 all present and matching the index. The next step is transferring to B550
 for the RCO calibration, then writing the Qwen3.5 MoE Torch adapter.
+
+## RCO mask search: first pass complete
+
+The Ornith model transferred to B550 (67 GiB, 16 shards verified), loaded
+successfully through `AutoModelForCausalLM` with `Qwen3_5MoeForCausalLM`,
+and produced expert-pruning masks at four budgets.
+
+The initial hook on the router returned nothing because
+`Qwen3_5MoeTopKRouter.forward` returns a tuple `(logits, topk_scores,
+topk_indices)`, not a raw tensor. The hook was fixed to unwrap the tuple and
+capture the pre-top-k logits. The importance computation was also corrected
+to use softmax (the router uses softmax, not sigmoid like Flint) before
+top-k and renormalization.
+
+Routing scores were collected on 4 agentic-coding sequences (4,100 tokens)
+using CPU reference kernels for the linear-attention layers (optimized
+`causal-conv1d` and `flash-linear-attention` are not installed on B550).
+Each sequence took roughly 70 seconds on CPU; the full pass took 265 seconds.
+
+Masks at four budgets:
+
+| Budget | Experts kept | Pruned | Reduction |
+| ---: | ---: | ---: | ---: |
+| 224 | 224 | 32 | 12.5% |
+| 208 | 208 | 48 | 18.75% |
+| 192 | 192 | 64 | 25.0% |
+| 176 | 176 | 80 | 31.25% |
+
+The user requested more aggressive pruning than the Flint 12.5% baseline,
+with training planned to recover quality. The 208-expert (18.75%) and
+192-expert (25%) budgets are the primary targets. The mask is at
+`build/reports/ornith-rco-mask.json` and on B550 at
+`/home/kearm/ornith-rco-mask.json`.
+
+### Caveats
+
+- Only 4,100 tokens were used; the mask is a first pass and should be
+  refined with more calibration data once the optimized linear-attention
+  kernels are installed.
+- The importance ranking is based on routing weight frequency, not a
+  leave-one-out quality impact search under quantized weights. The Flint
+  mask used the more expensive quantized LOO search; that refinement
+  remains for Ornith.
+- No quality evaluation of any budget has run yet.
+- The `causal-conv1d` and `flash-linear-attention` packages are still
+  compiling on B550, which will speed up future passes significantly.
