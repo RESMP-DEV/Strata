@@ -188,6 +188,7 @@ def quality() -> int:
                         "tools.test_optimizer_gate",
                         "tools.test_quant_candidate_plan",
                         "tools.test_rco_adapter_runner",
+                        "tools.test_agent_cache_bench",
                     ],
                 ),
                 run_logged(
@@ -222,6 +223,8 @@ def quality() -> int:
                         "tools/test_quant_candidate_plan.py",
                         "tools/rco_adapter_runner.py",
                         "tools/test_rco_adapter_runner.py",
+                        "tools/agent_cache_bench.py",
+                        "tools/test_agent_cache_bench.py",
                     ],
                 ),
                 run_logged(
@@ -253,6 +256,8 @@ def quality() -> int:
                         "tools/test_quant_candidate_plan.py",
                         "tools/rco_adapter_runner.py",
                         "tools/test_rco_adapter_runner.py",
+                        "tools/agent_cache_bench.py",
+                        "tools/test_agent_cache_bench.py",
                     ],
                 ),
                 run_logged(
