@@ -1,0 +1,1 @@
+Python 3 harness with `psutil`, `urllib`, `statistics`; C++/CUDA kernels compiled against `strata/prefill/kernels.hpp`; llama.cpp server and Strata server are invoked as external processes over HTTP.

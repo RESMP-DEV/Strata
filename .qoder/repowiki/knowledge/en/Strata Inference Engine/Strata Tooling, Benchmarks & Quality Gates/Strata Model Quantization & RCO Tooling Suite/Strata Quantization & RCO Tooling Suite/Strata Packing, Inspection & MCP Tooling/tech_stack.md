@@ -1,0 +1,1 @@
+Python 3.10+ CLIs using `numpy` and `regex`; the MCP server uses only stdlib (JSON-RPC over stdin/stdout). The vision encoder is C++17 built via CMake 3.21, linking llama.cpp's `mtmd` library, with optional CUDA via `-DSTRATA_VISION_CUDA=ON`.

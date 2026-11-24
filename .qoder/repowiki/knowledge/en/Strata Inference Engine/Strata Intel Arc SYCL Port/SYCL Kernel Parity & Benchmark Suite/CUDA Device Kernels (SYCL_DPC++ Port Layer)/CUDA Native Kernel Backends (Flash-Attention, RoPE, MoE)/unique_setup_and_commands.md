@@ -1,0 +1,1 @@
+Kernels are built as part of the DPCT pipeline for the `.dp.cpp` files; the M-RoPE angle table must be installed via `mrope_table_set(device_table)` before any graph capture, and the MoE combine path can be toggled at runtime via `native_moe_combine_set_enabled`.

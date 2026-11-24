@@ -1,0 +1,1 @@
+Vision encoder: `cmake -S tools/vision -B build-vision -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR=third_party/llama.cpp [-DSTRATA_VISION_CUDA=ON] [-DSTRATA_PORTABLE=OFF] && cmake --build build-vision --target strata-vision`. Portable builds default to AVX2 baseline so they run on any AVX2 PC; native builds require matching CPU features.

@@ -1,0 +1,3 @@
+- Each patch adds a static global `g_token_file` string alongside the function it consumes, keeping the added state local to the patched translation unit.
+- Token-file loading follows a fixed sequence: open as binary, check size is a multiple of `sizeof(int32_t)`, read bytes, manually reconstruct little-endian `uint32` ids via bit shifts, then validate each id against `llama_vocab_n_tokens` before storing into the `llama_token` vector.
+- CLI parsing for the new flag supports both `--token-file <path>` and `--token-file=<path>` forms, rejects duplicates and empty values, and rewrites `argc`/`argv` in place before calling the upstream `common_params_parse`.

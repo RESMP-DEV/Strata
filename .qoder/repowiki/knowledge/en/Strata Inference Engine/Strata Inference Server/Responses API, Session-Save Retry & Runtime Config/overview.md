@@ -1,0 +1,1 @@
+Implements the OpenAI-style Responses request adapter, bounded retries for session saves after engine cache reclaim, and a typed runtime-settings view backed by strata-<model>.json.

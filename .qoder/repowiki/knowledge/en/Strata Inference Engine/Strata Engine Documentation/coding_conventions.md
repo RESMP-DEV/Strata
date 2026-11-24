@@ -1,0 +1,3 @@
+- Each feature area lives in its own top-level `.md` file named after the feature (e.g. `BATCHING.md`, `KV_PREFETCH.md`, `VRAM_ELASTIC.md`) rather than being split across subfolders.
+- The root `README.md` serves as the single navigation entry point, grouping all other pages into thematic tables of contents instead of linking them ad hoc.
+- Dated performance results are stored as timestamped filenames (e.g. `2026-10-01-gfx1100-0.1.31.json`) so benchmark series remain append-only and reproducible.

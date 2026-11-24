@@ -1,0 +1,5 @@
+Three independent SYCL `main()` binaries, each a self-contained benchmark/validator:
+- `gr_multi_parity.cpp` compares the multi-token `k::gr_read_multi` / `k::write_multi` against per-token `gr_read` / `gr_write` for T=1..8, with and without injection weights, covering both in-place and out-of-place writes; it enables the native MMVF path via `gr_set_native_mmvf(true)` and uses a pinned-host helper (`up`/`down`) plus a device allocator (`dev`).
+- `gr_bench.cpp` measures throughput of `fused_gr_read_multi` (norm+down+up) over 1–6 tokens using `FusedGrArgs[TM]`, reporting microseconds and a FNV-style checksum so two builds can be compared bitwise.
+- `fused_gr_bench.cpp` toggles between old and AMD-fast paths via `fused_gr_set_fast(f)` and asserts bit-for-bit equality of all outputs (R, lo, rs, inject_out, mixed); timing uses SYCL event profiling through `dpct::sync_barrier`.
+All three depend only on the public kernel headers `strata/kernels/gr.hpp` and `strata/kernels/fused_gr.hpp`; there is no shared library code — host-side helpers (`bf16_of`, `up`, `dev`, `down`, RNG setup) live locally inside each translation unit.

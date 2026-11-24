@@ -1,0 +1,1 @@
+SYCL/CUDA device kernels for elementwise ops (softplus, GDN gate, silu, RMS norm), the full sampling chain (penalties → top_k/top_p/min_p/temperature), and per-token verification kernels.

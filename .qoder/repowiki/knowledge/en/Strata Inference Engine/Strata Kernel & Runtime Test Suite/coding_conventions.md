@@ -1,0 +1,4 @@
+- Device-kernel tests pair a fused kernel path against both a double-precision ggml-based reference and an alternative MMQ implementation, reporting RMS/worst-row error ratios rather than bitwise equality.
+- Per-format parameter sweeps are expressed via small struct tables (e.g. `Pair { ggml_type gu, d; const char* name; }`) iterated by nested loops instead of hard-coded branches.
+- Self-contained test binaries implement their own `main()` and use lightweight helpers like `ck(cudaError_t, const char*)` for early-exit on GPU errors, rather than a unified test harness.
+- Synthetic inputs are generated in-process via fixture helpers (e.g. `fixture::write`) that construct valid wire-format structures in memory, avoiding filesystem fixtures.

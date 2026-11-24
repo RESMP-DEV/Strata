@@ -1,0 +1,1 @@
+Vanilla HTML5 + CSS custom properties (BEM-style `.st-*` classes) + unframeworked ES6 JavaScript; Jinja2 templating for chat serialization.

@@ -1,0 +1,1 @@
+Offline test suite and correctness gates that validate the conversation cache feature by comparing upstream vs. candidate engine runs through structured evidence fixtures.

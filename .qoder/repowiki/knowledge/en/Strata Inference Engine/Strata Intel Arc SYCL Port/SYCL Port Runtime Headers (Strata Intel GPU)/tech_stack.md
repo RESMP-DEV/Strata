@@ -1,0 +1,1 @@
+SYCL 2020 via OneAPI / DPCT targeting Intel Arc (Xe & i915 drivers); optional Level Zero backend used for uncached host USM (`level_zero/ze_api.h`) when present. Graph capture uses DPCT's `command_graph_*` wrappers around SYCL command graphs.

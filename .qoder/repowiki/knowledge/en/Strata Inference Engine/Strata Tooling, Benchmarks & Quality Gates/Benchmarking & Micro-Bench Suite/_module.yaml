@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/benchmarks
+title: Benchmarking & Micro-Bench Suite
+scope:
+    - bench/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 2faafe2b-bde4-4601-84e1-d38c79f87897
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 2d2be421-915f-4ae4-abf9-2c4e7557dc5d
+        title: Benchmarking & Micro-Bench Suite
+    coding_conventions:
+        id: 3d5cd894-35de-4db4-93c5-1a15651abfac
+        title: Benchmarking & Micro-Bench Suite
+    overview:
+        id: 3c3df8e5-7e65-41f5-b876-aa3291a60ed0
+        title: Benchmarking & Micro-Bench Suite
+    tech_stack:
+        id: f74dfdac-c61f-4fa4-bf38-c7be6b172f38
+        title: Benchmarking & Micro-Bench Suite
+    unique_setup_and_commands:
+        id: e52ea117-6f88-4c45-846f-c72e309ae251
+        title: Benchmarking & Micro-Bench Suite

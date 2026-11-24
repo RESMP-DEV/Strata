@@ -1,0 +1,1 @@
+Python `unittest` only; no pytest, no external testing frameworks. Golden-baseline comparison uses a JSON manifest (`test_setup_golden.json`) stored alongside the suite.

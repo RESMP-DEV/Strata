@@ -1,0 +1,1 @@
+Standalone native tooling supporting Strata: a ggml IQ3 quantize/dequantize bridge, ROCm/hipBLASLt kernel tuner and Windows DLL bundler, and the strata-vision image encoder CLI.

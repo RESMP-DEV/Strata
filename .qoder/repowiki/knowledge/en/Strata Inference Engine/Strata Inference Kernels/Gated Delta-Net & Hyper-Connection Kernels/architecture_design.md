@@ -1,0 +1,7 @@
+Three sibling headers under `strata::kernels` declare device kernels operating on a shared tensor-layout contract rather than sharing code:
+
+- `gr.hpp` — hyper-connection (HC) residual stack: `GrShapes {n_embd, hc, hc_lr}` describes a stack of `hc` parallel streams; `gr_read` computes per-stream RMSNorm + SiLU bottleneck + gated mean over streams + optional injection projection (BF16 weights in `uint16_t`), while `gr_write` blends the block output back via `2*sigmoid(inject/hc)`. A caller-owned `GrWorkspace` is carved by `gr_workspace_init` to satisfy P2.T10 zero-allocation constraints.
+- `gdn.hpp` — core GDN primitives: `GdnShapes {S=128, h_k=16, h_v=48}` with state laid out as `(S, h_v, S)` so a warp walking consecutive `j` reads contiguous memory; exposes `gdn_step`, `gdn_conv_step`, `gdn_l2_norm`, `gdn_beta_gate`, `gdn_out_norm`.
+- `fused_gdn.hpp` — performance-focused fusions replacing multiple llama.cpp launches: `fused_gdn_conv_l2`, `fused_gdn_ab`, `fused_gdn_step_norm`, and a Qwen3.6-35B-A3B variant `fused_gdn_step_norm_silu`.
+
+All kernels take an opaque `void* stream` (CUDA/HIP stream handle). Precision contracts are explicit: HC weights are BF16 stored as high bits of uint16, activations can be FP32 or BF16 selected via `gr_set_fp32_activations`/`gr_set_native_mmvf`; GDN expects pre-normalised q/k and sigmoided beta passed in by the caller. The module is header-only declarations; implementations live elsewhere and depend only on `<cstdint>`/`<cstddef>`.

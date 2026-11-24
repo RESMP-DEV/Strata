@@ -1,0 +1,1 @@
+Python tooling for packing GGUF models into i-quant IQ2/IQ3/Q2_0 packs, benchmarking the native IQ3 quantize-dequantize bridge, and generating deterministic test fixtures.

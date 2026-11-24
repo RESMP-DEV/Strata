@@ -1,0 +1,1 @@
+SYCL + Intel oneAPI DPC++ compatibility layer (`#include <sycl/sycl.hpp>`, `<dpct/dpct.hpp>`); Linux-only DRM `/proc/self/fdinfo` parsing for local VRAM accounting; native `pread`/`mmap` for GGUF streaming; optional AIO (`linux/aio_abi.h`) and Windows `_fseeki64` for large-file access.

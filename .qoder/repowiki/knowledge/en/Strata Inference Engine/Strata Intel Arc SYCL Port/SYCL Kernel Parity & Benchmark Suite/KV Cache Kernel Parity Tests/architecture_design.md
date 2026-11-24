@@ -1,0 +1,6 @@
+Three independent `main()` binaries under `sycl/src/kernels/`, each pairing one kernel family with a host reference:
+- `kv_q4_parity.cpp` validates the Fast Walsh-Hadamard Transform (`fwht256_cuda`, `fwht256_inplace_cuda`) for orthonormality/self-inverse, then exercises `kv_append_q4_step` / `kv_gather_q4_step` over a paged pool.
+- `kv_q8_parity.cpp` builds a non-identity page table, fills an INT8 KV pool via `kv_append_q8_step`, and checks bitwise equality of codes/scales plus dequantized gather output against the FP16 path.
+- `kv_stream_parity.cpp` drives `kv_stream.hpp` (resident vs streamed pools with eviction), running `kv_stream_resolve` before attention and asserting bitwise identity of attention outputs between resident and streamed paths; it covers `kKvHybrid`, `kKvQ4`, `kKvInt8`, and `kKvFp16` formats through a shared `Pools` helper.
+
+Each test allocates device memory via a local `dalloc<T>` helper wrapping `sycl::malloc_device`, uses `dpct::get_in_order_queue()` for all SYCL work, and includes only `strata/kernels/*` headers — there is no runtime framework, just self-contained benchmarks.

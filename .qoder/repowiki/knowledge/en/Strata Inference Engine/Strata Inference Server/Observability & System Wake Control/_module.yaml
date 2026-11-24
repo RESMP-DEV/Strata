@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: python_serve/observability
+title: Observability & System Wake Control
+scope:
+    - serve/prometheus.py
+    - serve/telemetry.py
+    - serve/keepawake.py
+source_files: []
+depends_on: []
+related_to:
+    - path: python_serve/web_frontend_assets
+      reason: The monitor dashboard in serve/web/ renders Prometheus metrics and GPU/CPU/RAM telemetry collected by serve/prometheus.py and serve/telemetry.py.
+kk_module_id: 138c4117-7f1b-4fda-bccf-7ae69a578bac
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 71351048-8edc-4322-bf6d-864003a2469a
+        title: Observability & System Wake Control
+    coding_conventions:
+        id: 99fd630d-c3dc-409d-bd0c-cbcdad223507
+        title: Observability & System Wake Control
+    overview:
+        id: 5c5ea259-f7b9-453b-aa2c-f61c83c35e88
+        title: Observability & System Wake Control
+    tech_stack:
+        id: 6f6a2300-12a7-4524-9e3f-6c07a3a13879
+        title: Observability & System Wake Control

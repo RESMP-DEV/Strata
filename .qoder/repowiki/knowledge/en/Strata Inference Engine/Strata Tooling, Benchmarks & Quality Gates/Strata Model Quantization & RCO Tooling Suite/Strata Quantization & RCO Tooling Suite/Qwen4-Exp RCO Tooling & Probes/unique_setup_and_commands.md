@@ -1,0 +1,1 @@
+`validate_qwen4exp_rco.py` requires `transformers >= 5.16` and expects an external RCO implementation at `~/.local/share/strata-tools/RCO`, loaded dynamically via `importlib.machinery.SourceFileLoader`; many scripts are designed to run host-side without GPU or with only CPU-only torch (see `try/except ImportError` around `torch.nn.Module` in `qwen4exp_ple_stream.py`).

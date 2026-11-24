@@ -1,0 +1,1 @@
+Python CLI tools and a C++ vision encoder that build/inspect Strata quantized packs, implement the reference tokenizer, and expose an MCP server for AI assistants to manage Strata.

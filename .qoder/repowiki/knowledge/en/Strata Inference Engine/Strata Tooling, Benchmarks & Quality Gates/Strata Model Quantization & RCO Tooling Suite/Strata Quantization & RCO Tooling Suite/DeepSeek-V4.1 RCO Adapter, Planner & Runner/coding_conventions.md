@@ -1,0 +1,5 @@
+- Heavy third-party dependencies (torch, transformers, scripts.check_deepseek) are imported lazily inside functions or via `importlib.util.spec_from_file_location` so the modules remain importable in a bare interpreter.
+- Configuration and tensor geometry are validated against hard-coded pinned constants (layer counts, expert counts, dtype/shape specs) with explicit `PlanError` / `RcoAdapterError` messages describing the mismatch.
+- Exact integer arithmetic is used for all budget calculations via `fractions.Fraction` and custom `round_ratio` helpers instead of floating-point rounding.
+- Public APIs expose small typed dataclasses/namedtuples (`MoeCounts`, `TensorClass`) and raise domain-specific exception subclasses (`RcoAdapterError`, `PlanError`, `RunnerError`) rather than generic exceptions.
+- Each production module ships a sibling `test_*.py` that reloads the module through `importlib.util.spec_from_file_location` to avoid importing it into the test process namespace.

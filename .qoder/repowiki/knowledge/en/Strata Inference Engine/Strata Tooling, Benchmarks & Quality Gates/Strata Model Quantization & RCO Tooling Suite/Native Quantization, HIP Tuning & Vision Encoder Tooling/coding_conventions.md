@@ -1,0 +1,3 @@
+- Each sub-tool is fully self-contained with its own build manifest (`CMakeLists.txt` or standalone scripts) and links against pinned llama.cpp sources rather than shared library paths.
+- Windows ROCm packaging is driven by explicit dependency discovery: `dll_closure.py` parses PE import tables directly instead of maintaining a hard-coded DLL list, so the closure adapts when ROCm versions change.
+- Per-architecture tuning results are persisted as named text tables (`gfxNNNN-hipblaslt-*.txt`) keyed by GPU generation and hipBLASLt version, rather than being computed at runtime.

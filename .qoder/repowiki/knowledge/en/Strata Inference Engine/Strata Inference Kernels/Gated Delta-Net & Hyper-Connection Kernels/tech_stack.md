@@ -1,0 +1,1 @@
+CUDA/HIP device kernels exposed through plain C++ headers; BF16 weights packed as `uint16_t` high-bits to halve dense weight footprint (~1.37 GiB of the 5.3 GiB model); stream-based async execution via opaque `void*` handles.

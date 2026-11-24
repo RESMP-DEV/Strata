@@ -1,0 +1,1 @@
+Intel oneAPI DPC++ / SYCL via dpct-generated headers (`sycl/sycl.hpp`, `dpct/dpct.hpp`); GGUF reader and ggml-cpu dequantization used by `native_expert_parity.cpp`.

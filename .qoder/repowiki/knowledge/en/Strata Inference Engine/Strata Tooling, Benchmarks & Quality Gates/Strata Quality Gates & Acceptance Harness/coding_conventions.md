@@ -1,0 +1,5 @@
+- Each gate script defines a module-level `ROOT = Path(__file__).resolve().parents[1]` and resolves sibling paths relative to it, never relying on cwd.
+- External tooling is launched via `subprocess.run([...], cwd=ROOT, check=False, text=True)` and return codes are translated into PASS/FAIL print lines before propagating as `sys.exit(main())`.
+- Long-running or multi-step gates write a structured JSON receipt under `build/reports/<gate>/receipt.json` (with a temp file rename) recording `recorded_at`, `platform`, `source_revision`, `scope`, `checks`, and `aggregate_passed`.
+- Host-safety guarantees are declared in the module docstring and enforced by avoiding imports of heavy libraries (torch, transformers), network access, model downloads, or GPU work where stated.
+- Gate selection lists such as `SELECTED_SETUP_TESTS` are kept as tuples at module top level and asserted for uniqueness by corresponding tests in `scripts/tests/`.

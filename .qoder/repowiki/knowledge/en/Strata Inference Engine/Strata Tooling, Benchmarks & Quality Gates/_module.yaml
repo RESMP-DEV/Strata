@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: tooling_and_benchmarks
+title: Strata Tooling, Benchmarks & Quality Gates
+scope:
+    - tools/
+    - scripts/
+    - bench/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 543ed038-efce-411b-9291-1d4260c97d68
+kk_ordinal: 11
+kk_cards:
+    architecture_design:
+        id: 99d01552-f194-4202-9740-8ac01a814e19
+        title: Strata Tooling, Benchmarks & Quality Gates
+    coding_conventions:
+        id: 701cec4c-03dc-4522-8c7a-3f05ab99cd3e
+        title: Strata Tooling, Benchmarks & Quality Gates
+    overview:
+        id: e2ee2771-6d22-4ae6-b783-b08b73aaaaa4
+        title: Strata Tooling, Benchmarks & Quality Gates
+    tech_stack:
+        id: 31b8180b-90ee-440d-b0b7-319052ab277d
+        title: Strata Tooling, Benchmarks & Quality Gates
+    unique_setup_and_commands:
+        id: bfe4d7e9-60e5-47b7-a469-ec16cdc520ad
+        title: Strata Tooling, Benchmarks & Quality Gates

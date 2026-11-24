@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/hip_backend
+title: HIP (AMD) Backend Tooling & Benchmarks
+scope:
+    - tools/hip/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ccd48427-cf23-49f4-a6cd-3c7402f4379d
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: 8368b282-59aa-4e27-9452-ebd1edb4f726
+        title: HIP (AMD) Backend Tooling & Benchmarks
+    coding_conventions:
+        id: e643a8d9-ea60-4a53-8478-8c6b3343198b
+        title: HIP (AMD) Backend Tooling & Benchmarks
+    overview:
+        id: c641db94-9315-4360-bc29-145951ec957b
+        title: HIP (AMD) Backend Tooling & Benchmarks
+    tech_stack:
+        id: ef211de7-b424-4659-ae49-ba83fd64753c
+        title: HIP (AMD) Backend Tooling & Benchmarks
+    unique_setup_and_commands:
+        id: b4ee5e37-6ecb-4846-a220-0be2c717a3da
+        title: HIP (AMD) Backend Tooling & Benchmarks

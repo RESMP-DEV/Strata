@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/quantize_iq_tables
+title: IQ Quantization Parity & Benchmark Harnesses
+scope:
+    - sycl/src/kernels/iq2xs_host_tables.inc
+    - sycl/src/kernels/iq_parity.cpp
+    - sycl/src/kernels/iq_multi_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: eeada356-a759-4029-a684-38f8e3c4ca2c
+kk_cards:
+    architecture_design:
+        id: 81ddc4d5-362d-48ad-9e62-11c3a7a94396
+        title: IQ Quantization Parity & Benchmark Harnesses
+    coding_conventions:
+        id: da100b23-d25e-4d22-ac66-2193b27f167d
+        title: IQ Quantization Parity & Benchmark Harnesses
+    overview:
+        id: 5104e305-5507-459c-90cc-0a8353bef3fe
+        title: IQ Quantization Parity & Benchmark Harnesses
+    tech_stack:
+        id: a9cfbe60-36a2-44d1-afe9-1ca1de08d456
+        title: IQ Quantization Parity & Benchmark Harnesses
+    unique_setup_and_commands:
+        id: 7163e31f-df95-44b1-bd0a-d263daf37554
+        title: IQ Quantization Parity & Benchmark Harnesses

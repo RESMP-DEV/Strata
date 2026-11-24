@@ -1,0 +1,1 @@
+SYCL + oneAPI DPC++ Compatibility Tool (`dpct`); HIP builds gated by `STRATA_USE_HIP`/`__HIPCC__` for RDNA4 WMMA paths; Q4_0 KV data uses ggml-style {fp16 d, 16 code bytes} blocks via `kv_q4.hpp`.

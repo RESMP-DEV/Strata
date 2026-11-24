@@ -1,0 +1,6 @@
+Three independent, side-effect-free modules under `serve/`:
+- `prometheus.py` exposes a single `render(m, lat)` function that turns the shared `Service.metrics()` dict plus a `Latencies` snapshot into a Prometheus scrape. It re-emits vLLM's canonical metric names (`vllm:*`) for dashboard compatibility and prefixes Strata-only facts with `strata:` (e.g. `strata:live_tok_s`, `strata:gpu_util`). Latency histograms (TTFT, inter-token latency, end-to-end) are maintained in-process via a lock-guarded `Histogram` bucket array using vLLM's fixed BUCKETS.
+- `telemetry.py` runs a background sampling thread that keeps the last 60 readings per series for sparklines. It provides three backend adapters — `_Nvml` (NVML ctypes on NVIDIA), `_Amd` (Linux amdgpu sysfs), macOS IOKit path — all exposing the same `ok()/name()/read()` interface so callers can pick one at runtime without knowing the vendor.
+- `keepawake.py` implements a `KeepAwake` class that calls `SetThreadExecutionState` on Windows only; it is a reference-counted guard (`acquire`/`release`) coordinated by a daemon thread and registered via `atexit`. It does nothing on non-Windows platforms.
+
+There is no shared base class between the telemetry backends — discovery is done at call sites. None of these modules import each other, keeping them independently usable.

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: kernels/rope_sampler_mrope
+title: RoPE Rotation & Token Sampling Kernels
+scope:
+    - include/strata/kernels/rope.hpp
+    - include/strata/kernels/mrope.hpp
+    - include/strata/kernels/sampler.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: feffc34f-92fe-4f11-8d92-a3d5b5c79c40
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: f335eed8-5694-4a5a-8963-b9f1c9bd2d10
+        title: RoPE Rotation & Token Sampling Kernels
+    coding_conventions:
+        id: 332c4aed-e20a-4b75-9ecb-107ebb9396dc
+        title: RoPE Rotation & Token Sampling Kernels
+    overview:
+        id: 279762db-a0dc-4c5f-b01b-7fcae2cd8548
+        title: RoPE Rotation & Token Sampling Kernels
+    tech_stack:
+        id: 80bf59bc-0f2c-490a-be93-b254edaaea86
+        title: RoPE Rotation & Token Sampling Kernels
+    unique_setup_and_commands:
+        id: fbdc72f7-5131-4b83-ae7f-2a4df007b3df
+        title: RoPE Rotation & Token Sampling Kernels

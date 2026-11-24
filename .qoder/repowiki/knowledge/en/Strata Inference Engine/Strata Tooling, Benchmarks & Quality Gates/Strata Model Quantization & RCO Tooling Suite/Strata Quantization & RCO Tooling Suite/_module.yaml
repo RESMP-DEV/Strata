@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing
+title: Strata Quantization & RCO Tooling Suite
+scope:
+    - tools/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ba4185cf-f09a-43a9-be17-333acd008b4d
+kk_cards:
+    architecture_design:
+        id: 8215b5a1-b91a-4ed6-8f3c-fb1fae94aecc
+        title: Strata Quantization & RCO Tooling Suite
+    coding_conventions:
+        id: 104ce681-a45f-4916-8a5b-b5a1c4934bb4
+        title: Strata Quantization & RCO Tooling Suite
+    overview:
+        id: a63b82dc-1276-4a05-bfb5-abe61781a5fc
+        title: Strata Quantization & RCO Tooling Suite
+    tech_stack:
+        id: d5ac900d-16ce-4e50-9074-1f868c32fd96
+        title: Strata Quantization & RCO Tooling Suite
+    unique_setup_and_commands:
+        id: 7650c11b-1e6d-42f8-899e-8d212f74f8c6
+        title: Strata Quantization & RCO Tooling Suite

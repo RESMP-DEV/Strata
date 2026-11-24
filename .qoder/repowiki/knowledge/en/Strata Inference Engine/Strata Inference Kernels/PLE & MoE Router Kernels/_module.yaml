@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: kernels/ple_route_prior
+title: PLE & MoE Router Kernels
+scope:
+    - include/strata/kernels/ple.hpp
+    - include/strata/kernels/route_prior.hpp
+    - include/strata/kernels/router_top10.hpp
+source_files: []
+depends_on: []
+related_to:
+    - path: ngram
+      reason: N-gram table streaming reader (src/ngram/) supplies PLE block token embeddings consumed by the MoE router kernels in src/kernels/ple_route_prior.
+kk_module_id: f3684b20-e258-41a9-9837-129bc5623ba6
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 9ce89c84-a416-4875-a658-cb7d41690f68
+        title: PLE & MoE Router Kernels
+    coding_conventions:
+        id: dc1e5523-9f13-478d-9a97-c230455d0072
+        title: PLE & MoE Router Kernels
+    overview:
+        id: b16ff193-806e-4238-a3e1-82dfb6dcd889
+        title: PLE & MoE Router Kernels
+    tech_stack:
+        id: 78829a70-9be6-4a1f-8774-959e13254b48
+        title: PLE & MoE Router Kernels

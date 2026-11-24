@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/cuda_device_kernels/misc_kernels
+title: "CUDA Device Kernels: Elementwise, Sampler & Verification"
+scope:
+    - sycl/src/kernels/cuda/sampler.dp.cpp
+    - sycl/src/kernels/cuda/verify_kernels.dp.cpp
+    - sycl/src/kernels/cuda/elementwise.dp.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b8be49f9-9b4a-49db-a6aa-2165d5ac88d2
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: a2968def-3ebc-44d3-863e-45beb84c2513
+        title: "CUDA Device Kernels: Elementwise, Sampler & Verification"
+    coding_conventions:
+        id: d3029a4e-de52-4406-b1fd-23000bd28312
+        title: "CUDA Device Kernels: Elementwise, Sampler & Verification"
+    overview:
+        id: 3bc8e1de-2a4c-4aeb-87a0-c434fb5b9b9b
+        title: "CUDA Device Kernels: Elementwise, Sampler & Verification"
+    tech_stack:
+        id: 97461d5f-262b-4967-a9b5-78fdcb828936
+        title: "CUDA Device Kernels: Elementwise, Sampler & Verification"
+    unique_setup_and_commands:
+        id: 527fc197-c9cd-4d6f-9664-4a665bcbeb13
+        title: "CUDA Device Kernels: Elementwise, Sampler & Verification"

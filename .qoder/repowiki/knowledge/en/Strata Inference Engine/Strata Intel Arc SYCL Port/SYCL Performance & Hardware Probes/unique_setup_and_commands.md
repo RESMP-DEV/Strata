@@ -1,0 +1,1 @@
+Each probe accepts command-line arguments documented in its top-of-file comment (e.g. `./arena_rw <GiB> [slot_bytes=1971200] [batch=64] [zero=1] [verify_after_fill=1]`, `./fp64_cost [launches=4000]`, `./alias_scan [n=40] [seed=1] [max_mib=6000]`). On Intel Arc Alchemist/Battlemage, FP64 probes require `IGC_EnableDPEmulation=1 OverrideDefaultFP64Settings=1` before execution.

@@ -1,0 +1,4 @@
+- Each public domain header (e.g. `blas_utils.hpp`, `rng_utils.hpp`, `dnnl_utils.hpp`) is paired with a `detail/*_utils_detail.hpp` file containing the heavy template implementations, keeping the public surface minimal.
+- Backend selection between the in-tree DPCT implementation and the external `syclcompat` library is gated uniformly by the `USE_DPCT_HELPER` macro inside `compat_service.hpp`, which rebinds a local `ns` namespace accordingly.
+- Public headers guard themselves with `#ifndef __DPCT_<NAME>_HPP__` include guards and wrap their contents in the `dpct` namespace, while cross-platform attributes use the locally defined `__dpct_inline__` / `__dpct_align__` / `__dpct_noinline__` macros rather than platform intrinsics directly.
+- Optional dependencies such as oneMKL are detected at preprocessor time using `__has_include(<oneapi/...>)` and fall back to throwing `std::runtime_error` or triggering `#error` when unavailable, instead of failing compilation.

@@ -1,0 +1,1 @@
+Quality gates are invoked as standalone scripts under `scripts/` (e.g. `python scripts/check_structure.py`, `python scripts/b550_acceptance.py`) and exercised from `scripts/tests/`; benchmark results live in `bench/results/<YYYY-MM-DD-slug>/` and are committed as static data.

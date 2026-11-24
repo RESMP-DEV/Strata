@@ -1,0 +1,1 @@
+Each test file is independently executable: `python tools/test_<name>.py` or `python -m unittest tools.test_<name>`. Golden-baseline regeneration requires `python tools/test_setup_golden.py --write`. The packer tools require llama.cpp's `gguf-py` to be present at one of the locations resolved by `_paths.gguf_py()`.

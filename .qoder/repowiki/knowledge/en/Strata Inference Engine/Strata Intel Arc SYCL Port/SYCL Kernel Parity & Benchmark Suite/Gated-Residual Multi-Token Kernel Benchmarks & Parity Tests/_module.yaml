@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/gr_multi_bench
+title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+scope:
+    - sycl/src/kernels/gr_multi_parity.cpp
+    - sycl/src/kernels/gr_bench.cpp
+    - sycl/src/kernels/fused_gr_bench.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 87ba01bf-b200-4532-933e-3fad7c270ea8
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 7164d416-3852-451a-9681-fb2ef0eff8b5
+        title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+    coding_conventions:
+        id: da7daf70-5287-4922-9c5c-ddba26ef49ce
+        title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+    overview:
+        id: e2056748-7a6d-43ee-958f-822ca7061820
+        title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+    tech_stack:
+        id: 9c192232-75d1-442f-b945-9f0d12670d10
+        title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+    unique_setup_and_commands:
+        id: 93b996d1-a14e-4c30-9ee4-00fc0005b3bc
+        title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests

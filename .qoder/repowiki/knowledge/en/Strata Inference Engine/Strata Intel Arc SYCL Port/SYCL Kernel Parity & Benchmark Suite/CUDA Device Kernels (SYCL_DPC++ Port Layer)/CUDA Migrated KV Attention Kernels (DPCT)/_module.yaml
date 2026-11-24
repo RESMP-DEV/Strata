@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/cuda_device_kernels/kv_attention_kernels
+title: CUDA Migrated KV Attention Kernels (DPCT)
+scope:
+    - sycl/src/kernels/cuda/kv_q4.dp.cpp
+    - sycl/src/kernels/cuda/kv_q8.dp.cpp
+    - sycl/src/kernels/cuda/kv_stream.dp.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 371899b4-6847-453e-834b-561ca0740dc1
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: f342a7cd-1d5c-4050-9efa-7e541a2183cf
+        title: CUDA Migrated KV Attention Kernels (DPCT)
+    coding_conventions:
+        id: 6c533dd4-f27d-4670-993a-afc5b0a655d1
+        title: CUDA Migrated KV Attention Kernels (DPCT)
+    overview:
+        id: 02ffd5c7-4172-463b-b05d-6d637f1e173f
+        title: CUDA Migrated KV Attention Kernels (DPCT)
+    tech_stack:
+        id: a485ac2b-3933-452b-b341-917d7400984c
+        title: CUDA Migrated KV Attention Kernels (DPCT)

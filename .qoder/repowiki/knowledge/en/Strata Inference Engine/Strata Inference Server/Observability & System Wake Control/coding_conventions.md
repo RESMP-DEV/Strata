@@ -1,0 +1,4 @@
+- Optional hardware backends expose a uniform `ok()` / `name()` / `read()` adapter interface so callers select one implementation at runtime without vendor-specific branches.
+- Failing to read a sensor returns `None` rather than raising; consumers treat `None` as absent data instead of aborting.
+- Prometheus output is built line-by-line into an `out` list with one `# HELP` + `# TYPE` header emitted per metric family before its first sample, matching the official text-format spec.
+- Background state is guarded by a `threading.Condition` with a `closed` flag and a daemon thread, ensuring clean shutdown via `atexit.register`.

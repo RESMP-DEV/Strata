@@ -1,0 +1,1 @@
+C++ with CUDA (`*.cu`) and HIP (`*.cpp` under `tests/hip/`) variants; device tests compare against ggml's `to_float` dequantization as a double-precision reference; plugin tests build against the `strata_plugin_abi` interface.

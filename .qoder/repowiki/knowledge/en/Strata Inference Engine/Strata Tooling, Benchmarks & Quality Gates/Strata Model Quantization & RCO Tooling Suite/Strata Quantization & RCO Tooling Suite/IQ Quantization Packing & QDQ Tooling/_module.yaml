@@ -1,0 +1,37 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/iq_pack_family
+title: IQ Quantization Packing & QDQ Tooling
+scope:
+    - tools/iq_pack.py
+    - tools/iq_fixture.py
+    - tools/iq3_qdq.py
+    - tools/test_iq_pack.py
+    - tools/test_iq3_qdq.py
+    - tools/bench_iq3.py
+    - tools/bench_iq3_scale.py
+    - tools/test_bench_eviction.py
+    - tools/embd_bf16_pack.py
+source_files: []
+depends_on: []
+related_to:
+    - path: artifact_loading
+      reason: IQ quantization packing tools consume artifact_loading's GGUF reader to pack models into i-quant IQ2/IQ3/Q2_0 layouts.
+    - path: tooling_and_benchmarks/model_quantization_rco_packers/native_subsystems
+      reason: Native subsystems provide ggml IQ3 quantize/dequantize bridge consumed by IQ packing family and HIP backend tooling for ROCm kernel tuning.
+kk_module_id: 0ac5c9f9-0840-4417-be5a-b8d298e29344
+kk_cards:
+    architecture_design:
+        id: 03b76ca4-d5f1-4663-99d2-35e64e77d5f3
+        title: IQ Quantization Packing & QDQ Tooling
+    coding_conventions:
+        id: dbee1cd9-b18b-446c-9420-f0f16779feb1
+        title: IQ Quantization Packing & QDQ Tooling
+    overview:
+        id: 0bc72299-a6d9-4653-98cb-d2c90c000655
+        title: IQ Quantization Packing & QDQ Tooling
+    tech_stack:
+        id: 488896af-9192-465c-bca7-6d04c7650309
+        title: IQ Quantization Packing & QDQ Tooling
+    unique_setup_and_commands:
+        id: 67339a3d-1c98-4de7-a8ed-ec2c9456a1b6
+        title: IQ Quantization Packing & QDQ Tooling

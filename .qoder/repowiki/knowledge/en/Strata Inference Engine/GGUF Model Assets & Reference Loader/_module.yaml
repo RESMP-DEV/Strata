@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: data_assets
+title: GGUF Model Assets & Reference Loader
+scope:
+    - data/
+    - third_party/ggml/
+    - ref/
+source_files: []
+depends_on: []
+related_to:
+    - path: artifact_loading
+      reason: The GGUF model manifests and Python reference loader in data_assets validate the C++ artifact_loading reader against known-good weight layouts.
+kk_module_id: 4578a34a-4f7e-492d-9af3-895def57b2bb
+kk_ordinal: 15
+kk_cards:
+    architecture_design:
+        id: 0e482dc1-2e52-4aed-aaf8-bda2a0d15e17
+        title: GGUF Model Assets & Reference Loader
+    coding_conventions:
+        id: 414e5484-ae42-41d9-a93a-7fb209766ef6
+        title: GGUF Model Assets & Reference Loader
+    overview:
+        id: 6f932b22-6b37-4813-acb2-9dadb46b6ed5
+        title: GGUF Model Assets & Reference Loader
+    tech_stack:
+        id: 005f182d-a0ed-43a0-a7ef-ca6879ee576c
+        title: GGUF Model Assets & Reference Loader

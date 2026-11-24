@@ -1,0 +1,1 @@
+SYCL + oneAPI DPC++ Compatibility Tool (`dpct/dpct.hpp`) for device memory and queue operations; `strata/kernels/*` headers provide the actual kernel APIs being validated.

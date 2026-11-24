@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: intel_sycl_port/core_runtime/session_orchestration
+title: Session Orchestration & Captured-Graph Runtime
+scope:
+    - sycl/src/core/session.cpp
+    - sycl/src/core/graph.cpp
+    - sycl/src/core/layer.cpp
+    - sycl/src/core/mtp.cpp
+    - sycl/src/core/concurrent_main.cpp
+    - sycl/src/core/overlap_main.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d7bdcf11-5a0d-4f9b-b344-fc3e2a7e11ff
+kk_cards:
+    architecture_design:
+        id: f206cc74-a2d8-49e8-9b49-12cdc1a0c463
+        title: Session Orchestration & Captured-Graph Runtime
+    coding_conventions:
+        id: 40bf956f-d834-48a8-a628-20283bd8ca13
+        title: Session Orchestration & Captured-Graph Runtime
+    overview:
+        id: 64b2065f-dfbc-4b2e-be99-1e367cbf1f0e
+        title: Session Orchestration & Captured-Graph Runtime
+    tech_stack:
+        id: 6d6968a1-2cb9-4442-82dc-9e9afa49215f
+        title: Session Orchestration & Captured-Graph Runtime
+    unique_setup_and_commands:
+        id: db246dfc-d5ee-42d9-8414-67a1ef443b81
+        title: Session Orchestration & Captured-Graph Runtime

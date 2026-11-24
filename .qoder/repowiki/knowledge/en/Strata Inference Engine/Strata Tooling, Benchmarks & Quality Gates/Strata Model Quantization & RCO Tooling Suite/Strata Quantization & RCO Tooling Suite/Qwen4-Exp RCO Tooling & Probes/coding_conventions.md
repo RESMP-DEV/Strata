@@ -1,0 +1,5 @@
+- Each tool exposes a module-level `*_FORMAT` string constant (e.g. `SWEEP_FORMAT`, `PROBE_FORMAT`, `PLE_FORMAT`, `RCO_FORMAT`) that serves as a versioned receipt schema identifier, asserted by the corresponding `test_qwen4exp_*.py` file.
+- Tools raise domain-specific exception subclasses (`RcoError`, `ProbeError`, `PleStreamError`) instead of generic `ValueError`/`RuntimeError` so callers can distinguish failure modes.
+- Test files import their target script through `importlib.util.spec_from_file_location` with `sys.path.insert(0, ...)` so they validate the module's public API without requiring installation.
+- Scripts use lazy local imports (e.g. `import torch` inside functions, `from transformers.models.qwen4_exp.configuration_qwen4_exp import Qwen4ExpTextConfig` inside `tiny_text_config`) to keep modules importable on hosts lacking heavy dependencies.
+- Heavy checkpoint I/O is implemented as stream-through-one-shard-at-a-time readers that slice tensors in place rather than loading the full model into memory.

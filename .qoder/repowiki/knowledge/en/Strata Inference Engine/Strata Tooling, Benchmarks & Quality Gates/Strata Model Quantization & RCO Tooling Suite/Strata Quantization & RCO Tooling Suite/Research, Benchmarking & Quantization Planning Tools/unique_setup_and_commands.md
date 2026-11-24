@@ -1,0 +1,1 @@
+Scripts assume an installed Strata engine with `setup.py --calibrate` having cloned llama.cpp into `third_party/llama.cpp/`; if absent, set `$STRATA_GGUF_PY` to point at a checkout containing `gguf/`. Run tests as `python -m unittest tools.test_*` or directly `python tools/<script> <args>` per each script's docstring usage block.

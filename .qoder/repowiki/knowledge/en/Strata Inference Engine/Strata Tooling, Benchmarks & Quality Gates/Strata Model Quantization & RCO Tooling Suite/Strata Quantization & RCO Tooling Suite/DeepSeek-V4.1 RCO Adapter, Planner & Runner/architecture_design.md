@@ -1,0 +1,9 @@
+Three cooperating layers plus a runner and unit tests:
+
+- `deepseek_rco_adapter.py` — runtime adapter that implements the stock RCO contract (`get_moe_info`, `install_wrappers`, `remove_wrappers`, `evaluate_with_mask`) against `DeepseekV41SparseMoeBlock`, resolving nested `text_config`, decoder-layer paths, router triple semantics, shared-expert addition, and fused expert calls; torch is imported lazily via `_torch()` so the module imports cleanly without it.
+- `deepseek_rco_plan.py` — dependency-free preflight planner: reads only `config.json` + `model.safetensors.index.json`, classifies every indexed tensor against the checked-in shape manifest in `data/deepseek_v41_manifest.json`, and emits the `strata-deepseek-rco-plan-v1` format using exact `fractions.Fraction` arithmetic; depends on `scripts/check_deepseek` for manifest parsing.
+- `deepseek_rco_materialization_plan.py` — builds a `strata-deepseek-rco-materialization-plan-v1` by layering strict validation of manifest/config/mask inputs on top of the plan module (imports `deepseek_rco_plan as base`), pinning repo/revision and geometry constants.
+- `rco_adapter_runner.py` — host-safe entry point that locates the pinned stock RCO tree under `~/.local/share/strata-tools/RCO` (revision `9a1e09c...`), loads `search.prune` under its stock name, swaps in four adapter functions for the duration of the run, then restores them; supports `--mode deepseek` (injection) and `--mode qwen4exp` (pass-through).
+- Each source file has a matching `test_<module>.py` that loads the target via `importlib.util.spec_from_file_location` rather than a normal import, isolating test dependencies from the production modules.
+
+Dependency direction is one-way: runner → adapter; materialization planner → plan module; no circular imports. All three planners are pure standard-library / metadata-only tools that never open checkpoint shards.

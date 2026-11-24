@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: kernels/moe_router_expert
+title: MoE Router, Shared Expert & CPU Expert Kernels
+scope:
+    - include/strata/kernels/native_moe.hpp
+    - include/strata/kernels/shared_expert.hpp
+    - include/strata/kernels/cpu/expert.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 618c3f19-d063-439d-b287-9c9b7e269e2c
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 4b801aae-c14a-426d-91c2-bafebea4af72
+        title: MoE Router, Shared Expert & CPU Expert Kernels
+    coding_conventions:
+        id: 86206311-6f8a-4860-b0ee-4e004e1a9078
+        title: MoE Router, Shared Expert & CPU Expert Kernels
+    overview:
+        id: f575b072-7846-4725-9c60-808f53b08846
+        title: MoE Router, Shared Expert & CPU Expert Kernels
+    tech_stack:
+        id: e2f45b66-dafa-4c01-a2d7-5a07eb830e33
+        title: MoE Router, Shared Expert & CPU Expert Kernels
+    unique_setup_and_commands:
+        id: e527a4b4-a3a1-4096-98ab-58a3b7a278c6
+        title: MoE Router, Shared Expert & CPU Expert Kernels

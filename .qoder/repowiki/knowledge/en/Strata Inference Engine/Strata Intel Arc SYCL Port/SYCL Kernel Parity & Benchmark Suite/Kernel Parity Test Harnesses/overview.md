@@ -1,0 +1,1 @@
+Standalone host-side parity tests that drive SYCL kernels for rope sampling, the token sampler chain, and control vectors against serial reference implementations.

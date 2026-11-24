@@ -1,0 +1,3 @@
+- Each architecture series provides a trio of inline helpers: an `is_smNN()` predicate on raw `(major, minor)`, a `series()` function that reads the corresponding `STRATA_*_PERF` env var once into a static bool, and a `NN_default(major, minor)` that combines both.
+- Kernels gated by these headers remain bitwise-equivalent to their fallbacks, so enabling them is treated as a pure performance toggle rather than a numerics change.
+- Per-kernel overrides follow the pattern `sm75_switch("ENV_VAR_NAME", major, minor)`: unset falls back to the series default, while any set value is interpreted as 0-off / non-zero-on regardless of card model.

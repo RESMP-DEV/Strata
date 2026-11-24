@@ -1,0 +1,6 @@
+- Device kernels take one thread per output row, compute the output index from `item_ct1.get_group(2)` and `get_local_id(2)`, and early-return when `o >= n_out`.
+- Shared/local buffers for per-block data (codebook, partial sums) are allocated through `sycl::ext::oneapi::group_local_memory_for_overwrite<T[]>` and populated by the first N threads followed by a `local_space` barrier before any other thread reads them.
+- Warp-level reductions use lane-strided loops (`i += 32`) combined with `dpct::experimental::shift_sub_group_left` tree-shuffle accumulation under `[[sycl::reqd_sub_group_size(32)]]`.
+- Launch configuration wraps `parallel_for` in a block declaring `sycl::ext::oneapi::experimental::properties{use_root_sync}` and submits to either `strata::q_of(stream)` or `dpct::get_in_order_queue()` depending on whether an external stream was provided.
+- Host entry points validate `n_in <= 0 || n_out <= 0` up-front and reject shape misalignments against compile-time block constants (e.g. `QK=64`) with a `fprintf` + `std::exit(1)` error path.
+- All kernel code lives in an anonymous namespace and is exposed only through a thin C-style host function declared in the matching `strata/kernels/<name>.hpp` header.

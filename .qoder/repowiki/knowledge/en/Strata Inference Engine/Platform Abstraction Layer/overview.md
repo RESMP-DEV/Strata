@@ -1,0 +1,1 @@
+Cross-platform OS and hardware abstractions for memory pinning, unbuffered async file I/O, host-side resource limits, CPU affinity, and HIP/CUDA compatibility shims.

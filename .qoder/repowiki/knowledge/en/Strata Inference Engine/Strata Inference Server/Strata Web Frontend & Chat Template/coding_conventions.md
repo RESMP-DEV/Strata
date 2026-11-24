@@ -1,0 +1,4 @@
+- UI fragments are composed via the inline `icon(name, cls)` helper that resolves `<use href="web/sprite.svg#i-${name}"/>` rather than embedding SVG markup directly.
+- Theme state is persisted under the `strata.*` localStorage namespace and applied by setting `document.documentElement.dataset.theme` to `light` or `dark`.
+- Views inside the SPA are hidden/shown by toggling the `hidden` attribute on `view--*` sections and updating each tab button's `aria-selected` based on `data-tab`.
+- Jinja templates raise explicit errors via `raise_exception(...)` for unsupported content shapes (unexpected item types, missing messages, images in system messages).

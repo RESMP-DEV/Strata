@@ -1,0 +1,1 @@
+C++17 headers with AVX2/AVX512 intrinsics on the CPU side; CUDA/HIP kernels on the GPU side, with sm_90+ dependent-launch helpers via programmatic launch primitives.

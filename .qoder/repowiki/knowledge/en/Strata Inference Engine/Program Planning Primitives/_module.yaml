@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: program_graph
+title: Program Planning Primitives
+scope:
+    - src/program/
+    - include/strata/program/
+source_files: []
+depends_on: []
+related_to:
+    - path: prefill_engine
+      reason: Prefill engine consumes planning primitives from program_graph to partition layers across stages and resolve prompt K/V and message boundaries.
+kk_module_id: 3373cc57-c8a4-4edd-a863-d40d19349bb0
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: c5216249-7b89-44dd-8b25-97e6178dce1d
+        title: Program Planning Primitives
+    coding_conventions:
+        id: b1caaa23-af09-4747-a460-10a4affd0bdd
+        title: Program Planning Primitives
+    overview:
+        id: fde6a2b3-ae16-4e1a-b7f6-c97c3250d3a8
+        title: Program Planning Primitives
+    tech_stack:
+        id: ed6e0216-1fe7-4a05-8709-2a91710a3e17
+        title: Program Planning Primitives
+    unique_setup_and_commands:
+        id: 6c9de5e3-a823-4ba1-8e54-38d77770c6d2
+        title: Program Planning Primitives

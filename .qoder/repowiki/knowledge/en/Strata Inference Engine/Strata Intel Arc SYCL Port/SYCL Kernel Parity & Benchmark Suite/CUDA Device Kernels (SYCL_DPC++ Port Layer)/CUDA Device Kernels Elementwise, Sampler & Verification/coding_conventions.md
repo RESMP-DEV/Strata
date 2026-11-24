@@ -1,0 +1,5 @@
+- Each device function is marked `__dpct_inline__` and discovers its index via `sycl::ext::oneapi::this_work_item::get_nd_item<3>()`, computing `i = group(2)*local_range(2) + local_id(2)` followed by an early `if (i >= n) return;` guard.
+- Warp-level reductions use `dpct::experimental::shift_sub_group_left` / `permute_sub_group_by_xor` / `select_from_sub_group` with explicit lane masks (`0xFFFFFFFFu`) instead of OpenCL C `__shfl_*` intrinsics.
+- Shared-memory helpers access local memory through `sycl::ext::oneapi::group_local_memory_for_overwrite<T[N]>` and synchronize with `item_ct1.barrier(sycl::access::fence_space::local_space);` around the barrier.
+- Host-side error checking follows DPCT's pattern of assigning `const dpct::err0 e = 0;` with explanatory comments noting SYCL uses exceptions rather than error codes.
+- Kernel correctness is preserved by transcribing the operation order from the single-token CPU reference (e.g. verify_kernels comment: 'bit for bit') rather than reordering math.

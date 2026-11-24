@@ -1,0 +1,1 @@
+Run the head-to-head suite via `python bench/bench_vs_llama.py prompts|run|quality|summary --out DIR --tokenizer DIR --corpus FILE... --machine CFG.json`; each result directory documents its own build command in a `README.md`. Micro-benches are built alongside the engine and executed as standalone binaries.

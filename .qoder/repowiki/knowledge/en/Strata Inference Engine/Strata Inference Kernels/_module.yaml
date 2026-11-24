@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: kernels
+title: Strata Inference Kernels
+scope:
+    - src/kernels/
+    - include/strata/kernels/
+source_files: []
+depends_on: []
+related_to:
+    - path: tests
+      reason: Tests module runs end-to-end and unit tests for GGUF loader, expert cache, routing, prefill kernels (CUDA/HIP), and accelerator plugin ABI.
+kk_module_id: 9d41fc79-cbbf-4975-83f5-ff53eba12993
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 9ad36dd0-9b00-4911-b663-5c42ded81ef2
+        title: Strata Inference Kernels
+    coding_conventions:
+        id: 91f8db10-8666-4e63-a7ef-b9aad20b7312
+        title: Strata Inference Kernels
+    overview:
+        id: 3640b19a-f6f5-4835-b3c2-b3e5a05c2168
+        title: Strata Inference Kernels
+    tech_stack:
+        id: b5aeae60-2df5-4572-8bce-4c795685a37d
+        title: Strata Inference Kernels

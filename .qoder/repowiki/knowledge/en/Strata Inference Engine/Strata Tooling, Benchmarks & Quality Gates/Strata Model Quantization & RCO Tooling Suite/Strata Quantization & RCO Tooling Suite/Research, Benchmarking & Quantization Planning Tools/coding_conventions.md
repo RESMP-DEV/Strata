@@ -1,0 +1,4 @@
+- Each script begins with a docstring usage block showing example invocations, then sets up module-level `ROOT = Path(__file__).resolve().parents[1]` and inserts `tools/` plus the repo root into `sys.path` before importing sibling modules.
+- Deterministic planner scripts (`custom_coder_plan.py`, `prefiller_plan.py`, `quant_candidate_plan.py`) output typed JSON manifests with explicit `INPUT_FORMAT`/`OUTPUT_FORMAT` constants and raise a local `PlanError` subclass when provenance constraints are violated.
+- Tests follow a `test_<module>.py` pairing convention, using `unittest.TestCase` with mocked engines or temp directories rather than hitting a real GPU or server.
+- External dependencies on llama.cpp's gguf-py are resolved centrally through `_paths.gguf_py()` / `add_gguf_py()`, which searches `$STRATA_GGUF_PY`, `third_party/...`, and `.ref/...` in that order.

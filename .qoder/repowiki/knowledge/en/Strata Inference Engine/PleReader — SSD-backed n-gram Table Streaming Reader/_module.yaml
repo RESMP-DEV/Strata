@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: ngram
+title: PleReader — SSD-backed n-gram Table Streaming Reader
+scope:
+    - src/ngram/
+    - include/strata/ngram/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: fcf5c2a8-2712-4616-aa63-f92ca0774f53
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: da8c0433-ce85-40e1-a522-41faf89deb10
+        title: PleReader — SSD-backed n-gram Table Streaming Reader
+    coding_conventions:
+        id: d6752a5b-d542-4cba-8326-3d0c6c796f53
+        title: PleReader — SSD-backed n-gram Table Streaming Reader
+    overview:
+        id: b1c4e011-f1e6-4d5e-9160-928ca9b028f9
+        title: PleReader — SSD-backed n-gram Table Streaming Reader
+    tech_stack:
+        id: 968d80e6-6f56-4837-b0a2-026ce72deeab
+        title: PleReader — SSD-backed n-gram Table Streaming Reader

@@ -1,0 +1,1 @@
+AMD ROCm/TheRock wheels (ROCm 10.2.0a20260930, hipBLASLt, rocBLAS), Visual Studio 2022/2019 Build Tools with clang++ targeting MSVC ABI, Ninja/CMake 3.21+, and llama.cpp's mtmd library at the pinned commit.

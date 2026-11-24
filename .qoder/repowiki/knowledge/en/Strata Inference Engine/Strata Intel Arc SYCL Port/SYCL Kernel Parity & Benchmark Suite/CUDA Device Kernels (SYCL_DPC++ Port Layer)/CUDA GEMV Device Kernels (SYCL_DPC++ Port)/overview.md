@@ -1,0 +1,1 @@
+SYCL/DPC++ device kernels implementing GEMV for S-family quantized weights and BF16 activations, ported from CUDA to run on Intel GPUs via oneAPI DPC++. Each file targets a distinct weight layout.

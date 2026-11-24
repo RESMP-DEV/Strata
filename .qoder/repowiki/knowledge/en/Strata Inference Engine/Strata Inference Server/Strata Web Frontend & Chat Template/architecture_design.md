@@ -1,0 +1,6 @@
+Two concerns sit side-by-side under `serve/`:
+
+- `serve/web/` is a plain static site served by the Python backend. `index.html` is the SPA entry point; it loads `tokens.css`, `components.css`, `app.css` and `app.js`. The page uses an `<svg>` sprite at `web/sprite.svg#i-*` for all icons, toggles views via `data-tab` attributes and `hidden` elements, and persists theme/chat state in `localStorage` under the `strata.*` key. A separate `monitor.html` + `monitor.js` pair provides the standalone API-monitor dashboard reachable at `/monitor`.
+- `serve/chat_template.jinja` is a Jinja2 template consumed by the server to serialize multi-modal chat messages into text prompts. It defines a `render_content` macro, counts images/videos, merges consecutive system/developer messages, and emits placeholder tokens (`<image>`, `<video>`) plus numbered captions when `add_vision_id` is set.
+
+There is no build step: assets are shipped as-is and referenced with relative paths from `index.html` and absolute `/web/*` paths from `monitor.html`. `serve/chat_golden.json` is a test fixture paired with the template.

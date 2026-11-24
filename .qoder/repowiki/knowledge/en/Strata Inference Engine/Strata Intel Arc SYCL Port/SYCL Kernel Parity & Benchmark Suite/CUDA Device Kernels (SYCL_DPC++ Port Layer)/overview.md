@@ -1,0 +1,1 @@
+Collection of CUDA device kernels ported to SYCL/DPC++ via DPCT, forming the GPU backend layer behind the higher-level SYCL kernel orchestration.

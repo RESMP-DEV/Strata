@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: kernels/cpu_backend_pool
+title: CPU Expert Kernels & Worker Pool
+scope:
+    - src/kernels/cpu/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 26a6a345-2a78-449a-8b87-257d7cb0048c
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: fbb40a64-8670-4308-94f9-beef7eecea22
+        title: CPU Expert Kernels & Worker Pool
+    coding_conventions:
+        id: 500322c7-5a3c-491c-b640-b65c4a69ff19
+        title: CPU Expert Kernels & Worker Pool
+    overview:
+        id: 203b7efe-5938-406d-a996-a06d329502d4
+        title: CPU Expert Kernels & Worker Pool
+    tech_stack:
+        id: 9fd47091-2365-4b76-805a-0881446fc7a2
+        title: CPU Expert Kernels & Worker Pool
+    unique_setup_and_commands:
+        id: e4602e10-3201-47b2-9ccf-93d33b229402
+        title: CPU Expert Kernels & Worker Pool

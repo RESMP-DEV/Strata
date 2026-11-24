@@ -1,0 +1,1 @@
+`native_expert_parity` is invoked as `build/native_expert_parity <shard1.gguf> [layer ...]` where layers default to `{0,1,2,3,20,47}` if omitted; the other two are run directly after build with no arguments.

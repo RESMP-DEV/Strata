@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/calibration_utilities
+title: Calibration Utilities
+scope:
+    - tools/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 76ccb859-9df3-43ca-a3e7-4a92bb071272
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 2991ef02-e594-40b7-9d4f-e6f0ec63caed
+        title: Calibration Utilities
+    coding_conventions:
+        id: 81199c75-2caf-4406-8d94-b47f9b64792a
+        title: Calibration Utilities
+    overview:
+        id: 43b6d3ff-1ee6-448d-b012-cf9f234ed3e3
+        title: Calibration Utilities
+    tech_stack:
+        id: 082f619b-7768-4ada-806c-7c550e6342d0
+        title: Calibration Utilities
+    unique_setup_and_commands:
+        id: cfcad83e-aed0-4004-bb23-b9cfffa13634
+        title: Calibration Utilities

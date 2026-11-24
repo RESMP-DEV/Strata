@@ -1,0 +1,1 @@
+Runtime patch layer that adapts the shared strata web server to Intel Arc GPUs, model switching, and logprobs output without modifying upstream serve/ code.

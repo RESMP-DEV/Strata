@@ -1,0 +1,1 @@
+SYCL-port layer that implements the expert cache residency manager, file-backed expert source, GGUF streaming reader, and stubs for peer/remote expert tiers.

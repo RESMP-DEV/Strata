@@ -1,0 +1,1 @@
+Backend selection is done via global setters (`native_moe_combine_set_enabled`, `shared_expert_set_native_bf16`, `expert_set_oracle_q8_0`) before session capture; changing them after capture does not rewrite existing graphs. The CPU expert requires AVX-512VNNI+VBMI+VL at runtime, enforced by `cpu_require_expert_support()` at startup.

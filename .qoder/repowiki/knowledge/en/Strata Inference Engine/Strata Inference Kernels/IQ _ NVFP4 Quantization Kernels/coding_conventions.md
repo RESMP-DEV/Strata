@@ -1,0 +1,5 @@
+- Per-quantization-format decode logic is expressed as a template struct parameterized on the ggml type id (`Fmt128<TY>` on AVX1, `Fmt32<TY>` on AVX2) exposing a uniform `decode(b, j, half, g0, g1, s0, s1, c0, c1)` signature.
+- Large static lookup tables (even parity signs, high-bit spreads, scale vectors) are built at compile time with `constexpr` constructors and guarded by `static_assert` checks against known constants, avoiding any runtime initialization or global constructors.
+- Runtime feature switches are read from `std::getenv` inside `static const` initializers or accessed through dedicated setter/getter pairs (`prefetch_distance`, `iq_set_old_kernels`, `native_grouped_set_v1`, `native_expert_set_expdec_params`) so captured graphs retain their chosen path.
+- Kernel entry points take device buffers as `const void*` / `void*` paired with an explicit `void* stream` argument, keeping host/device pointer types abstracted behind the public header.
+- Weight decoding reuses llama.cpp's GGUF block layout by including `ggml-common.h` with both `GGML_COMMON_DECL_CPP` and `GGML_COMMON_IMPL_CPP` defined, rather than maintaining parallel format definitions.

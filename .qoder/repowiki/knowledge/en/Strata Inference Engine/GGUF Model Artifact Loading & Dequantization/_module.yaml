@@ -1,0 +1,35 @@
+schema_version: 1
+module_path: artifact_loading
+title: GGUF Model Artifact Loading & Dequantization
+scope:
+    - src/artifact/
+    - include/strata/artifact/
+source_files: []
+depends_on: []
+related_to:
+    - path: core_runtime
+      reason: Core runtime loads GGUF artifacts through artifact_loading's reader and dequantizers to populate model weights before kernel execution.
+    - path: tests
+      reason: Tests module runs end-to-end and unit tests for GGUF loader, expert cache, routing, prefill kernels (CUDA/HIP), and accelerator plugin ABI.
+    - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing
+      reason: Tooling quantization packers consume artifact_loading's GGUF reader to build Strata quantized packs (IQ, Strata, MTP) from raw model artifacts.
+    - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/strata_tools
+      reason: Strata packing/inspection tools consume artifact_loading's GGUF reader to build and inspect Strata quantized packs and reference tokenizer.
+kk_module_id: 56690667-5fdc-4464-a312-b72a047fb180
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 3d90b677-e52a-42d8-b5d9-c44aa2a48d12
+        title: GGUF Model Artifact Loading & Dequantization
+    coding_conventions:
+        id: 2a46645b-5272-41b8-9fa0-96be3229c4ad
+        title: GGUF Model Artifact Loading & Dequantization
+    overview:
+        id: 5c909673-e4bf-494f-9f69-d22243945a13
+        title: GGUF Model Artifact Loading & Dequantization
+    tech_stack:
+        id: 52c1f3c0-5537-410e-a07a-7071b3dc7c86
+        title: GGUF Model Artifact Loading & Dequantization
+    unique_setup_and_commands:
+        id: 284ae93c-31c1-4692-ad40-c88ab2d3d19b
+        title: GGUF Model Artifact Loading & Dequantization

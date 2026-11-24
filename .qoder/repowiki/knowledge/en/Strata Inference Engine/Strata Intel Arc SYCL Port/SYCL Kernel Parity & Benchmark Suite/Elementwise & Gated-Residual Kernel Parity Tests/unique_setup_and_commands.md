@@ -1,0 +1,1 @@
+Each binary accepts an optional `--selftest` flag; unknown arguments print usage and return exit code 2. Build and run requires the SYCL toolchain already configured by the surrounding project (no extra script in this scope).

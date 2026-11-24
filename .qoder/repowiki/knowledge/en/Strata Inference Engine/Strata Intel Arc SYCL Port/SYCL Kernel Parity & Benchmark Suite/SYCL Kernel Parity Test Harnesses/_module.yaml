@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/route_resident_native_expert
+title: SYCL Kernel Parity Test Harnesses
+scope:
+    - sycl/src/kernels/route_window_parity.cpp
+    - sycl/src/kernels/resident_plan_parity.cpp
+    - sycl/src/kernels/native_expert_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6a675bdd-316e-4498-a1d2-0af2d12bcc65
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: fef82ee7-ab2e-4757-a831-ae11b2ddbfcd
+        title: SYCL Kernel Parity Test Harnesses
+    coding_conventions:
+        id: d2bf6c34-a2f4-4199-972f-26e897b8e2c9
+        title: SYCL Kernel Parity Test Harnesses
+    overview:
+        id: 11340278-3914-42d8-b51a-e0d0a6d22a4c
+        title: SYCL Kernel Parity Test Harnesses
+    tech_stack:
+        id: 5a815658-63c2-4dff-bdad-4b07928794fc
+        title: SYCL Kernel Parity Test Harnesses
+    unique_setup_and_commands:
+        id: f8e6b194-9db9-475d-89f2-638a4b3f690e
+        title: SYCL Kernel Parity Test Harnesses

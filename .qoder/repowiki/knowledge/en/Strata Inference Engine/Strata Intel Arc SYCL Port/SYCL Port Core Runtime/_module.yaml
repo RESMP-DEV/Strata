@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: intel_sycl_port/core_runtime
+title: SYCL Port Core Runtime
+scope:
+    - sycl/src/core/
+    - sycl/src/platform/
+    - sycl/src/ngram/
+source_files: []
+depends_on: []
+related_to:
+    - path: core_runtime
+      reason: Intel SYCL port core runtime orchestrates session state and captured graphs that mirror the CUDA core_runtime's single-token forward pass.
+version_of:
+    - path: core_runtime
+      reason: SYCL core runtime orchestrates session state and captured graphs that mirror the CUDA core_runtime's single-token forward pass.
+kk_module_id: 0f55c87c-1ca7-47d1-8e2e-2b68f1e97cd2
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 9e331d18-7acc-4e68-ac3c-d6bbd690d12f
+        title: SYCL Port Core Runtime
+    coding_conventions:
+        id: 8caa4e39-20c4-4136-adb5-f04645f22b80
+        title: SYCL Port Core Runtime
+    overview:
+        id: d3d6ef97-a20f-4338-a09e-fce13b5de77d
+        title: SYCL Port Core Runtime
+    tech_stack:
+        id: d0f28101-b93d-41e0-aae0-0cfaf9284baa
+        title: SYCL Port Core Runtime

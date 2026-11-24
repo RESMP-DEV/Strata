@@ -1,0 +1,4 @@
+- Test modules bootstrap themselves by inserting the repo root into `sys.path` and importing `setup` as a local name, then using `unittest.TestCase` subclasses instead of doctest-style assertions.
+- External side effects (GPU enumeration, sysfs, ROCm index pages, disk writes) are neutralized with `unittest.mock.patch.object` or temporary filesystem trees created via `tempfile.TemporaryDirectory`, so tests run offline.
+- Each production script under `tools/` has a sibling `test_*.py` whose docstring documents the exact invocation command used to run it.
+- Path resolution goes through the shared `_paths.gguf_py()` helper rather than hard-coded relative paths, ensuring the same lookup order across all packer tools.

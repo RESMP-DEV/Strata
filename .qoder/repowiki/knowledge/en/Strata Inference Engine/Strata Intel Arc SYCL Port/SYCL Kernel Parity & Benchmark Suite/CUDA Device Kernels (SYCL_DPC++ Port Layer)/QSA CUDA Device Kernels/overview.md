@@ -1,0 +1,1 @@
+CUDA device kernels implementing the Quantized-Scaled-Attention (QSA) cache, decode attention, and prompt attention paths that back the SYCL QSA interface.

@@ -1,0 +1,1 @@
+Host-callable headers exposing rotary position embedding (NEoX RoPE, multimodal M-RoPE) and the token-sampling chain that turns logits into sampled token ids.

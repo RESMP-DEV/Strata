@@ -1,0 +1,1 @@
+CUDA/HIP kernels launched from host; uses Philox RNG for sampling, ggml's rope scaling math transcribed into C++, and optional fast-math angle computation gated by `STRATA_ROPE_TABLE` to force exact prebuilt tables.

@@ -1,0 +1,1 @@
+Standalone SYCL micro-benchmarks and hardware probes that measure launch overhead, GEMM cost, FP64 emulation penalty, device arena aliasing, and memory bandwidth on Intel GPUs.

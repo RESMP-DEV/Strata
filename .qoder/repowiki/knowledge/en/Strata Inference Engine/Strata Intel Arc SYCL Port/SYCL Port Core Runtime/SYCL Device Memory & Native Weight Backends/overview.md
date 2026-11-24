@@ -1,0 +1,1 @@
+SYCL/CUDA port of the Strata core: device memory allocation, pinned host arena, virtual-memory stubs, and native GGUF weight loading for dense heads and quantized kernels.

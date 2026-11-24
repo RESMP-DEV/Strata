@@ -1,0 +1,6 @@
+- Device helper functions are declared `__dpct_inline__` and live in the anonymous namespace at the top of each `.dp.cpp` file, keeping them internal to the translation unit.
+- Shared/group memory is allocated lazily via `sycl::ext::oneapi::group_local_memory_for_overwrite<T[N]>(...)` bound to `this_work_item::get_work_group<3>()` instead of static arrays, avoiding fixed register/shared-memory pressure.
+- Thread-block synchronization uses `item_ct1.barrier()` between stages that read/write the same group-local buffers, often preceded by DPCT-generated comments suggesting `barrier(local_space)`.
+- Warp-level reductions use `dpct::experimental::shift_sub_group_left` (or `permute_sub_group_by_xor`) inside a `#pragma unroll` loop over powers-of-two offsets, replacing NVIDIA `__shfl_down_sync`/`__shfl_xor_sync`.
+- Numerical parity with Python reference implementations is preserved by accumulating sums in `double` where the reference (`ref/*.py`) does so (L2 norms, block-wide sums), then casting back to float before store.
+- Each kernel file pairs with a host-side header under `include/strata/kernels/<name>.hpp` that declares the entry point and documents the state layout, forming a clear host/device ABI boundary.

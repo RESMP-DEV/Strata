@@ -1,0 +1,1 @@
+C++ with AVX2/AVX512/VNNI intrinsics (`immintrin.h`), Windows `intrin.h`/WinAPI for affinity, pthreads/sched.h on Linux; optional WAITPKG UMONITOR/UMWAIT parking controlled by `STRATA_POOL_UMWAIT` env vars.

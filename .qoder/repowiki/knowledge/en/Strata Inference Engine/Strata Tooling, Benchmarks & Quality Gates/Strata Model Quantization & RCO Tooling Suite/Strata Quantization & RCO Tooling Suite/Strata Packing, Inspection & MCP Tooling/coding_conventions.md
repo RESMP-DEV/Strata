@@ -1,0 +1,5 @@
+- Each tool exposes its functionality through an `argparse` CLI with subcommands (`build`, `verify`, `info`, etc.) rather than being imported as a library.
+- The Python implementation of pack/tokenizer formats is treated as the specification of record, with C++ ports tested against it — documented in module docstrings explaining why Python comes first.
+- Round-trip exactness (`decode(encode(s)) == s` or `decode(pack) == dequant_ggml(source)`) is asserted as the definitive correctness check instead of approximate tolerance tests.
+- Cross-module imports are performed lazily at runtime via `sys.path.insert` before importing sibling packages (`gguf_reader`, `pack_layer`, `canonical_xcheck`, `quantscope`), avoiding package-layout dependencies.
+- Tests are co-located as `test_<tool>.py` next to their corresponding tool, asserting behavior against the same data fixtures.

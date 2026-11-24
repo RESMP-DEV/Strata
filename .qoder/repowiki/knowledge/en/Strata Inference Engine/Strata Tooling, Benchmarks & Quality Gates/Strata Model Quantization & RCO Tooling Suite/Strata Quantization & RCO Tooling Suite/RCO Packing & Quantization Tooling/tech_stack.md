@@ -1,0 +1,1 @@
+Pure Python + NumPy for tensor math; optional PyTorch/HF transformers only inside `w4a16_cost_model.py` (loaded lazily and run on `meta` device); a standalone CUDA kernel `sm60_dp4a_check.cu` compiled at runtime by `check_isa_guard.py` to verify NVCC DP4A support; GGUF v3 binary format parsed via hand-rolled struct parsing rather than the external `gguf-py` package.

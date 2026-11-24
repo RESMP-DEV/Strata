@@ -1,0 +1,4 @@
+- Device memory is allocated per-check via `sycl::malloc_device(..., dpct::get_in_order_queue())` and paired with explicit `.wait()` on every async `memcpy`/`memset` before host access.
+- Error propagation wraps DPCT calls in a shared `ck(dpct::err0 e, const char* w)` helper that records failures rather than throwing directly.
+- Quantization formats are identified by integer type tags (e.g. 16=IQ2_XXS, 17=IQ2_XS, 42=Q2_0) and dispatched via switch/name tables instead of enums.
+- Parity assertions use two-tier validation: exact bitwise equality between alternative implementations (new vs old, multi-col vs repeated single-col) plus a relaxed relative-error bound (dequant < 1e-6, MMVQ < 2e-2) against a floating-point reference.

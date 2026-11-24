@@ -1,0 +1,1 @@
+Core runtime primitives: the compiled model geometry contract shared with kernels, a global progress/watchdog flag structure for host-GPU coordination, and the two-phase hit/miss expert hook that decouples the host loop from the VRAM expert tier.

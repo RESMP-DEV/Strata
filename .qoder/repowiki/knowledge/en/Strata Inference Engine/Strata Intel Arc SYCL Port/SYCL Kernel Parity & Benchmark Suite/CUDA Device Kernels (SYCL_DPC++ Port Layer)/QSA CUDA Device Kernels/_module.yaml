@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/cuda_device_kernels/qsa_kernels
+title: QSA CUDA Device Kernels
+scope:
+    - sycl/src/kernels/cuda/qsa.dp.cpp
+    - sycl/src/kernels/cuda/qsa_decode_attn.dp.cpp
+    - sycl/src/kernels/cuda/qsa_prompt_attn.dp.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: a6bcaf9a-38b9-45c6-85fc-302c22b99fc4
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: fa876417-10a0-4c89-a557-b06a2cb2349f
+        title: QSA CUDA Device Kernels
+    coding_conventions:
+        id: a714c84a-d7b1-47b0-b589-7337213af423
+        title: QSA CUDA Device Kernels
+    overview:
+        id: d6131b50-6017-4338-b663-2059da436de3
+        title: QSA CUDA Device Kernels
+    tech_stack:
+        id: 4b818a26-3f70-415f-950b-e0eab131ed21
+        title: QSA CUDA Device Kernels

@@ -1,0 +1,1 @@
+Run any individual test via `python -m unittest tools.test_setup_<name>` (each file documents its invocation in its docstring). Regenerate the golden baseline with `python tools/test_setup_golden.py --write`. The golden test requires no GPU, ROCm, CUDA, or network access because all side effects are mocked.

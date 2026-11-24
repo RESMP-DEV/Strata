@@ -1,0 +1,4 @@
+- Dynamic symbols are resolved through a `resolve_required<T>` template that throws `std::runtime_error("plugin is missing …")` when a function pointer cannot be found, rather than returning error codes.
+- Error propagation from plugin callbacks follows a uniform pattern: call the callback, check its return/null status, then translate any non-empty `last_error()` string into a `std::runtime_error` with a fallback message.
+- RAII ownership of plugin resources is enforced by move-only classes (`AcceleratorPlugin`, `AcceleratorRouter`) whose destructors invoke the corresponding `destroy*` function, and copy constructors/operators are explicitly deleted.
+- Cross-platform library I/O is centralized behind thin wrappers (`open_library`, `close_library`, `resolve_symbol`) that branch on `_WIN32` so higher-level code stays OS-agnostic.

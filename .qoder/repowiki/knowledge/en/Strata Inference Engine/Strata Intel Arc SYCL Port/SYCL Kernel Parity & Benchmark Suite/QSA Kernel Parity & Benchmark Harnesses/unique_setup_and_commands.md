@@ -1,0 +1,1 @@
+`qsa_topk_active_parity.cpp` requires `STRATA_TOPK_ACTIVE_ANY=1` (set via `_putenv_s` on Windows or `setenv` on POSIX) so every CUDA card exercises the active-bound dispatch; `verify_parity` only accepts the `--selftest` flag and rejects any other argv; `qsa_select_bench` takes `[context] [queries] [reps] [capacity_cells]` positional arguments.

@@ -1,0 +1,1 @@
+Per-kernel parity tests and micro-benchmarks that validate CPU/CUDA kernel implementations against scalar oracles, gguf-py references, and each other.

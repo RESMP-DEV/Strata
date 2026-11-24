@@ -1,0 +1,58 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/setup_test_suite
+title: Setup Script Test Suite
+scope:
+    - tools/test_setup_amd.py
+    - tools/test_setup_bench_tips.py
+    - tools/test_setup_choices.py
+    - tools/test_setup_compute_mode.py
+    - tools/test_setup_config.py
+    - tools/test_setup_configs.py
+    - tools/test_setup_deterministic_iq.py
+    - tools/test_setup_draft_vocab.py
+    - tools/test_setup_engine_hash.py
+    - tools/test_setup_engine_keep.py
+    - tools/test_setup_exact_copy.py
+    - tools/test_setup_golden.json
+    - tools/test_setup_golden.py
+    - tools/test_setup_hotfix_tag.py
+    - tools/test_setup_hybrid.py
+    - tools/test_setup_lowram.py
+    - tools/test_setup_modelscope.py
+    - tools/test_setup_oldcpu.py
+    - tools/test_setup_older_gpus.py
+    - tools/test_setup_parallel.py
+    - tools/test_setup_pcie.py
+    - tools/test_setup_pins.py
+    - tools/test_setup_prompts.py
+    - tools/test_setup_remote_opt.py
+    - tools/test_setup_risk.py
+    - tools/test_setup_rocm_indexes.json
+    - tools/test_setup_rocm_pins.py
+    - tools/test_setup_rope.py
+    - tools/test_setup_strix_halo.py
+    - tools/test_setup_sycl.py
+    - tools/test_setup_token_imatrix.py
+    - tools/test_setup_unsloth.py
+    - tools/test_setup_update.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 80abf440-cddf-41e8-a60d-0aad54338a2f
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 245a69f7-a20b-45cd-8d6e-4b14bb636309
+        title: Setup Script Test Suite
+    coding_conventions:
+        id: aee7965f-dafb-41a2-828b-5e64b16576d4
+        title: Setup Script Test Suite
+    overview:
+        id: 2cc5d6e9-7b54-464d-90ed-0e5a67f46fbd
+        title: Setup Script Test Suite
+    tech_stack:
+        id: c1884402-0d0f-43c3-b4f4-33c3e3e03770
+        title: Setup Script Test Suite
+    unique_setup_and_commands:
+        id: 530a5840-0749-45ac-a959-58400f3a19ce
+        title: Setup Script Test Suite

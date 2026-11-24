@@ -1,0 +1,1 @@
+SYCL via Intel DPC++ Compatibility Toolkit (`dpct/dpct.hpp`, `DPCT_CHECK_ERROR`, `dpct::get_in_order_queue()`); uses `std::mt19937` for reproducible random data generation; exits with code 77 when no CUDA-capable device is detected in the DPCT runtime.

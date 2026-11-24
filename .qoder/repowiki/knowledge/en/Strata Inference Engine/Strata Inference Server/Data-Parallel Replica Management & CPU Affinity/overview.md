@@ -1,0 +1,1 @@
+Manages multiple independent model replicas behind one server, routes requests by prompt-cache affinity, partitions Linux physical cores per replica, and optionally drops page cache on exit.

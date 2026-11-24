@@ -1,0 +1,1 @@
+CUDA kernels invoked through C++ wrappers; uses ggml's q4_0 block layout (32 elements per block, 18 bytes). Quantization schemes are per-token-layer: int8 with 1 FP16 scale per 64 values, q4_0 with Walsh-Hadamard rotation, and a K8V4 hybrid where K is int8 and V is rotated q4_0 sharing the same host buffer.

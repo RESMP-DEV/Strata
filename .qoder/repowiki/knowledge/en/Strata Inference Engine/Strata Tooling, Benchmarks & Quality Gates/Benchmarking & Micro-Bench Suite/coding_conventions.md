@@ -1,0 +1,3 @@
+- Micro-benchmarks report timing via CUDA events around a hot loop and print a human-readable summary rather than logging through a framework.
+- Numerical comparisons between two implementations use a max relative-difference check so that silent divergence cannot hide behind a reported speedup.
+- Each benchmark run is archived under `bench/results/YYYY-MM-DD-slug/` with a `README.md` capturing the exact build and invocation flags for reproducibility.

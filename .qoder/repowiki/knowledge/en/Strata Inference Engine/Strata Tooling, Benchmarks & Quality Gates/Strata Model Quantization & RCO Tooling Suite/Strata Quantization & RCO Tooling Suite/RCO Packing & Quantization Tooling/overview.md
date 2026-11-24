@@ -1,0 +1,1 @@
+Python tooling for packing GGUF Q2_0 routed-expert tensors into RCO arena layouts, planning optimizer launches, computing MXFP4A16 deployment costs, and reading/writing GGUF v3 metadata.

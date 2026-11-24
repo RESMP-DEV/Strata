@@ -1,0 +1,1 @@
+C++ SIMD intrinsics: SSE/SSE2/SSSE3/SSE4.2 + AVX for the AVX1 path, AVX2 (+ optional AVX-VNNI via `target("avxvnni")`) for the AVX2 path; weight codebook tables and bit selectors come from llama.cpp's `ggml-common.h`; GPU paths are CUDA/XMX (dispatched but not implemented in this scope).

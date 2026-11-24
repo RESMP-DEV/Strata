@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: runtime_api
+title: Accelerator Plugin Runtime
+scope:
+    - src/runtime/
+    - include/strata/runtime/
+source_files: []
+depends_on: []
+related_to:
+    - path: tests
+      reason: Tests module runs end-to-end and unit tests for GGUF loader, expert cache, routing, prefill kernels (CUDA/HIP), and accelerator plugin ABI.
+    - path: python_serve
+      reason: The server loads accelerator plugins via the C ABI exposed by runtime_api to create router instances for each model replica.
+kk_module_id: 9be7672f-c637-491c-ad02-dc17765cf3d9
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 7cc40351-d13a-45a2-87a1-322f282b9dde
+        title: Accelerator Plugin Runtime
+    coding_conventions:
+        id: ee5ecb30-887e-490f-b305-02120b5a5e11
+        title: Accelerator Plugin Runtime
+    overview:
+        id: 84169018-7c4e-47a3-ade4-5e7542f5f938
+        title: Accelerator Plugin Runtime
+    tech_stack:
+        id: 311275ad-998b-46a7-9985-bafd4c2fb02e
+        title: Accelerator Plugin Runtime
+    unique_setup_and_commands:
+        id: 7c905f8d-eaf3-4e61-aee6-bf1883e68d8c
+        title: Accelerator Plugin Runtime

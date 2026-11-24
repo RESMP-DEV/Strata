@@ -1,0 +1,1 @@
+Fixture-based tests require running `python tools/iq_fixture.py --out <dir>` first to generate `<type>.bin` + `<type>.f32` pairs, then invoking the test with the fixture directory as its sole argument (e.g. `build/iq_parity logs/iq_fixture`). Tests skip types not supported on the current device (`iq_supported(type)`).

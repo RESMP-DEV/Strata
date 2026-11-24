@@ -1,0 +1,1 @@
+Pure Python CLIs invoking the OpenAI-compatible chat-completions stream API; GGUF parsing via llama.cpp's gguf-py (resolved through `_paths.gguf_py()`); numpy used in canonical xcheck and calibration NPY handling.

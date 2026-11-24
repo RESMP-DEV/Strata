@@ -1,0 +1,9 @@
+The module is organized around three runtime concerns:
+
+- Session lifecycle (`session.cpp`): allocates a single contiguous arena carved into GDN buffers, QSA state/buffers, MoE buffers, block buffers, and PLE history; exposes `session_bytes`, `session_init`, `session_zero`, `session_release`, and `session_capture` which records one token's worth of layer calls. Per-layer state ownership is tracked via `gdn_point_at` and `stage_token` so that captured graph replay sees fixed host pointers.
+- Graph registry (`graph.cpp`): wraps SYCL's experimental capture/replay API in `CapturedGraph` (begin/end/launch/wait_ms) and caches it in `GraphRegistry` keyed by `(LayerType, n_tokens)`. A bounded doorbell spin with `_mm_pause` and a real-clock deadline implements `wait_ms` without blocking forever.
+- Layer composition (`layer.cpp`): composes GDN + QSA layers from lower-level kernels, dispatching between native bf16 projections, S2/Q8_0, and K-quantized paths based on `WeightRef` planes rather than tensor names; exposes feature toggles via `layer_set_*` / `qsa_set_*` globals.
+- Multi-token prediction (`mtp.cpp`): implements the drafter/coupled-verifier loop over MTP tokens, reusing the same session/graph primitives and adding pinned mapped host/device buffers for draft writes.
+- Benchmark drivers (`concurrent_main.cpp`, `overlap_main.cpp`): standalone `main()` programs that exercise CPU expert reads and GPU streaming to measure DRAM contention and PCIe/compute overlap; they are not part of the inference path but live here because they reuse `PinnedArena` and the kernel surface.
+
+Dependency direction is inward: this layer depends on `strata/kernels/*`, `strata/core/{graph,session,mtp,...}`, and `strata/platform/memory`; nothing inside the module reaches back up to higher-level orchestrators except through those headers.

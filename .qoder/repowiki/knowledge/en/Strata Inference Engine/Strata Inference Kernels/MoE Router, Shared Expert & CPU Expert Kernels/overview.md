@@ -1,0 +1,1 @@
+Host-callable kernel interfaces for MoE routing combination, the shared expert projection path (pinned CUDA or GGUF-backed), and the Q2_0 AVX-512 VNNI CPU expert path.

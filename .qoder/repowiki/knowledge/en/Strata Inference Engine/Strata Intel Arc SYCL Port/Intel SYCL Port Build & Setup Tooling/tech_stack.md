@@ -1,0 +1,1 @@
+CMake 3.24+ with Intel oneAPI (`icx`/`icpx`, `-fsycl`, SPIR-V targets); Python shim over the upstream `setup.py`; Docker images (`Dockerfile`, `Dockerfile.unitrace`) for reproducible builds; optional GGML native expert support fetched via CMake `FetchContent` from pinned `llama.cpp` commit `3cf03257f219afbe733406ac68c627`.

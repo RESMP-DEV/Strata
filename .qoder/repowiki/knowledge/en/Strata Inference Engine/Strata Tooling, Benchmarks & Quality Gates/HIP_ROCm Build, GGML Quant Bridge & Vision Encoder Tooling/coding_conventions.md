@@ -1,0 +1,3 @@
+- External library calls are wrapped in `*_CHECK` macros (e.g. `HIP_CHECK`, `BLAS_CHECK`, `LT_CHECK`) that print file/line/call and exit(2) on non-success, centralizing error reporting.
+- Build scripts configure third-party projects by forcing cache variables via `-D...=ON/OFF CACHE BOOL "" FORCE` (or `CACHE PATH "" FORCE`) to override downstream defaults rather than editing the upstream CMakeLists.
+- Per-arch binary metadata is stored as plain text files named `<gpu_arch>-<library>-<version>.txt` (e.g. `gfx1100-hipblaslt-100500.txt`) and read back at runtime.

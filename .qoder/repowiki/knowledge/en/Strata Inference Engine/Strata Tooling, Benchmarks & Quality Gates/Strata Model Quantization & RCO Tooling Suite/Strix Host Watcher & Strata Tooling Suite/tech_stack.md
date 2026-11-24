@@ -1,0 +1,1 @@
+Python 3 stdlib-only watchdog (`/proc`, `/sys`, `subprocess`, `signal`, `dataclasses`); systemd service unit; bash helper; HIP/GFX-specific `tune_hipblaslt.cpp` and per-gfx `gfxNNNN-hipblaslt-*.txt` version pin files; CUDA `.cu` ISA-guard check.

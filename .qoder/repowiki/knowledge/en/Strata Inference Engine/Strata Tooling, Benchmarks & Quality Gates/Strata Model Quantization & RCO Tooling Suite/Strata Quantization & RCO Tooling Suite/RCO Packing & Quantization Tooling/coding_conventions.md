@@ -1,0 +1,5 @@
+- Each script declares a top-level docstring explaining its role and the specific GGUF/tensor contract it targets, often citing the relevant Strata plan section (e.g. P0.S6, P1.S1).
+- Binary contracts between scripts are pinned via SHA-256 hashes and versioned format strings (e.g. `FORMAT = "strata-optimizer-gate-v1"`, `COST_FORMAT = "strata-mxfp4a16-cost-v1"`) rather than implicit type assumptions.
+- Heavy or optional dependencies (torch, transformers) are imported lazily inside functions so the scripts can be imported and inspected without pulling in GPU workloads.
+- GGUF parsing is done via hand-rolled `struct.unpack` maps (`GGML_TYPES`, `GGUF_META`, `BLOCK_GEOMETRY`) instead of third-party libraries, keeping the reader dependency-free.
+- Test modules are colocated as `test_<script>.py` siblings and exercise the corresponding tool's public API or CLI output directly.

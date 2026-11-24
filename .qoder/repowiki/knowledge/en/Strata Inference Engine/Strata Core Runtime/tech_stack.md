@@ -1,0 +1,1 @@
+CUDA C++ with `cudaGraphCapture`/`cudaGraphExec_t` for graph replay; HIP-compatible device enumeration via `compiled_gpu_archs()` and `gpu_arch_problem()`. All children share the `strata::core` namespace and the `DeviceArena` allocator.

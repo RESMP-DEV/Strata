@@ -1,0 +1,1 @@
+CUDA prefill tests exit with code 77 when no CUDA device of sm_80+ is found; individual tests accept CLI flags such as `--no-ref`, `--no-timing`, `--only=NAME`, and `--chunks=A,B` for filtering and timing runs.

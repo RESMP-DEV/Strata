@@ -1,0 +1,1 @@
+Standalone executables that bit-wise compare SYCL kernels against host or alternative implementations to verify correctness of routing, resident-plan building, and native expert paths.

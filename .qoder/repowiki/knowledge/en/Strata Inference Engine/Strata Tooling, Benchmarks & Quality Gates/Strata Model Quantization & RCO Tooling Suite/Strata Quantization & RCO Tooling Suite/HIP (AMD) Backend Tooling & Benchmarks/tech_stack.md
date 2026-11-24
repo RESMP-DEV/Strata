@@ -1,0 +1,1 @@
+HIP/ROCm (TheRock Python wheels, default ROCm 10.2.0a20260930 from nightly.repo.amd.com), hipBLASLt for GEMM algorithm selection, LLVM `clang++` targeting MSVC ABI on Windows, Visual Studio 2022/2019 Build Tools, Ninja, and a custom PE import-table parser (`dll_closure.py`) that avoids the `pefile` dependency.

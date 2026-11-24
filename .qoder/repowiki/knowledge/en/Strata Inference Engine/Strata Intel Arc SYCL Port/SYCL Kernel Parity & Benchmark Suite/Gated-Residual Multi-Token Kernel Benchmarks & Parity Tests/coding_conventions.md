@@ -1,0 +1,4 @@
+- Host-to-device transfers go through small local helpers (`up`/`down`/`bf16_of` or inline `bf16`) that wrap `sycl::malloc_device` + `memcpy(...).wait()`, keeping every data movement explicit and synchronous.
+- Parity validation uses `std::memcmp` over the full output buffer after `s->wait()` to assert exact bit-for-bit agreement between the multi-token kernel and its token-by-token reference implementation.
+- Random inputs are seeded deterministically (fixed `rng(783)` or `r = 12345`) so benchmark runs are reproducible across builds and machines.
+- Performance measurement follows a warm-up phase (e.g. 20 iterations under a time guard) followed by a timed loop whose average is reported in microseconds.

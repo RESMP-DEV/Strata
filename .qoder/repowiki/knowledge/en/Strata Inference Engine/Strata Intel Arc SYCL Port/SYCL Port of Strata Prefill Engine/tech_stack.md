@@ -1,0 +1,1 @@
+Intel oneDNN-style SYCL compiled via DPCT (CUDA→SYCL migration toolchain); conditional compilation against `STRATA_PREFILL_MMQ` (llama.cpp MMQ integration) and `STRATA_PREFILL_FUSED` (int8 fused experts); uses hipBLASLt shims and WMMA intrinsics on HIP targets.

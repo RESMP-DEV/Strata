@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/build_and_hip_ggml
+title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+scope:
+    - tools/hip/
+    - tools/ggml/
+    - tools/patches/
+    - tools/vision/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 35482639-88cb-492f-a355-41c1336c3036
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 647a22df-b38f-4efb-96e7-446f10e75bf9
+        title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+    coding_conventions:
+        id: 1450c519-d47a-47d5-9aa6-1d2786ee59b6
+        title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+    overview:
+        id: b18a1534-bf41-4c86-8275-67b530d69096
+        title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+    tech_stack:
+        id: f8055125-b63a-44b6-bd3c-1ddd09c0ac96
+        title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+    unique_setup_and_commands:
+        id: e2805bc8-0934-4585-b241-2e6326fa4834
+        title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling

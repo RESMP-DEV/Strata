@@ -1,0 +1,1 @@
+Fixture generation requires Python 3 with numpy and the vendored gguf-py downloaded by setup: `python tools/iq_fixture.py --out <dir>`, then running `build/iq_parity <dir>` (exit 0 = pass, 1 = failures, 3 = no fixtures). `iq_multi_parity` additionally supports `--bench` to print timings after the parity checks.

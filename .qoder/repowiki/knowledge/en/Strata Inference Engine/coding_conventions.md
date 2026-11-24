@@ -1,0 +1,4 @@
+- Backend selection is gated at configure time by mutually exclusive CMake options (`STRATA_ENABLE_CUDA`, `STRATA_ENABLE_HIP`, `STRATA_HIP_GFX906`, `STRATA_ENABLE_SYCL`) rather than runtime detection.
+- Cross-platform GPU code goes through the HIP/CUDA compatibility shims in `include/strata/platform/hip_compat/` so CUDA sources compile unchanged against HIP targets.
+- Optional kernel paths are exposed as CMake options (e.g. `STRATA_MMQ_KQUANTS`, `STRATA_Q6K_EXPERTS`, `STRATA_MMQ_TAB`) that both compile and link-gate the corresponding source fragments.
+- Python orchestration scripts live under `scripts/` and are invoked uniformly from `justfile` and the platform launchers instead of being called directly.

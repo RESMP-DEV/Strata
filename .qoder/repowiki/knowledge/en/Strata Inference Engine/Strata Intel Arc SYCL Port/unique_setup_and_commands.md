@@ -1,0 +1,1 @@
+Build and install through the parent project's setup wrapper: `python setup_intel.py` invokes `tools/build.sh`, which drives CMake and produces the SYCL-enabled Strata wheel alongside the serve bridge scripts in `serve/`.

@@ -1,0 +1,1 @@
+Linux-only features accessed directly via `os.sched_getaffinity` and `/sys/devices/system/cpu/*/topology` for physical-core topology; `posix_fadvise(POSIX_FADV_DONTNEED)` for page-cache eviction; Python's `collections.OrderedDict` for LRU-style block-hash index.

@@ -1,0 +1,2 @@
+- Platform-specific SYCL/CUDA implementation is split into a `.cpp` interface plus a `*.dp.cpp` device backend compiled under a target macro.
+- Cross-module data exchanged between host and device (K/V tensors, expert activations) goes through the pinned host arena or explicit host/device copy helpers from `device_memory`.

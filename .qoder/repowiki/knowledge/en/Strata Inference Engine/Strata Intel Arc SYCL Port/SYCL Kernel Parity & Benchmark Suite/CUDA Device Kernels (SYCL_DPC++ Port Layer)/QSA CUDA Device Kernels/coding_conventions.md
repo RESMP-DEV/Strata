@@ -1,0 +1,4 @@
+- Device entry points are wrapped in a synchronous host wrapper that checks `check_launch` / wait semantics before returning, so callers do not need to handle sticky errors.
+- Kernel constants (head_dim, groups, chunk size, threads) are declared as file-scope `constexpr int` at the top of each translation unit rather than passed as template parameters.
+- Bit-exact reproducibility is enforced by avoiding compiler-provided half conversions (`__float2half`) and by forcing double-precision accumulation for pooling sums, matching the reference implementation order.
+- Warp-level reductions use DPCT's `permute_sub_group_by_xor` helper rather than direct `__shfl_xor_sync`, with `#pragma unroll` over the shuffle ladder.

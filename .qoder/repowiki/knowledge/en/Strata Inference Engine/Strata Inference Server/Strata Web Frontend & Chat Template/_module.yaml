@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: python_serve/web_frontend_assets
+title: Strata Web Frontend & Chat Template
+scope:
+    - serve/web/
+    - serve/chat_template.jinja
+    - serve/chat_golden.json
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b020841f-2408-4107-9cd6-c34ecb1f0db2
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 3d75b818-7c1b-4ef2-b236-8cfbfaf74625
+        title: Strata Web Frontend & Chat Template
+    coding_conventions:
+        id: c8fa6833-ae03-4270-89ec-747e6e646128
+        title: Strata Web Frontend & Chat Template
+    overview:
+        id: cb4a94e4-b4df-41d2-bcb8-9fd1e8d2637f
+        title: Strata Web Frontend & Chat Template
+    tech_stack:
+        id: ec4a64c7-9e5c-4ecb-b881-43652243046e
+        title: Strata Web Frontend & Chat Template

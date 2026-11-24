@@ -1,0 +1,1 @@
+SYCL-based parity test suites that validate the elementwise, gated delta-convolution (GDN), and gated-residual kernels against reference C++ implementations with deliberate rival-reading traps.

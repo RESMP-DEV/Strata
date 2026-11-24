@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/rope_sampler
+title: Kernel Parity Test Harnesses
+scope:
+    - sycl/src/kernels/rope_parity.cpp
+    - sycl/src/kernels/sampler_parity.cpp
+    - sycl/src/kernels/cvec_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 53b43197-49e1-4828-aa34-a4bbb82b0395
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: afdc5159-65d9-4b34-9888-c25faa37df14
+        title: Kernel Parity Test Harnesses
+    coding_conventions:
+        id: 2a65f7c4-c2f2-495a-aa14-a536d92c63e8
+        title: Kernel Parity Test Harnesses
+    overview:
+        id: 0d1fc951-e41c-4b51-907a-d16cf4dc58c9
+        title: Kernel Parity Test Harnesses
+    tech_stack:
+        id: cdaeedd4-b56e-47a1-99f9-c630b7315c24
+        title: Kernel Parity Test Harnesses

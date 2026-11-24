@@ -1,0 +1,1 @@
+Python 3 harnesses plus C++/CUDA/HIP native code built with CMake and ROCm hipBLASLt; results are plain JSON/CSV text files archived per date.

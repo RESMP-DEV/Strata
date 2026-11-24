@@ -1,0 +1,6 @@
+Three independent single-file executables (`router_top10_parity`, `ple_parity`, `shared_expert_parity`), each structured as:
+- A host-side reference implementation (pure C++ with `<algorithm>`/`<cmath>`/`<random>`) that follows the same spec as the kernel.
+- SYCL device allocation via `dpct::get_in_order_queue()`, a call to the kernel under test, and an asynchronous memcpy back to host buffers.
+- A comparison loop reporting exact-id mismatches and relative-weight error with per-test tolerances.
+
+Dependency direction is one-way: each harness includes only the corresponding kernel header from `strata/kernels/` plus minimal helpers (`f16_bits.hpp`, `bf16_bits.hpp`, `quantize_act.hpp`, `s_gemv.hpp`). The PLE harness additionally pulls in generated constants from `ple_oracle_vectors.inc` and reads binary capture files (`ple_layer_xcheck.cpp` artifacts) for multi-stage validation. Each file defines its own local `main()` accepting `--selftest` and returns non-zero on mismatch, so they are individually invokable test binaries rather than a shared test framework.

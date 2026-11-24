@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: core_runtime/geometry_progress_hooks
+title: Model Geometry, Progress & Expert-Hit Hooks
+scope:
+    - include/strata/core/geometry.hpp
+    - include/strata/core/progress.hpp
+    - include/strata/core/hit_hook.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: a014673c-b411-4f35-a024-8c6664346122
+kk_cards:
+    architecture_design:
+        id: 5a0324a9-6151-484a-b471-49213e0d061e
+        title: Model Geometry, Progress & Expert-Hit Hooks
+    coding_conventions:
+        id: 6d57968f-5d7e-4608-aec1-5566cf165359
+        title: Model Geometry, Progress & Expert-Hit Hooks
+    overview:
+        id: 6fe64074-abcc-44f8-92ce-9ddd1b72dc7d
+        title: Model Geometry, Progress & Expert-Hit Hooks
+    tech_stack:
+        id: a6742a50-dfd7-44e8-9fc3-ec53cce122b0
+        title: Model Geometry, Progress & Expert-Hit Hooks

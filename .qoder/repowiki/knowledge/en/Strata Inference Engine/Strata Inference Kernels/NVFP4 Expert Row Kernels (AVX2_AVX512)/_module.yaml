@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: kernels/quantization_nvfp4
+title: NVFP4 Expert Row Kernels (AVX2/AVX512)
+scope:
+    - include/strata/kernels/cpu/nvfp4_avx2.hpp
+    - include/strata/kernels/cpu/nvfp4_avx512.hpp
+    - src/kernels/cpu/nvfp4_avx2.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e12b8aaa-5cc8-4a64-aa9c-addb456fad83
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 3fb91ff2-0806-409f-8dfc-d3d1078aa318
+        title: NVFP4 Expert Row Kernels (AVX2/AVX512)
+    coding_conventions:
+        id: 821ad856-c138-480f-8f89-e876767b2a97
+        title: NVFP4 Expert Row Kernels (AVX2/AVX512)
+    overview:
+        id: b31b0048-b2c7-4731-b008-c2f8e9eb5f04
+        title: NVFP4 Expert Row Kernels (AVX2/AVX512)
+    tech_stack:
+        id: be940a2d-4739-4f20-b51d-4c1bb8378719
+        title: NVFP4 Expert Row Kernels (AVX2/AVX512)
+    unique_setup_and_commands:
+        id: 372bf36d-4977-477d-ae88-c5efe830068b
+        title: NVFP4 Expert Row Kernels (AVX2/AVX512)

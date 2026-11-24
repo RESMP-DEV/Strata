@@ -1,0 +1,4 @@
+- Each SYCL translation unit begins with `#define DPCT_PROFILING_ENABLED` and includes `<sycl/sycl.hpp>` plus `<dpct/dpct.hpp>` before any Strata headers.
+- Kernel error handling wraps DPCT return values through a local `ck(dpct::err0 e, const char* what)` helper rather than propagating errors.
+- Conditional compilation gates optional backends: `STRATA_PREFILL_MMQ` and `STRATA_PREFILL_FUSED` each have matching no-op stub namespaces so the caller code remains unchanged when a feature is disabled.
+- Warp/sub-group primitives use `dpct::experimental::permute_sub_group_by_xor` instead of raw CUDA shuffle intrinsics, keeping the DPCT-migrated code portable across SYCL implementations.

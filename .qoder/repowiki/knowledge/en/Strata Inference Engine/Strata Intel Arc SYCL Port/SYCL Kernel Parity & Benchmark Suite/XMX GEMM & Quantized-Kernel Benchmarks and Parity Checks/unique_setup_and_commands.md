@@ -1,0 +1,1 @@
+Each file is built as its own executable. Typical invocations: `xmx_gemm_bench [ty=18] [M=96] [mode=gu|down] [reps=50]` and `q5_projection_parity <shard.gguf>`; `q6k_align_bench` takes no arguments and runs fixed shapes internally.

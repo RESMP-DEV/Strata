@@ -1,0 +1,1 @@
+Python unittest for all gate tests; relies on the in-repo `serve.server.StrataEngine` and `serve.frontend.ChatTemplate` for running actual engines during soak/offline checks.

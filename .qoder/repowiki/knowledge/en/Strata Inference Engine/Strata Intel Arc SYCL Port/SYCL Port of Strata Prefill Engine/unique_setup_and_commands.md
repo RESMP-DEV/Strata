@@ -1,0 +1,1 @@
+Builds are gated by `STRATA_PREFILL_MMQ` and `STRATA_PREFILL_FUSED` macros: without MMQ the `mmq` namespace compiles to no-op stubs, and without fused support the `fused` namespace does too — enabling either requires the corresponding llama.cpp sources and a HIP/CUDA-capable SYCL backend.

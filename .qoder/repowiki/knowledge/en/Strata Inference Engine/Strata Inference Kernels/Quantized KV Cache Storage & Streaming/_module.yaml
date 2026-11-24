@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: kernels/kv_cache
+title: Quantized KV Cache Storage & Streaming
+scope:
+    - include/strata/kernels/kv_q4.hpp
+    - include/strata/kernels/kv_q8.hpp
+    - include/strata/kernels/kv_stream.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 2bb45ad1-e615-4f84-aecf-90cf2ddc1e21
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 78f18e9b-ed8f-4d97-80ff-15cf185590e5
+        title: Quantized KV Cache Storage & Streaming
+    coding_conventions:
+        id: 7edc3ccd-2ac6-4fca-a60c-370334110516
+        title: Quantized KV Cache Storage & Streaming
+    overview:
+        id: 143c1727-7bf3-48ac-ad14-e9eeabfc14c4
+        title: Quantized KV Cache Storage & Streaming
+    tech_stack:
+        id: 65c55e59-d93a-4da1-bdd9-b951459f9c43
+        title: Quantized KV Cache Storage & Streaming

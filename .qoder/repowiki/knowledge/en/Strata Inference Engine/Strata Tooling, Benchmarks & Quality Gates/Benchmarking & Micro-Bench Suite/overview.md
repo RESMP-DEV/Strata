@@ -1,0 +1,1 @@
+C++ and Python benchmark harnesses plus per-run result archives that compare Strata against llama.cpp and measure kernel-level performance of prefill, GDN, CUDA callback affinity, and fusion parity.

@@ -1,0 +1,3 @@
+- Each kernel op is exposed as a C++ header under `include/strata/kernels/` with matching CPU (`src/cpu`) and CUDA (`src/cuda`) implementations.
+- Parity tests named `<op>_parity.cpp` validate CPU vs CUDA output bit-for-bit against scalar oracles or reference implementations.
+- Micro-benchmarks named `<op>_bench.cpp` provide per-kernel throughput measurements alongside parity tests.

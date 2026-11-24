@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/strix_device_watch
+title: Strix Host Watcher & Strata Tooling Suite
+scope:
+    - tools/
+source_files: []
+depends_on: []
+related_to:
+    - path: python_serve
+      reason: Strix host watcher monitors running Strata servers (I/O, SSH, GPU, kernel hang evidence) and is exercised by the broader tooling suite.
+kk_module_id: 19831a4f-a363-4ae0-b444-ecf1d1ac766c
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 9f24b268-7af9-4b9b-8d5b-481f16596f66
+        title: Strix Host Watcher & Strata Tooling Suite
+    coding_conventions:
+        id: 43221e8c-caee-47a6-9bd4-e1dde35beedb
+        title: Strix Host Watcher & Strata Tooling Suite
+    overview:
+        id: e28df9ef-43ed-498e-8a53-619cc344fcd5
+        title: Strix Host Watcher & Strata Tooling Suite
+    tech_stack:
+        id: bfadb6b4-9124-4b85-b957-01293bb64d2b
+        title: Strix Host Watcher & Strata Tooling Suite
+    unique_setup_and_commands:
+        id: d46a3421-2b34-4343-97e7-9f5dfc801c4d
+        title: Strix Host Watcher & Strata Tooling Suite

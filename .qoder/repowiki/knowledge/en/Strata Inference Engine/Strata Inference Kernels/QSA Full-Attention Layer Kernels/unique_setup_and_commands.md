@@ -1,0 +1,1 @@
+Kernel selection is controlled at compile time via environment variables referenced in comments: `STRATA_PROMPT_ATTN_Q4`, `STRATA_ATTN_DAILY`, `STRATA_ATTN_MERGE_V2`, `STRATA_QSA_SPLIT_ATTN`, `STRATA_PROMPT_ATTN_IMMA`; parity between the prompt and decode paths is exercised by `src/kernels/qsa_merge_daily_parity.cpp` and the `qsa_prompt_attn_parity` test.

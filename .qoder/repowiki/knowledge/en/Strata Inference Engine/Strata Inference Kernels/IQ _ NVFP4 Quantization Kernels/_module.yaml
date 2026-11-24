@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: kernels/quantization_iq_nvfp4
+title: IQ / NVFP4 Quantization Kernels
+scope:
+    - include/strata/kernels/iq_kernels.hpp
+    - src/kernels/cpu/iq_avx1.cpp
+    - src/kernels/cpu/iq_avx2.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ac39ae39-3608-4645-a02c-012277bc38e2
+kk_cards:
+    architecture_design:
+        id: 3f457f5d-76fe-428b-94c0-182802f0d9f2
+        title: IQ / NVFP4 Quantization Kernels
+    coding_conventions:
+        id: be7c5577-978e-461c-a9c5-caeca331d937
+        title: IQ / NVFP4 Quantization Kernels
+    overview:
+        id: 74be27d3-78d6-44f5-8c43-4d365ca54214
+        title: IQ / NVFP4 Quantization Kernels
+    tech_stack:
+        id: 6598fd10-a1f7-4812-a464-0bc3b76a2816
+        title: IQ / NVFP4 Quantization Kernels
+    unique_setup_and_commands:
+        id: 3ecade23-7060-4a43-b15b-1706c66d22bc
+        title: IQ / NVFP4 Quantization Kernels

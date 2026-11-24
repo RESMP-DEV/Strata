@@ -1,0 +1,1 @@
+Markdown documentation set for the Strata inference engine covering installation, hardware backends, memory/KV features, quantization variants, benchmarks, and monitoring configuration.

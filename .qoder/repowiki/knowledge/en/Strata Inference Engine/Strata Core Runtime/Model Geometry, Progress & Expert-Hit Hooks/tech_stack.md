@@ -1,0 +1,1 @@
+C++17 with `<atomic>` and `<chrono>` for lock-free progress flags; relies on `constexpr` struct defaults and `static_assert` as a compile-time contract between host code and CUDA/HIP kernels.

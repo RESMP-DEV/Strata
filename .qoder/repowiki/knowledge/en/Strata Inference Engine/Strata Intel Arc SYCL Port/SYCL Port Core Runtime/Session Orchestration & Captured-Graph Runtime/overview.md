@@ -1,0 +1,1 @@
+Orchestrates a single token through all model layers by managing per-session memory arenas, captured SYCL command graphs, and the multi-token prediction (MTP) drafter, plus two micro-benchmark drivers.

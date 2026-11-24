@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: kernels/qsa_attention
+title: QSA Full-Attention Layer Kernels
+scope:
+    - include/strata/kernels/qsa.hpp
+    - include/strata/kernels/qsa_decode_attn.hpp
+    - include/strata/kernels/qsa_prompt_attn.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 11c1edcf-5ac8-4dac-861d-d1d644fcca70
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 499bb072-4015-4e6b-84d2-10bd3ce62730
+        title: QSA Full-Attention Layer Kernels
+    coding_conventions:
+        id: da181816-bcf2-481f-92c0-2204db2d1f6f
+        title: QSA Full-Attention Layer Kernels
+    overview:
+        id: 7e0e2567-1e76-4fc0-8d4d-4596e4a968f5
+        title: QSA Full-Attention Layer Kernels
+    tech_stack:
+        id: 8bd77a66-492a-4d23-96dc-d63909e2a0d3
+        title: QSA Full-Attention Layer Kernels
+    unique_setup_and_commands:
+        id: 3d156b26-cd02-4574-a51e-07dc5aabd50e
+        title: QSA Full-Attention Layer Kernels

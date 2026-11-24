@@ -1,0 +1,1280 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en
+commit: 1bcf980f4b801edb49484d7463dbd832a8c2cb6d
+branch: main
+exported_at: "2026-10-26T07:44:24Z"
+modules:
+    artifact_loading:
+        dir_name: GGUF Model Artifact Loading & Dequantization
+        title: GGUF Model Artifact Loading & Dequantization
+        scope:
+            - src/artifact/
+            - include/strata/artifact/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: core_runtime
+              reason: Core runtime loads GGUF artifacts through artifact_loading's reader and dequantizers to populate model weights before kernel execution.
+            - path: tests
+              reason: Tests module runs end-to-end and unit tests for GGUF loader, expert cache, routing, prefill kernels (CUDA/HIP), and accelerator plugin ABI.
+            - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing
+              reason: Tooling quantization packers consume artifact_loading's GGUF reader to build Strata quantized packs (IQ, Strata, MTP) from raw model artifacts.
+            - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/strata_tools
+              reason: Strata packing/inspection tools consume artifact_loading's GGUF reader to build and inspect Strata quantized packs and reference tokenizer.
+    core_runtime:
+        dir_name: Strata Core Runtime
+        title: Strata Core Runtime
+        scope:
+            - src/core/
+            - include/strata/core/
+        source_files: []
+        children:
+            - core_runtime/geometry_progress_hooks
+            - core_runtime/kv_storage_tiering
+            - core_runtime/sm_arch_series
+        depends_on: []
+        related_to:
+            - path: model_specs
+              reason: Speculative decoding controllers and model contracts in src/spec/ are consumed by core runtime to drive candidate selection during decoding.
+            - path: prefill_engine
+              reason: Core runtime wires geometry, captured CUDA graphs, per-session state, and KV/expert tiering into a token-at-a-time forward pass consumed by the prefill engine.
+            - path: kernels
+              reason: Kernels module exposes host-callable headers for quantization, RoPE, sampling, MoE routing, KV cache, attention, GDN/GR that the core runtime invokes.
+            - path: python_serve
+              reason: serve/server.py instantiates StrataEngine (the core runtime) per replica and drives its token-at-a-time forward pass through OpenAI/Anthropic HTTP endpoints.
+        version_of:
+            - path: intel_sycl_port/core_runtime/session_orchestration
+              reason: SYCL session orchestration mirrors CUDA core_runtime's captured-graph session management, including MTP drafter and per-session memory arenas.
+            - path: intel_sycl_port/core_runtime/device_memory
+              reason: SYCL device memory layer mirrors CUDA core_runtime's device memory allocation, pinned host arena, virtual-memory stubs, and native GGUF weight loading.
+    core_runtime/geometry_progress_hooks:
+        dir_name: Model Geometry, Progress & Expert-Hit Hooks
+        title: Model Geometry, Progress & Expert-Hit Hooks
+        scope:
+            - include/strata/core/geometry.hpp
+            - include/strata/core/progress.hpp
+            - include/strata/core/hit_hook.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    core_runtime/kv_storage_tiering:
+        dir_name: KV Block Storage Tiering
+        title: KV Block Storage Tiering
+        scope:
+            - src/core/kv_coordinator.cpp
+            - src/core/kv_file_store.cpp
+            - src/core/kv_mooncake_store.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    core_runtime/sm_arch_series:
+        dir_name: SM Architecture Feature-Flag Headers
+        title: SM Architecture Feature-Flag Headers
+        scope:
+            - include/strata/core/sm120_series.hpp
+            - include/strata/core/sm75_series.hpp
+            - include/strata/core/tc_sm75.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    data_assets:
+        dir_name: GGUF Model Assets & Reference Loader
+        title: GGUF Model Assets & Reference Loader
+        scope:
+            - data/
+            - third_party/ggml/
+            - ref/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: artifact_loading
+              reason: The GGUF model manifests and Python reference loader in data_assets validate the C++ artifact_loading reader against known-good weight layouts.
+    documentation:
+        dir_name: Strata Engine Documentation
+        title: Strata Engine Documentation
+        scope:
+            - docs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    evidence_records:
+        dir_name: Evidence Records Archive
+        title: Evidence Records Archive
+        scope:
+            - evidence/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port:
+        dir_name: Strata Intel Arc SYCL Port
+        title: Strata Intel Arc SYCL Port
+        scope:
+            - sycl/
+        source_files: []
+        children:
+            - intel_sycl_port/build_tooling
+            - intel_sycl_port/core_runtime
+            - intel_sycl_port/dpct_port_headers
+            - intel_sycl_port/kernels_and_parity
+            - intel_sycl_port/prefill_engine
+            - intel_sycl_port/probe_tools
+            - intel_sycl_port/serve_bridge
+            - intel_sycl_port/strata_runtime_headers
+        depends_on: []
+        related_to: []
+    intel_sycl_port/build_tooling:
+        dir_name: Intel SYCL Port Build & Setup Tooling
+        title: Intel SYCL Port Build & Setup Tooling
+        scope:
+            - sycl/tools/
+            - sycl/CMakeLists.txt
+            - sycl/setup_intel.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: intel_sycl_port/serve_bridge
+              reason: SYCL port build tooling provides CMake, Docker, one-shot build script, and upstream setup.py wrapper for the Intel Arc SYCL port of Strata.
+            - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/hip_backend
+              reason: HIP backend tooling builds and packages the ROCm backend consumed by the SYCL port's build system and benchmarks.
+    intel_sycl_port/core_runtime:
+        dir_name: SYCL Port Core Runtime
+        title: SYCL Port Core Runtime
+        scope:
+            - sycl/src/core/
+            - sycl/src/platform/
+            - sycl/src/ngram/
+        source_files: []
+        children:
+            - intel_sycl_port/core_runtime/conversation_state
+            - intel_sycl_port/core_runtime/device_memory
+            - intel_sycl_port/core_runtime/expert_runtime
+            - intel_sycl_port/core_runtime/session_orchestration
+        depends_on: []
+        related_to:
+            - path: core_runtime
+              reason: Intel SYCL port core runtime orchestrates session state and captured graphs that mirror the CUDA core_runtime's single-token forward pass.
+        version_of:
+            - path: core_runtime
+              reason: SYCL core runtime orchestrates session state and captured graphs that mirror the CUDA core_runtime's single-token forward pass.
+    intel_sycl_port/core_runtime/conversation_state:
+        dir_name: Conversation State & KV Snapshot (SYCL Port)
+        title: Conversation State & KV Snapshot (SYCL Port)
+        scope:
+            - sycl/src/core/conversation_state.cpp
+            - sycl/src/core/conversation_snapshot.cpp
+            - sycl/src/core/conversation_snapshot_test.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        version_of:
+            - path: core_runtime
+              reason: SYCL conversation state serialization mirrors CUDA core_runtime's conversation snapshot contract for GDN/PLE/indexer persistence across host/device memory.
+    intel_sycl_port/core_runtime/device_memory:
+        dir_name: SYCL Device Memory & Native Weight Backends
+        title: SYCL Device Memory & Native Weight Backends
+        scope:
+            - sycl/src/core/device.dp.cpp
+            - sycl/src/core/pinned.dp.cpp
+            - sycl/src/core/vmm.cpp
+            - sycl/src/core/native_dense.cpp
+            - sycl/src/core/native_head.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/core_runtime/expert_runtime:
+        dir_name: Expert Cache & Expert Source Abstraction (SYCL Port)
+        title: Expert Cache & Expert Source Abstraction (SYCL Port)
+        scope:
+            - sycl/src/core/expert_cache.cpp
+            - sycl/src/core/expert_source.cpp
+            - sycl/src/core/gguf_expert_source.cpp
+            - sycl/src/core/peer_experts.cpp
+            - sycl/src/core/remote_experts.cpp
+            - sycl/src/core/remote_expert_opt_stub.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        version_of:
+            - path: core_runtime
+              reason: SYCL expert cache residency manager mirrors CUDA core_runtime's expert caching abstraction, implementing file-backed source and GGUF streaming reader.
+    intel_sycl_port/core_runtime/session_orchestration:
+        dir_name: Session Orchestration & Captured-Graph Runtime
+        title: Session Orchestration & Captured-Graph Runtime
+        scope:
+            - sycl/src/core/session.cpp
+            - sycl/src/core/graph.cpp
+            - sycl/src/core/layer.cpp
+            - sycl/src/core/mtp.cpp
+            - sycl/src/core/concurrent_main.cpp
+            - sycl/src/core/overlap_main.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/dpct_port_headers:
+        dir_name: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+        title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+        scope:
+            - sycl/include/dpct/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity:
+        dir_name: SYCL Kernel Parity & Benchmark Suite
+        title: SYCL Kernel Parity & Benchmark Suite
+        scope:
+            - sycl/src/kernels/
+        source_files: []
+        children:
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels
+            - intel_sycl_port/kernels_and_parity/elementwise_activation
+            - intel_sycl_port/kernels_and_parity/gemm_gemv
+            - intel_sycl_port/kernels_and_parity/gr_multi_bench
+            - intel_sycl_port/kernels_and_parity/kv_cache
+            - intel_sycl_port/kernels_and_parity/mmvq_xmx
+            - intel_sycl_port/kernels_and_parity/native_grouped_s2_expert
+            - intel_sycl_port/kernels_and_parity/qsa_attention
+            - intel_sycl_port/kernels_and_parity/qsa_topk_active_select_bench
+            - intel_sycl_port/kernels_and_parity/quantize_iq_tables
+            - intel_sycl_port/kernels_and_parity/rope_sampler
+            - intel_sycl_port/kernels_and_parity/route_resident_native_expert
+            - intel_sycl_port/kernels_and_parity/router_moe_expert
+            - intel_sycl_port/kernels_and_parity/xmx_gemm
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels:
+        dir_name: CUDA Device Kernels (SYCL_DPC++ Port Layer)
+        title: CUDA Device Kernels (SYCL/DPC++ Port Layer)
+        scope:
+            - sycl/src/kernels/cuda/
+        source_files: []
+        children:
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels/fused_activation_kernels
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels/gemv_kernels
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels/kv_attention_kernels
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels/misc_kernels
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels/native_ops
+            - intel_sycl_port/kernels_and_parity/cuda_device_kernels/qsa_kernels
+        depends_on: []
+        related_to:
+            - path: intel_sycl_port/probe_tools
+              reason: Intel SYCL performance probes measure launch overhead, GEMM cost, FP64 emulation penalty, device arena aliasing, and memory bandwidth on Intel GPUs.
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels/fused_activation_kernels:
+        dir_name: GDN & Gated-Residual CUDA Device Kernels (DPCT-migrated)
+        title: GDN & Gated-Residual CUDA Device Kernels (DPCT-migrated)
+        scope:
+            - sycl/src/kernels/cuda/gdn.dp.cpp
+            - sycl/src/kernels/cuda/fused_gdn.dp.cpp
+            - sycl/src/kernels/cuda/gr.dp.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels/gemv_kernels:
+        dir_name: CUDA GEMV Device Kernels (SYCL_DPC++ Port)
+        title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)
+        scope:
+            - sycl/src/kernels/cuda/bf16_gemv.dp.cpp
+            - sycl/src/kernels/cuda/s_gemv.dp.cpp
+            - sycl/src/kernels/cuda/s2_gemv.dp.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels/kv_attention_kernels:
+        dir_name: CUDA Migrated KV Attention Kernels (DPCT)
+        title: CUDA Migrated KV Attention Kernels (DPCT)
+        scope:
+            - sycl/src/kernels/cuda/kv_q4.dp.cpp
+            - sycl/src/kernels/cuda/kv_q8.dp.cpp
+            - sycl/src/kernels/cuda/kv_stream.dp.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels/misc_kernels:
+        dir_name: CUDA Device Kernels Elementwise, Sampler & Verification
+        title: "CUDA Device Kernels: Elementwise, Sampler & Verification"
+        scope:
+            - sycl/src/kernels/cuda/sampler.dp.cpp
+            - sycl/src/kernels/cuda/verify_kernels.dp.cpp
+            - sycl/src/kernels/cuda/elementwise.dp.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels/native_ops:
+        dir_name: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+        title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+        scope:
+            - sycl/src/kernels/cuda/native_flash_attn.dp.cpp
+            - sycl/src/kernels/cuda/native_rope.dp.cpp
+            - sycl/src/kernels/cuda/native_moe.dp.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/cuda_device_kernels/qsa_kernels:
+        dir_name: QSA CUDA Device Kernels
+        title: QSA CUDA Device Kernels
+        scope:
+            - sycl/src/kernels/cuda/qsa.dp.cpp
+            - sycl/src/kernels/cuda/qsa_decode_attn.dp.cpp
+            - sycl/src/kernels/cuda/qsa_prompt_attn.dp.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/elementwise_activation:
+        dir_name: Elementwise & Gated-Residual Kernel Parity Tests
+        title: Elementwise & Gated-Residual Kernel Parity Tests
+        scope:
+            - sycl/src/kernels/elementwise_parity.cpp
+            - sycl/src/kernels/gdn_parity.cpp
+            - sycl/src/kernels/gr_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/gemm_gemv:
+        dir_name: GEMV_GEMM Parity Test Harnesses
+        title: GEMV/GEMM Parity Test Harnesses
+        scope:
+            - sycl/src/kernels/bf16_gemv_parity.cpp
+            - sycl/src/kernels/s_gemv_parity.cpp
+            - sycl/src/kernels/s2_gemv_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/gr_multi_bench:
+        dir_name: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+        title: Gated-Residual Multi-Token Kernel Benchmarks & Parity Tests
+        scope:
+            - sycl/src/kernels/gr_multi_parity.cpp
+            - sycl/src/kernels/gr_bench.cpp
+            - sycl/src/kernels/fused_gr_bench.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/kv_cache:
+        dir_name: KV Cache Kernel Parity Tests
+        title: KV Cache Kernel Parity Tests
+        scope:
+            - sycl/src/kernels/kv_q4_parity.cpp
+            - sycl/src/kernels/kv_q8_parity.cpp
+            - sycl/src/kernels/kv_stream_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/mmvq_xmx:
+        dir_name: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+        title: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+        scope:
+            - sycl/src/kernels/mmvq_bench.cpp
+            - sycl/src/kernels/mmvq_sg_bench.cpp
+            - sycl/src/kernels/mmvq_multi_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/native_grouped_s2_expert:
+        dir_name: Expert Grouped & Multi-Token Kernel Parity Tests
+        title: Expert Grouped & Multi-Token Kernel Parity Tests
+        scope:
+            - sycl/src/kernels/native_grouped_parity.cpp
+            - sycl/src/kernels/s2_expert_grouped_parity.cpp
+            - sycl/src/kernels/native_multi_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/qsa_attention:
+        dir_name: QSA Kernel Parity Test Suites
+        title: QSA Kernel Parity Test Suites
+        scope:
+            - sycl/src/kernels/qsa_parity.cpp
+            - sycl/src/kernels/qsa_prompt_attn_parity.cpp
+            - sycl/src/kernels/qsa_topk_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/qsa_topk_active_select_bench:
+        dir_name: QSA Kernel Parity & Benchmark Harnesses
+        title: QSA Kernel Parity & Benchmark Harnesses
+        scope:
+            - sycl/src/kernels/qsa_topk_active_parity.cpp
+            - sycl/src/kernels/qsa_select_bench.cpp
+            - sycl/src/kernels/verify_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/quantize_iq_tables:
+        dir_name: IQ Quantization Parity & Benchmark Harnesses
+        title: IQ Quantization Parity & Benchmark Harnesses
+        scope:
+            - sycl/src/kernels/iq2xs_host_tables.inc
+            - sycl/src/kernels/iq_parity.cpp
+            - sycl/src/kernels/iq_multi_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/rope_sampler:
+        dir_name: Kernel Parity Test Harnesses
+        title: Kernel Parity Test Harnesses
+        scope:
+            - sycl/src/kernels/rope_parity.cpp
+            - sycl/src/kernels/sampler_parity.cpp
+            - sycl/src/kernels/cvec_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/route_resident_native_expert:
+        dir_name: SYCL Kernel Parity Test Harnesses
+        title: SYCL Kernel Parity Test Harnesses
+        scope:
+            - sycl/src/kernels/route_window_parity.cpp
+            - sycl/src/kernels/resident_plan_parity.cpp
+            - sycl/src/kernels/native_expert_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/router_moe_expert:
+        dir_name: MoE Kernel Parity Test Harness
+        title: MoE Kernel Parity Test Harness
+        scope:
+            - sycl/src/kernels/router_top10_parity.cpp
+            - sycl/src/kernels/ple_parity.cpp
+            - sycl/src/kernels/shared_expert_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/kernels_and_parity/xmx_gemm:
+        dir_name: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+        title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+        scope:
+            - sycl/src/kernels/xmx_gemm_bench.cpp
+            - sycl/src/kernels/q6k_align_bench.cpp
+            - sycl/src/kernels/q5_projection_parity.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/prefill_engine:
+        dir_name: SYCL Port of Strata Prefill Engine
+        title: SYCL Port of Strata Prefill Engine
+        scope:
+            - sycl/src/prefill/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        version_of:
+            - path: prefill_engine
+              reason: SYCL prefill engine is a OneAPI/DPC++ port of the CUDA prefill engine, providing equivalent GEMM, MoE expert, and prompt-attention primitives on Intel Arc GPUs.
+    intel_sycl_port/probe_tools:
+        dir_name: SYCL Performance & Hardware Probes
+        title: SYCL Performance & Hardware Probes
+        scope:
+            - sycl/probe/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    intel_sycl_port/serve_bridge:
+        dir_name: Intel SYCL Port Serve Bridge
+        title: Intel SYCL Port Serve Bridge
+        scope:
+            - sycl/serve/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: python_serve
+              reason: sycl/serve/server_intel.py patches serve layer to add Intel Arc model switching and logprobs on /v1/chat/completions.
+    intel_sycl_port/strata_runtime_headers:
+        dir_name: SYCL Port Runtime Headers (Strata Intel GPU)
+        title: SYCL Port Runtime Headers (Strata Intel GPU)
+        scope:
+            - sycl/include/strata/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels:
+        dir_name: Strata Inference Kernels
+        title: Strata Inference Kernels
+        scope:
+            - src/kernels/
+            - include/strata/kernels/
+        source_files: []
+        children:
+            - kernels/cpu_backend_pool
+            - kernels/cuda_backend
+            - kernels/gemm_gdn_gr
+            - kernels/kv_cache
+            - kernels/moe_router_expert
+            - kernels/ngram_pdl_swiglu
+            - kernels/parity_bench_tests
+            - kernels/ple_route_prior
+            - kernels/qsa_attention
+            - kernels/quantization_iq_nvfp4
+            - kernels/quantization_nvfp4
+            - kernels/rope_sampler_mrope
+        depends_on: []
+        related_to:
+            - path: tests
+              reason: Tests module runs end-to-end and unit tests for GGUF loader, expert cache, routing, prefill kernels (CUDA/HIP), and accelerator plugin ABI.
+    kernels/cpu_backend_pool:
+        dir_name: CPU Expert Kernels & Worker Pool
+        title: CPU Expert Kernels & Worker Pool
+        scope:
+            - src/kernels/cpu/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/cuda_backend:
+        dir_name: CUDA Kernel Implementations
+        title: CUDA Kernel Implementations
+        scope:
+            - src/kernels/cuda/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        version_of:
+            - path: intel_sycl_port/kernels_and_parity/cuda_device_kernels
+              reason: SYCL device kernels in sycl/src/kernels/cuda/ are DPCT-migrated ports of CUDA kernel implementations in src/kernels/cuda/.
+    kernels/gemm_gdn_gr:
+        dir_name: Gated Delta-Net & Hyper-Connection Kernels
+        title: Gated Delta-Net & Hyper-Connection Kernels
+        scope:
+            - include/strata/kernels/fused_gdn.hpp
+            - include/strata/kernels/gdn.hpp
+            - include/strata/kernels/gr.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/kv_cache:
+        dir_name: Quantized KV Cache Storage & Streaming
+        title: Quantized KV Cache Storage & Streaming
+        scope:
+            - include/strata/kernels/kv_q4.hpp
+            - include/strata/kernels/kv_q8.hpp
+            - include/strata/kernels/kv_stream.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/moe_router_expert:
+        dir_name: MoE Router, Shared Expert & CPU Expert Kernels
+        title: MoE Router, Shared Expert & CPU Expert Kernels
+        scope:
+            - include/strata/kernels/native_moe.hpp
+            - include/strata/kernels/shared_expert.hpp
+            - include/strata/kernels/cpu/expert.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/ngram_pdl_swiglu:
+        dir_name: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions
+        title: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions
+        scope:
+            - include/strata/kernels/ngram.hpp
+            - include/strata/kernels/pdl.hpp
+            - include/strata/kernels/swiglu.cuh
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/parity_bench_tests:
+        dir_name: Kernel Parity & Benchmark Test Suite
+        title: Kernel Parity & Benchmark Test Suite
+        scope:
+            - src/kernels/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        version_of:
+            - path: intel_sycl_port/kernels_and_parity
+              reason: SYCL port kernels_and_parity suite validates sycl/src/kernels/cuda/ device kernels against host-side references, mirroring src/kernels/parity_bench_tests.
+    kernels/ple_route_prior:
+        dir_name: PLE & MoE Router Kernels
+        title: PLE & MoE Router Kernels
+        scope:
+            - include/strata/kernels/ple.hpp
+            - include/strata/kernels/route_prior.hpp
+            - include/strata/kernels/router_top10.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: ngram
+              reason: N-gram table streaming reader (src/ngram/) supplies PLE block token embeddings consumed by the MoE router kernels in src/kernels/ple_route_prior.
+    kernels/qsa_attention:
+        dir_name: QSA Full-Attention Layer Kernels
+        title: QSA Full-Attention Layer Kernels
+        scope:
+            - include/strata/kernels/qsa.hpp
+            - include/strata/kernels/qsa_decode_attn.hpp
+            - include/strata/kernels/qsa_prompt_attn.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/quantization_iq_nvfp4:
+        dir_name: IQ _ NVFP4 Quantization Kernels
+        title: IQ / NVFP4 Quantization Kernels
+        scope:
+            - include/strata/kernels/iq_kernels.hpp
+            - src/kernels/cpu/iq_avx1.cpp
+            - src/kernels/cpu/iq_avx2.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/quantization_nvfp4:
+        dir_name: NVFP4 Expert Row Kernels (AVX2_AVX512)
+        title: NVFP4 Expert Row Kernels (AVX2/AVX512)
+        scope:
+            - include/strata/kernels/cpu/nvfp4_avx2.hpp
+            - include/strata/kernels/cpu/nvfp4_avx512.hpp
+            - src/kernels/cpu/nvfp4_avx2.cpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    kernels/rope_sampler_mrope:
+        dir_name: RoPE Rotation & Token Sampling Kernels
+        title: RoPE Rotation & Token Sampling Kernels
+        scope:
+            - include/strata/kernels/rope.hpp
+            - include/strata/kernels/mrope.hpp
+            - include/strata/kernels/sampler.hpp
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    model_specs:
+        dir_name: Speculative Decoding & Model Contracts (DeepSeek V4.1 _ Qwen3.6)
+        title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)
+        scope:
+            - src/spec/
+            - include/strata/spec/
+            - src/deepseek/
+            - include/strata/deepseek/
+            - src/qwen35/
+            - include/strata/qwen35/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/mtp_pack_rt
+              reason: MTP draft-head packer consumes model_specs Qwen3.6 engine entry point to download, pack, and convert draft-head tensors into Strata GGUF layout.
+    ngram:
+        dir_name: PleReader — SSD-backed n-gram Table Streaming Reader
+        title: PleReader — SSD-backed n-gram Table Streaming Reader
+        scope:
+            - src/ngram/
+            - include/strata/ngram/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    platform_layer:
+        dir_name: Platform Abstraction Layer
+        title: Platform Abstraction Layer
+        scope:
+            - src/platform/
+            - include/strata/platform/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: core_runtime
+              reason: Platform abstractions for memory pinning, async file I/O, CPU affinity, and HIP/CUDA shims are consumed by both core runtime and SYCL port device memory layer.
+            - path: intel_sycl_port/core_runtime/device_memory
+              reason: Platform abstractions for memory pinning, async file I/O, CPU affinity, and HIP/CUDA shims are consumed by both core runtime and SYCL port device memory layer.
+    prefill_engine:
+        dir_name: Prefill Engine (Batched Prompt Processing)
+        title: Prefill Engine (Batched Prompt Processing)
+        scope:
+            - src/prefill/
+            - include/strata/prefill/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: kernels
+              reason: Kernels module exposes host-callable headers for quantization, RoPE, sampling, MoE routing, KV cache, attention, GDN/GR that the prefill engine invokes.
+    program_graph:
+        dir_name: Program Planning Primitives
+        title: Program Planning Primitives
+        scope:
+            - src/program/
+            - include/strata/program/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: prefill_engine
+              reason: Prefill engine consumes planning primitives from program_graph to partition layers across stages and resolve prompt K/V and message boundaries.
+    python_serve:
+        dir_name: Strata Inference Server
+        title: Strata Inference Server
+        scope:
+            - serve/
+        source_files: []
+        children:
+            - python_serve/observability
+            - python_serve/request_session_lifecycle
+            - python_serve/slot_and_replica_management
+            - python_serve/web_frontend_assets
+        depends_on: []
+        related_to: []
+    python_serve/observability:
+        dir_name: Observability & System Wake Control
+        title: Observability & System Wake Control
+        scope:
+            - serve/prometheus.py
+            - serve/telemetry.py
+            - serve/keepawake.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: python_serve/web_frontend_assets
+              reason: The monitor dashboard in serve/web/ renders Prometheus metrics and GPU/CPU/RAM telemetry collected by serve/prometheus.py and serve/telemetry.py.
+    python_serve/request_session_lifecycle:
+        dir_name: Responses API, Session-Save Retry & Runtime Config
+        title: Responses API, Session-Save Retry & Runtime Config
+        scope:
+            - serve/responses.py
+            - serve/session_save_retry.py
+            - serve/runconfig.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tooling_and_benchmarks/model_quantization_rco_packers/conversation_cache_tests
+              reason: Conversation cache test harnesses drive StrataEngine from serve.server.py to validate cache growth/rewind behavior and parity with upstream runs.
+    python_serve/slot_and_replica_management:
+        dir_name: Data-Parallel Replica Management & CPU Affinity
+        title: Data-Parallel Replica Management & CPU Affinity
+        scope:
+            - serve/replicas.py
+            - serve/cache_drop.py
+            - serve/cpu_affinity.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: python_serve/request_session_lifecycle
+              reason: Responses API and session-save retry logic dispatch requests across replicas managed by slot_and_replica_management, which routes by prompt-cache affinity.
+    python_serve/web_frontend_assets:
+        dir_name: Strata Web Frontend & Chat Template
+        title: Strata Web Frontend & Chat Template
+        scope:
+            - serve/web/
+            - serve/chat_template.jinja
+            - serve/chat_golden.json
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: Strata Inference Engine
+        title: Strata Inference Engine
+        scope:
+            - README.md
+            - README.de.md
+            - README.es.md
+            - README.fr.md
+            - README.ja.md
+            - README.pt-BR.md
+            - README.zh-CN.md
+            - CONTRIBUTING.md
+            - SECURITY.md
+            - AGENTS.md
+            - CMakeLists.txt
+            - setup.py
+            - requirements.txt
+            - ruff.toml
+            - justfile
+            - Dockerfile
+            - docker-entrypoint.sh
+            - .gitignore
+            - .gitattributes
+            - .dockerignore
+            - SETUP.bat
+            - START-HERE.bat
+            - UPDATE.bat
+            - chat.py
+        source_files: []
+        children:
+            - artifact_loading
+            - core_runtime
+            - data_assets
+            - documentation
+            - evidence_records
+            - intel_sycl_port
+            - kernels
+            - model_specs
+            - ngram
+            - platform_layer
+            - prefill_engine
+            - program_graph
+            - python_serve
+            - runtime_api
+            - tests
+            - tooling_and_benchmarks
+        depends_on: []
+        related_to: []
+    runtime_api:
+        dir_name: Accelerator Plugin Runtime
+        title: Accelerator Plugin Runtime
+        scope:
+            - src/runtime/
+            - include/strata/runtime/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tests
+              reason: Tests module runs end-to-end and unit tests for GGUF loader, expert cache, routing, prefill kernels (CUDA/HIP), and accelerator plugin ABI.
+            - path: python_serve
+              reason: The server loads accelerator plugins via the C ABI exposed by runtime_api to create router instances for each model replica.
+    tests:
+        dir_name: Strata Kernel & Runtime Test Suite
+        title: Strata Kernel & Runtime Test Suite
+        scope:
+            - tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks:
+        dir_name: Strata Tooling, Benchmarks & Quality Gates
+        title: Strata Tooling, Benchmarks & Quality Gates
+        scope:
+            - tools/
+            - scripts/
+            - bench/
+        source_files: []
+        children:
+            - tooling_and_benchmarks/benchmarks
+            - tooling_and_benchmarks/build_and_hip_ggml
+            - tooling_and_benchmarks/model_quantization_rco_packers
+            - tooling_and_benchmarks/setup_and_check_scripts
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/benchmarks:
+        dir_name: Benchmarking & Micro-Bench Suite
+        title: Benchmarking & Micro-Bench Suite
+        scope:
+            - bench/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/build_and_hip_ggml:
+        dir_name: HIP_ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+        title: HIP/ROCm Build, GGML Quant Bridge & Vision Encoder Tooling
+        scope:
+            - tools/hip/
+            - tools/ggml/
+            - tools/patches/
+            - tools/vision/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers:
+        dir_name: Strata Model Quantization & RCO Tooling Suite
+        title: Strata Model Quantization & RCO Tooling Suite
+        scope:
+            - tools/
+        source_files: []
+        children:
+            - tooling_and_benchmarks/model_quantization_rco_packers/calibration_utilities
+            - tooling_and_benchmarks/model_quantization_rco_packers/conversation_cache_tests
+            - tooling_and_benchmarks/model_quantization_rco_packers/native_subsystems
+            - tooling_and_benchmarks/model_quantization_rco_packers/other_tests_and_benchmarks
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing
+            - tooling_and_benchmarks/model_quantization_rco_packers/setup_test_harnesses
+            - tooling_and_benchmarks/model_quantization_rco_packers/strix_device_watch
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/calibration_utilities:
+        dir_name: Calibration Utilities
+        title: Calibration Utilities
+        scope:
+            - tools/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/conversation_cache_tests:
+        dir_name: Conversation Cache Validation & Gates
+        title: Conversation Cache Validation & Gates
+        scope:
+            - tools/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/native_subsystems:
+        dir_name: Native Quantization, HIP Tuning & Vision Encoder Tooling
+        title: Native Quantization, HIP Tuning & Vision Encoder Tooling
+        scope:
+            - tools/ggml/
+            - tools/hip/
+            - tools/vision/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/other_tests_and_benchmarks:
+        dir_name: Model Quantization RCO Tooling, Benchmarks & Tests
+        title: Model Quantization RCO Tooling, Benchmarks & Tests
+        scope:
+            - tools/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing:
+        dir_name: Strata Quantization & RCO Tooling Suite
+        title: Strata Quantization & RCO Tooling Suite
+        scope:
+            - tools/
+        source_files: []
+        children:
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/conversation_cache_tests
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/deepseek_rco_scripts
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/hip_backend
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/iq_pack_family
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/misc_runtime_and_benchmarks
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/mtp_pack_rt
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/patches
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/qwen4exp_rco_scripts
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/research_and_benchmarks
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/setup_test_suite
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/shared_pack_helpers
+            - tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/strata_tools
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/conversation_cache_tests:
+        dir_name: Conversation Cache Test Harnesses
+        title: Conversation Cache Test Harnesses
+        scope:
+            - tools/conversation_cache_disabled.py
+            - tools/conversation_cache_growth.py
+            - tools/conversation_cache_http_smoke.py
+            - tools/conversation_cache_isolation.py
+            - tools/conversation_cache_parity.py
+            - tools/conversation_cache_soak.py
+            - tools/conversation_restore_speed.py
+            - tools/test_conversation_cache_disabled.py
+            - tools/test_conversation_cache_growth.py
+            - tools/test_conversation_cache_http_smoke.py
+            - tools/test_conversation_cache_isolation.py
+            - tools/test_conversation_cache_parity.py
+            - tools/test_conversation_cache_soak.py
+            - tools/test_conversation_restore_speed.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/deepseek_rco_scripts:
+        dir_name: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+        title: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+        scope:
+            - tools/deepseek_rco_adapter.py
+            - tools/deepseek_rco_materialization_plan.py
+            - tools/deepseek_rco_plan.py
+            - tools/rco_adapter_runner.py
+            - tools/test_deepseek_rco_adapter.py
+            - tools/test_deepseek_rco_materialization_plan.py
+            - tools/test_deepseek_rco_plan.py
+            - tools/test_rco_adapter_runner.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: model_specs
+              reason: Model specs contracts in src/spec/ are consumed by the RCO adapter tools that adapt stock RCO expert-pruning pipeline to DeepSeek-V4.1's MoE topology.
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/hip_backend:
+        dir_name: HIP (AMD) Backend Tooling & Benchmarks
+        title: HIP (AMD) Backend Tooling & Benchmarks
+        scope:
+            - tools/hip/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/iq_pack_family:
+        dir_name: IQ Quantization Packing & QDQ Tooling
+        title: IQ Quantization Packing & QDQ Tooling
+        scope:
+            - tools/iq_pack.py
+            - tools/iq_fixture.py
+            - tools/iq3_qdq.py
+            - tools/test_iq_pack.py
+            - tools/test_iq3_qdq.py
+            - tools/bench_iq3.py
+            - tools/bench_iq3_scale.py
+            - tools/test_bench_eviction.py
+            - tools/embd_bf16_pack.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: artifact_loading
+              reason: IQ quantization packing tools consume artifact_loading's GGUF reader to pack models into i-quant IQ2/IQ3/Q2_0 layouts.
+            - path: tooling_and_benchmarks/model_quantization_rco_packers/native_subsystems
+              reason: Native subsystems provide ggml IQ3 quantize/dequantize bridge consumed by IQ packing family and HIP backend tooling for ROCm kernel tuning.
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/misc_runtime_and_benchmarks:
+        dir_name: Runtime Load, Benchmarks & Host Watcher Utilities
+        title: Runtime Load, Benchmarks & Host Watcher Utilities
+        scope:
+            - tools/ab_engine.py
+            - tools/batch_interleave_test.py
+            - tools/batch_test.py
+            - tools/early_close_test.py
+            - tools/kv_tier_acceptance.py
+            - tools/make_profile.py
+            - tools/needle_bench.py
+            - tools/parking_test.py
+            - tools/serve_load.py
+            - tools/stop_resend_test.py
+            - tools/strix_watch.py
+            - tools/strix-watch.service
+            - tools/strix_direct_read_stress.sh
+            - tools/strix_target_read_stress.sh
+            - tools/strix-watch.service
+            - tools/test_shards.py
+            - tools/test_verify_deepseek_v41_headers.py
+            - tools/b550_watch.sh
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/mtp_pack_rt:
+        dir_name: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+        title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+        scope:
+            - tools/mtp_fetch.py
+            - tools/mtp_pack.py
+            - tools/mtp_rt.py
+            - tools/test_mtp_fetch.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/patches:
+        dir_name: Llama.cpp Patch Set for imatrix_perplexity Tools
+        title: Llama.cpp Patch Set for imatrix/perplexity Tools
+        scope:
+            - tools/patches/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/qwen4exp_rco_scripts:
+        dir_name: Qwen4-Exp RCO Tooling & Probes
+        title: Qwen4-Exp RCO Tooling & Probes
+        scope:
+            - tools/qwen4exp_chunked_rco.py
+            - tools/qwen4exp_iq_arm_measure.py
+            - tools/qwen4exp_moe_probe.py
+            - tools/qwen4exp_moe_repack.py
+            - tools/qwen4exp_partial_load.py
+            - tools/qwen4exp_ple_stream.py
+            - tools/qwen4exp_qdq_method_compare.py
+            - tools/qwen4exp_quant_aware_rco.py
+            - tools/materialize_pruned_qwen4exp.py
+            - tools/modal_qwen4exp_rco_probe.py
+            - tools/validate_qwen4exp_rco.py
+            - tools/test_qwen4exp_chunked_rco.py
+            - tools/test_qwen4exp_iq_arm_measure.py
+            - tools/test_qwen4exp_moe_probe.py
+            - tools/test_qwen4exp_moe_repack.py
+            - tools/test_qwen4exp_partial_load.py
+            - tools/test_qwen4exp_ple_stream.py
+            - tools/test_qwen4exp_qdq_method_compare.py
+            - tools/test_qwen4exp_quant_aware_rco.py
+            - tools/test_materialize_pruned_qwen4exp.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: model_specs
+              reason: Qwen4-Exp RCO scripts consume model_specs Qwen3.6 geometry contracts to plan quantization-aware expert pruning and checkpoint materialization.
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/research_and_benchmarks:
+        dir_name: Research, Benchmarking & Quantization Planning Tools
+        title: Research, Benchmarking & Quantization Planning Tools
+        scope:
+            - tools/research_run.py
+            - tools/canonical_xcheck.py
+            - tools/custom_coder_plan.py
+            - tools/draft_vocab.py
+            - tools/prefiller_plan.py
+            - tools/quant_candidate_plan.py
+            - tools/calibrate.py
+            - tools/calibration_npy.py
+            - tools/standard_imatrix.py
+            - tools/reap_mask_from_traces.py
+            - tools/verify_deepseek_v41_headers.py
+            - tools/verify_fused_moe_artifact.py
+            - tools/test_custom_coder_plan.py
+            - tools/test_draft_vocab.py
+            - tools/test_prefiller_plan.py
+            - tools/test_quant_candidate_plan.py
+            - tools/test_calibrate.py
+            - tools/test_calibration_npy.py
+            - tools/test_standard_imatrix.py
+            - tools/test_reap_mask_from_traces.py
+            - tools/test_research_run.py
+            - tools/test_dll_closure.py
+            - tools/_paths.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/setup_test_suite:
+        dir_name: Setup Script Test Suite
+        title: Setup Script Test Suite
+        scope:
+            - tools/test_setup_amd.py
+            - tools/test_setup_bench_tips.py
+            - tools/test_setup_choices.py
+            - tools/test_setup_compute_mode.py
+            - tools/test_setup_config.py
+            - tools/test_setup_configs.py
+            - tools/test_setup_deterministic_iq.py
+            - tools/test_setup_draft_vocab.py
+            - tools/test_setup_engine_hash.py
+            - tools/test_setup_engine_keep.py
+            - tools/test_setup_exact_copy.py
+            - tools/test_setup_golden.json
+            - tools/test_setup_golden.py
+            - tools/test_setup_hotfix_tag.py
+            - tools/test_setup_hybrid.py
+            - tools/test_setup_lowram.py
+            - tools/test_setup_modelscope.py
+            - tools/test_setup_oldcpu.py
+            - tools/test_setup_older_gpus.py
+            - tools/test_setup_parallel.py
+            - tools/test_setup_pcie.py
+            - tools/test_setup_pins.py
+            - tools/test_setup_prompts.py
+            - tools/test_setup_remote_opt.py
+            - tools/test_setup_risk.py
+            - tools/test_setup_rocm_indexes.json
+            - tools/test_setup_rocm_pins.py
+            - tools/test_setup_rope.py
+            - tools/test_setup_strix_halo.py
+            - tools/test_setup_sycl.py
+            - tools/test_setup_token_imatrix.py
+            - tools/test_setup_unsloth.py
+            - tools/test_setup_update.py
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/shared_pack_helpers:
+        dir_name: RCO Packing & Quantization Tooling
+        title: RCO Packing & Quantization Tooling
+        scope:
+            - tools/pack_layer.py
+            - tools/pack_index.py
+            - tools/optimizer_gate.py
+            - tools/quantscope.py
+            - tools/w4a16_cost_model.py
+            - tools/build_rco_tokens.py
+            - tools/test_build_rco_tokens.py
+            - tools/test_optimizer_gate.py
+            - tools/test_w4a16_cost_model.py
+            - tools/gguf_reader.py
+            - tools/gguf_writer.py
+            - tools/check_isa_guard.py
+            - tools/sm60_dp4a_check.cu
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/strata_tools:
+        dir_name: Strata Packing, Inspection & MCP Tooling
+        title: Strata Packing, Inspection & MCP Tooling
+        scope:
+            - tools/strata_inspect.py
+            - tools/strata_mcp.py
+            - tools/strata_pack.py
+            - tools/strata_tokenizer.py
+            - tools/test_strata_inspect.py
+            - tools/test_strata_mcp.py
+            - tools/test_strata_tokenizer.py
+            - tools/vision/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: python_serve
+              reason: MCP server in strata_tools exposes AI assistants to manage Strata packs and connects to the same model serving infrastructure as python_serve.
+    tooling_and_benchmarks/model_quantization_rco_packers/setup_test_harnesses:
+        dir_name: Model Quantization RCO Packers & Setup Test Harnesses
+        title: Model Quantization RCO Packers & Setup Test Harnesses
+        scope:
+            - tools/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tooling_and_benchmarks/model_quantization_rco_packers/strix_device_watch:
+        dir_name: Strix Host Watcher & Strata Tooling Suite
+        title: Strix Host Watcher & Strata Tooling Suite
+        scope:
+            - tools/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: python_serve
+              reason: Strix host watcher monitors running Strata servers (I/O, SSH, GPU, kernel hang evidence) and is exercised by the broader tooling suite.
+    tooling_and_benchmarks/setup_and_check_scripts:
+        dir_name: Strata Quality Gates & Acceptance Harness
+        title: Strata Quality Gates & Acceptance Harness
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: core_runtime/kv_storage_tiering
+              reason: B550 acceptance harness in scripts/ exercises KV coordinator tiering configuration (kv_tier_l1) against the kv_storage_tiering subsystem.

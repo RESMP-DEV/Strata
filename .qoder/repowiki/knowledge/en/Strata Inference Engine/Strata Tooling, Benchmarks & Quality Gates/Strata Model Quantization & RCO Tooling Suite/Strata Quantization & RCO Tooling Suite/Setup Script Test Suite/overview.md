@@ -1,0 +1,1 @@
+Unit and golden-baseline tests for setup.py's hardware detection, ROCm/CUDA selection, GGUF shard handling, and end-to-end configuration generation.

@@ -1,0 +1,1 @@
+`strix-watch.service` installs the watcher as a system service running `python3 strix_watch.py --interval 20 --heartbeat 60` under strict systemd sandboxing (`ProtectSystem=strict`, `PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX`, `MemoryMax=192M`). `b550_watch.sh` requires ZeroTier connectivity and `nc -z` to reach the B550 host across known LAN lanes.

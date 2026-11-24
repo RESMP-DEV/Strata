@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/conversation_cache_tests
+title: Conversation Cache Validation & Gates
+scope:
+    - tools/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6b57954a-edc8-49dc-bbaf-a88902035142
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 2805e59c-7b77-4b42-9722-63b551e97f82
+        title: Conversation Cache Validation & Gates
+    coding_conventions:
+        id: fcb5e5c3-78c9-4c4e-9f28-712d1ee6cf13
+        title: Conversation Cache Validation & Gates
+    overview:
+        id: 44fb8010-ec85-410b-a7c9-17f2f0f7693b
+        title: Conversation Cache Validation & Gates
+    tech_stack:
+        id: c23701e1-871f-4351-9fdf-f836be9b5461
+        title: Conversation Cache Validation & Gates

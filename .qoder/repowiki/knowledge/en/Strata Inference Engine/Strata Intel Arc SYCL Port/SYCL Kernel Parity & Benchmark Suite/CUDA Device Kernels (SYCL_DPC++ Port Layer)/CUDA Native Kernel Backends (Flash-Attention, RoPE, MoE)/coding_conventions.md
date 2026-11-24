@@ -1,0 +1,6 @@
+- Device functions are annotated `__dpct_inline__` and compute thread indices through `sycl::ext::oneapi::this_work_item::get_nd_item<3>()` rather than global `item_ct1` variables.
+- Warp-level reductions are implemented by folding over `dpct::experimental::permute_sub_group_by_xor` with decreasing offsets instead of direct `__shfl_xor_sync` intrinsics.
+- Per-workgroup scratch buffers are allocated via `sycl::ext::oneapi::group_local_memory_for_overwrite<T[N]>` inside the kernel lambda.
+- Per-device mutable state is kept in anonymous-namespace arrays indexed by `dpct::get_current_device_id()`, guarded by `kMropeDevices` constants and accessed through `memory_order_relaxed` atomics.
+- Host entry points validate arguments with `valid_span`/`overlap` helpers and throw `std::invalid_argument` before launching the SYCL kernel.
+- Kernel launches go through `((sycl::queue *)(strata::q_of(stream)))->parallel_for` with explicit `nd_range` and `sycl::ext::oneapi::experimental::properties{use_root_sync}`.

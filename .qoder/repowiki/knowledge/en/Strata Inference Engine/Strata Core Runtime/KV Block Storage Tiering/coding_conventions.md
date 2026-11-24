@@ -1,0 +1,4 @@
+- Payload integrity is enforced by delegating every checksum computation to the shared `kv_payload_checksum` function rather than using a local hash.
+- Error propagation uses a trailing `std::string& error` parameter filled with a human-readable message prefixed by the component name (e.g. `"kv store:"`, `"kv file store:"`, `"kv shared pool:"`).
+- Cross-component keys are serialized as slash-separated strings of semantic fields (`session_id/geometry_id/format_id/layer/group/epoch`) produced via `std::ostringstream`.
+- On-disk structures use `#pragma pack(push, 1)` paired with `static_assert(sizeof(...))` checks to lock binary layouts across versions.

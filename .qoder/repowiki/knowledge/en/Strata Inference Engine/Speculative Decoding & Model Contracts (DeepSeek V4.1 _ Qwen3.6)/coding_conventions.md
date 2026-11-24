@@ -1,0 +1,4 @@
+- Host-only contract headers live under `include/strata/<model>/` while their CPU reference implementations and unit tests live under `src/<model>/`, keeping the model geometry and correctness primitives separate from any GPU backend.
+- Deterministic selection algorithms (DeepSeek block/row ranking) use explicit total-order comparators with ascending index tie-breaking rather than partial sorts, documented in file comments as required for kernel equivalence.
+- Online learning of acceptance rates uses exponential moving averages (EMA) keyed by position or match-length bucket, exposed through `observe` callbacks after each verification round.
+- Each public component ships a paired `*_test.cpp` built through its sub-tree's own CMake target, enabling isolated validation of contracts without the full engine.

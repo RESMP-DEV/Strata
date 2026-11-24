@@ -1,0 +1,5 @@
+- Device memory is allocated through `sycl::malloc_device(..., dpct::get_in_order_queue())` and all DPCT errors are funneled through a local `check(dpct::err0, const char*)` helper.
+- Host references are written as pure C++ functions (softmax+argsort for router, explicit dequant+dot for experts) that intentionally do not reuse kernel code, so a discrepancy can be attributed to the kernel side.
+- Tolerance checks go through NaN-safe helpers (`le`/`gt` in `ple_parity`, explicit `isfinite` guards) instead of raw `<=` comparisons, because `x <= t` is false for NaN on both sides.
+- Fixture generation uses `std::mt19937` seeded with a fixed integer literal so every CI run reproduces the same logit/weight distributions.
+- Each harness prints a per-distribution line summarizing id failures, worst relative weight error, and count over tolerance before returning a nonzero exit code on any failure.

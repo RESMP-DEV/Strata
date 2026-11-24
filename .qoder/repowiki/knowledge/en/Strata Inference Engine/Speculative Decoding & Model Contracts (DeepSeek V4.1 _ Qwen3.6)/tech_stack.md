@@ -1,0 +1,1 @@
+C++20 (no extensions), CUDA for the Qwen3.6 kernels, OpenMP/CUDA kernels referenced from the DeepSeek candidate-select tests, and a standalone CMake project per sub-tree so contracts build without pulling the full engine backend.

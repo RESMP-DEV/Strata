@@ -1,0 +1,1 @@
+SYCL/DPC++ via Intel's DPCT migration layer (`dpct/dpct.hpp`, `dpct/blas_utils.hpp`), oneMKL BLAS through DPCT (`dpct::blas::gemm`), and ggml (`ggml.h`, `GGML_TYPE_Q5_1`) for the parity check.

@@ -1,0 +1,1 @@
+SYCL/DPC++ (`*.dp.cpp`) compiled via DPCT from CUDA sources; host harnesses link against ggml's SYCL runtime and reference C++ dequantizers to establish ground-truth values.

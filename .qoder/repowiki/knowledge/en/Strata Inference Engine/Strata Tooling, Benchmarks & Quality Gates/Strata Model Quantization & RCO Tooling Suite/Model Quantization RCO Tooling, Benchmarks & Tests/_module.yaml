@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/other_tests_and_benchmarks
+title: Model Quantization RCO Tooling, Benchmarks & Tests
+scope:
+    - tools/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 4131da18-b6f0-4fee-9634-cbe95d3c40f4
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 12fc36b1-e63c-4856-bd23-18dbbc5b2f55
+        title: Model Quantization RCO Tooling, Benchmarks & Tests
+    coding_conventions:
+        id: 36fabe9a-a0da-447a-a4d1-a91d96b7e280
+        title: Model Quantization RCO Tooling, Benchmarks & Tests
+    overview:
+        id: 04d2a66c-1eb2-4b7a-b37b-a52a6c3a9f5f
+        title: Model Quantization RCO Tooling, Benchmarks & Tests
+    tech_stack:
+        id: ecf62871-9ee6-4abc-b01a-c1ab22c662ca
+        title: Model Quantization RCO Tooling, Benchmarks & Tests
+    unique_setup_and_commands:
+        id: e56b2819-be97-4818-a74c-3d0f6f90055e
+        title: Model Quantization RCO Tooling, Benchmarks & Tests

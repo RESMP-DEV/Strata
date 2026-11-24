@@ -1,0 +1,33 @@
+schema_version: 1
+module_path: model_specs
+title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)
+scope:
+    - src/spec/
+    - include/strata/spec/
+    - src/deepseek/
+    - include/strata/deepseek/
+    - src/qwen35/
+    - include/strata/qwen35/
+source_files: []
+depends_on: []
+related_to:
+    - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/mtp_pack_rt
+      reason: MTP draft-head packer consumes model_specs Qwen3.6 engine entry point to download, pack, and convert draft-head tensors into Strata GGUF layout.
+kk_module_id: 82fec7c9-cace-4ac3-8c7a-70e604056836
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: ec694510-95dd-4017-8bd3-84f7b09dc897
+        title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)
+    coding_conventions:
+        id: 59fae93b-9c0f-447b-8683-d8993a94b9d5
+        title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)
+    overview:
+        id: fd887b4a-121f-40fc-9ccb-0559bfa5233f
+        title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)
+    tech_stack:
+        id: 731dcc61-39fa-44d4-9f05-5b1e3db322a0
+        title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)
+    unique_setup_and_commands:
+        id: 2dda60ae-4004-441b-adf4-1544f979c644
+        title: Speculative Decoding & Model Contracts (DeepSeek V4.1 / Qwen3.6)

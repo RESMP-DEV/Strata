@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tests
+title: Strata Kernel & Runtime Test Suite
+scope:
+    - tests/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: a0d84854-fab3-414b-b2d9-71b9e2199098
+kk_ordinal: 12
+kk_cards:
+    architecture_design:
+        id: 86bdab61-634a-4ffe-8b91-8344d08bed08
+        title: Strata Kernel & Runtime Test Suite
+    coding_conventions:
+        id: 5f336911-5b57-445e-b5c0-292fbbd9060d
+        title: Strata Kernel & Runtime Test Suite
+    overview:
+        id: 4d34a0f7-7df9-40ec-b936-27aea496da6a
+        title: Strata Kernel & Runtime Test Suite
+    tech_stack:
+        id: 863f1167-87b3-4a59-a7b7-18a9fcb0060e
+        title: Strata Kernel & Runtime Test Suite
+    unique_setup_and_commands:
+        id: f235cee4-a4cc-4645-8783-3184d438d4f2
+        title: Strata Kernel & Runtime Test Suite

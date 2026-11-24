@@ -1,0 +1,1 @@
+Cross-cutting Strata tooling that quantizes/packs models, runs performance benchmarks, and enforces repository health via shared Python utilities and native helpers.

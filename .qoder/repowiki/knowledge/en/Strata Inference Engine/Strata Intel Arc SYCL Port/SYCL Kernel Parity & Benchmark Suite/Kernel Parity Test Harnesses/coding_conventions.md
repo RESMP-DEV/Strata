@@ -1,0 +1,4 @@
+- Device memory is allocated with `sycl::malloc_device(..., dpct::get_in_order_queue())` and transferred via `dpct::get_current_device().queues_wait_and_throw(), dpct::get_in_order_queue().memcpy(...).wait()` to force synchronous execution around each test step.
+- Every SYCL call is wrapped in a local `check(dpct::err0 e, const char* what)` helper that swallows errors (no-op in release builds) while keeping error sites uniform across the harness.
+- Host-side reference logic is written as plain C++ functions inside an anonymous namespace (e.g. `reference_pick`, `reference_cut`, `sampled_reference`, `host_philox_uniform`) and compared against the kernel output with per-element tolerance checks rather than exact float equality.
+- Test cases are structured as sequential blocks under `main()` that print a labeled line (via `std::printf` / a `check` wrapper) and increment a local failure counter, giving a flat per-test pass/fail report.

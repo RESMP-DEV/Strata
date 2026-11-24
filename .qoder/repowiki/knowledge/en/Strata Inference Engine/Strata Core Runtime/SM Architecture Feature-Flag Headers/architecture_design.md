@@ -1,0 +1,5 @@
+Three small header-only modules provide compile-time + runtime predicates for GPU-feature gating:
+- `sm120_series.hpp` defines the Blackwell (RTX 50 / sm_12.0) series: a single `STRATA_SM120_PERF` env-var switch plus `is_sm120()` / `sm120_default()` helpers that gate bitwise-equivalent kernels (mixer, Daily attention, hyper-connection projections, fused expert launch).
+- `sm75_series.hpp` defines the Turing (RTX 20 / sm_7.5) series with an opt-in `STRATA_SM75_PERF=1` gate plus a generic `sm75_switch(name, major, minor)` helper so each kernel can carry its own variable while falling back to the series default.
+- `tc_sm75.hpp` is a thin wrapper in `strata::core` that exposes `tc_sm75_enabled()`, which reuses `sm75_switch("STRATA_TC_SM75", …)` to gate tensor-core paths exclusive to sm_7.5.
+All three depend only on `strata/core/emulate.hpp` for `cc_major_of`/`cc_minor_of` (which honor `STRATA_EMULATE_CC`) and `<cstdlib>` for `std::getenv`/`atoi`. The dependency direction is one-way: `tc_sm75.hpp` → `sm75_series.hpp`; `sm120_series.hpp` and `sm75_series.hpp` are independent leaf headers consumed by `.cu` files elsewhere.

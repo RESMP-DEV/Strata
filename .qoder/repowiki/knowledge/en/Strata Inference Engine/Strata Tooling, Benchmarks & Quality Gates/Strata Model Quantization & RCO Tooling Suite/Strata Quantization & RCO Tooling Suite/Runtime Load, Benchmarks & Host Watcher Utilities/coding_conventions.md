@@ -1,0 +1,4 @@
+- Each script exposes its own CLI via `argparse.ArgumentParser` with a top-level docstring documenting the invocation syntax.
+- Server-facing tools talk to the running Strata instance through the OpenAI-compatible `/v1/chat/completions` JSON API using only stdlib `urllib.request` rather than third-party HTTP clients.
+- Engine-side tests launch the strata binary via `subprocess.Popen` with a temp config file and compare greedy outputs token-by-token across runs.
+- Host-monitoring scripts poll journald, SSH, and GPU state in a loop with configurable `--interval`/`--heartbeat` intervals and persist status to TSV files.

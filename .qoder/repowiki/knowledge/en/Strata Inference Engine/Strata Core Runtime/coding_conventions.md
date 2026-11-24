@@ -1,0 +1,3 @@
+- Per-layer CUDA work is captured once into `GraphRegistry` keys of `(LayerType, n_tokens)` and replayed without host synchronisation; changing per-step values go through fixed-address device buffers rather than kernel arguments.
+- GPU memory is allocated from `DeviceArena` with bump allocation and no frees, sized up-front against `cudaMemGetInfo` at startup so overcommit is visible immediately.
+- Architecture-specific code is gated by `SM_75_*` / `SM_120_*` macros derived from `arch_defaults.hpp` and `nv_defaults.hpp`, letting the same source compile for Turing and Blackwell families.

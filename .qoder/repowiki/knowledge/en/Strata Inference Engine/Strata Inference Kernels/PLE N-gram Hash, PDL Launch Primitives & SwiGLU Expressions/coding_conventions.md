@@ -1,0 +1,4 @@
+- Device helper functions in `swiglu.cuh` are declared `__device__ __forceinline__` and take plain float arguments, with multiple precision variants exposed as separate named functions rather than template specializations.
+- Hardware/format-specific behavior is dispatched through enum + lookup tables (e.g. `PleFormat` with `ple_format_info()`, `ple_formats()`) instead of scattered switch statements, so adding a format updates all readers in one place.
+- CUDA feature gates use layered preprocessor chains (`#if defined(__HIPCC__)` → `#elif defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 700)`) so HIP and older architectures fall through to safe no-op or legacy paths.
+- The `PleTable` class hides its implementation behind a pointer-to-impl so the header avoids pulling platform headers like `<windows.h>` into every translation unit.

@@ -1,0 +1,4 @@
+- GPU kernel entry points take a `void* stream` parameter and are documented as async on that stream, with null meaning synchronous.
+- Optional fast-path features are controlled by paired `*_set_native_*` / `*_native_*_enabled()` toggle functions called before session capture, so existing graphs retain their selected kernels.
+- Device-side state buffers (scratch, history, outputs) are caller-owned pointers passed explicitly rather than allocated inside the kernel, making the calls capture-safe.
+- Weight structures document both the manifest shape and the actual memory layout (e.g. flat index `k + kern*c` vs reference transpose), anchoring ABI expectations.

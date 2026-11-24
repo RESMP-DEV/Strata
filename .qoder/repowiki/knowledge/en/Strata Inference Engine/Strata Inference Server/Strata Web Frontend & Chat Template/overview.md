@@ -1,0 +1,1 @@
+Static web assets (chat UI, monitor dashboard, CSS/JS) and the Jinja chat template that render Strata's local inference server.

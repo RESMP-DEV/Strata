@@ -1,0 +1,1 @@
+CUDA kernel entry points exposed as plain C functions; weight buffers are ggml-native layouts (Q2_0 key codes, BF16 raw bits, F16 conv1d) consumed by STRATA's S2/S25 quantized GEMV path and custom conv kernels.

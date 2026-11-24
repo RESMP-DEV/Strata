@@ -1,0 +1,1 @@
+Pure C++17 headers compiled against the host CPU; environment variables (`STRATA_SPLIT_MTP_BATCH`, `STRATA_SPLIT_RING`, `STRATA_BATCH_MTP_SERIAL`) drive behaviour via `std::atoi` rather than a config subsystem.

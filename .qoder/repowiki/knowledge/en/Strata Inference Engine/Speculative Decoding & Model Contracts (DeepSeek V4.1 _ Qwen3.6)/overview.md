@@ -1,0 +1,1 @@
+Reference implementations of speculative-decoding controllers and sources, plus host-only geometry/candidate-selection contracts for DeepSeek V4.1 and the Qwen3.6 engine entry point.

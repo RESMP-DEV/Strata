@@ -1,0 +1,1 @@
+Top-level container of SYCL parity-test and benchmark executables that validate device kernels under sycl/src/kernels/cuda/ against host-side reference implementations.

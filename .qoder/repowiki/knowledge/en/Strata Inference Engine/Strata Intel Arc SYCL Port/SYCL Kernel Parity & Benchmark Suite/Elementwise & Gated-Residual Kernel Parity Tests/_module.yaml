@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/elementwise_activation
+title: Elementwise & Gated-Residual Kernel Parity Tests
+scope:
+    - sycl/src/kernels/elementwise_parity.cpp
+    - sycl/src/kernels/gdn_parity.cpp
+    - sycl/src/kernels/gr_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b1c4917a-50b2-4522-bb58-8ae3b7e1f1a5
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: a96e571d-8911-4b02-8c6d-d9b2bfb8c83f
+        title: Elementwise & Gated-Residual Kernel Parity Tests
+    coding_conventions:
+        id: bfa0441b-e7ba-405e-a7ff-17d5a3c92302
+        title: Elementwise & Gated-Residual Kernel Parity Tests
+    overview:
+        id: fd431038-4910-426d-bf0d-ff69b7812c86
+        title: Elementwise & Gated-Residual Kernel Parity Tests
+    tech_stack:
+        id: c2770745-b5bf-4cf9-97bf-182e30dbcb0b
+        title: Elementwise & Gated-Residual Kernel Parity Tests
+    unique_setup_and_commands:
+        id: ce8db3fa-bdeb-44cf-8c64-ec4fa4fbb72d
+        title: Elementwise & Gated-Residual Kernel Parity Tests

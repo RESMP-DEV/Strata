@@ -1,0 +1,1 @@
+DPCT-migrated SYCL kernels targeting NVIDIA PTX (`__NVPTX__` guards, `permute_sub_group_by_xor` shfl replacement, `asm volatile("mov.f32 …")` workaround), compiled as `.dp.cpp` DPCT device files.

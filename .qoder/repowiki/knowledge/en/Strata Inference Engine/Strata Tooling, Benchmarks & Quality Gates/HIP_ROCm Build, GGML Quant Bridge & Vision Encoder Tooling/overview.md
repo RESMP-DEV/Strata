@@ -1,0 +1,1 @@
+Auxiliary tooling for Strata: HIP ROCm build/packaging scripts with hipBLASLt tunables, a ggml IQ3 quantize/dequantize bridge, llama.cpp patches, and the strata-vision image encoder executable.

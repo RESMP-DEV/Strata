@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/core_runtime/conversation_state
+title: Conversation State & KV Snapshot (SYCL Port)
+scope:
+    - sycl/src/core/conversation_state.cpp
+    - sycl/src/core/conversation_snapshot.cpp
+    - sycl/src/core/conversation_snapshot_test.cpp
+source_files: []
+depends_on: []
+related_to: []
+version_of:
+    - path: core_runtime
+      reason: SYCL conversation state serialization mirrors CUDA core_runtime's conversation snapshot contract for GDN/PLE/indexer persistence across host/device memory.
+kk_module_id: 1dc78510-fd27-41f5-ae81-8e3e93f5afcd
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 1676b9dc-0f97-4784-a8d0-2b384bb5e123
+        title: Conversation State & KV Snapshot (SYCL Port)
+    coding_conventions:
+        id: 12962172-71cc-4c40-8eb3-f08bb77f9b5f
+        title: Conversation State & KV Snapshot (SYCL Port)
+    overview:
+        id: 18567b80-6eea-4572-8825-876a7fc69ef6
+        title: Conversation State & KV Snapshot (SYCL Port)
+    tech_stack:
+        id: 267c053b-1cae-4716-9ff0-861d0d9b0123
+        title: Conversation State & KV Snapshot (SYCL Port)

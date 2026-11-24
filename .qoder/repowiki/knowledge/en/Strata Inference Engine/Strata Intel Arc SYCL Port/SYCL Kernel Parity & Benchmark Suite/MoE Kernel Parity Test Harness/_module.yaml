@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/router_moe_expert
+title: MoE Kernel Parity Test Harness
+scope:
+    - sycl/src/kernels/router_top10_parity.cpp
+    - sycl/src/kernels/ple_parity.cpp
+    - sycl/src/kernels/shared_expert_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9bed5734-fd07-4f7a-bb06-4e07cbd2fbad
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 641cc725-3685-4934-b476-b9ad8b57922d
+        title: MoE Kernel Parity Test Harness
+    coding_conventions:
+        id: d7569ddc-3ec7-4a7a-abbd-43527d07e520
+        title: MoE Kernel Parity Test Harness
+    overview:
+        id: 25597bff-5d4d-44d4-8456-5e1c02c497d8
+        title: MoE Kernel Parity Test Harness
+    tech_stack:
+        id: b00e4007-f8cc-422c-8b12-4cab805a6f7f
+        title: MoE Kernel Parity Test Harness
+    unique_setup_and_commands:
+        id: 06d6d942-13c3-414d-8045-4862ccb9507d
+        title: MoE Kernel Parity Test Harness

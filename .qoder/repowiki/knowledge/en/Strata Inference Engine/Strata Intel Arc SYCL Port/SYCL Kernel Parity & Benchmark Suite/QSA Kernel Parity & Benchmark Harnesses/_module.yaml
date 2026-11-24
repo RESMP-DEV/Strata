@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/qsa_topk_active_select_bench
+title: QSA Kernel Parity & Benchmark Harnesses
+scope:
+    - sycl/src/kernels/qsa_topk_active_parity.cpp
+    - sycl/src/kernels/qsa_select_bench.cpp
+    - sycl/src/kernels/verify_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 00b8d45b-2278-4eb8-ac0b-95dedef6e1ef
+kk_ordinal: 12
+kk_cards:
+    architecture_design:
+        id: 819c1f16-f9c3-4352-bb6d-2cc9c70c55ac
+        title: QSA Kernel Parity & Benchmark Harnesses
+    coding_conventions:
+        id: 864e7c80-fda8-4641-b3ad-f2514ca62b80
+        title: QSA Kernel Parity & Benchmark Harnesses
+    overview:
+        id: 6ae80787-2a54-42ee-9c56-1e6921e98f2d
+        title: QSA Kernel Parity & Benchmark Harnesses
+    tech_stack:
+        id: 8aa7c90b-ae0c-4d48-94db-550b91d5976b
+        title: QSA Kernel Parity & Benchmark Harnesses
+    unique_setup_and_commands:
+        id: a6b49be3-5f39-4639-84ae-9534532d814b
+        title: QSA Kernel Parity & Benchmark Harnesses

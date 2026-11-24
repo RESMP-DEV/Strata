@@ -1,0 +1,7 @@
+Four sibling Python CLIs plus a small C++ vision subproject form this scope:
+- `strata_pack.py` is the canonical pack builder (`strata-pack build|verify|info`) implementing docs/pack-format.md; it depends on sibling modules `gguf_reader`, `pack_layer`, and `canonical_xcheck` from `tools/` and `ref/` (injected via `sys.path.insert`).
+- `strata_inspect.py` reads only GGUF headers via `quantscope` to classify which Strata model a shard belongs to and compares routed experts against `data/gguf_fingerprints.json`.
+- `strata_tokenizer.py` implements the reference byte-level BPE + qwen35 pre-tokenizer round-trip (the spec the C++ port is tested against).
+- `strata_mcp.py` is a JSON-RPC 2.0 MCP server exposing tools like `strata_install`, `strata_start`, `strata_status`; it spawns setup.py as a subprocess and persists state in `.strata-mcp/`.
+- `tools/vision/` is a standalone CMake project linking llama.cpp's `mtmd` library to produce the `strata-vision` image-encoder executable, with portable/native AVX2 baselines controlled by `-DSTRATA_PORTABLE`.
+- Each tool ships a paired `test_strata_*.py` unit test. Dependency direction: all CLIs depend on internal `tools/` helpers; nothing inside this scope imports each other except via explicit `sys.path` hacks, keeping them independent entry points.

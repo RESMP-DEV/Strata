@@ -1,0 +1,1 @@
+Defines quantized (int8, q4_0, K8V4 hybrid) KV cache storage layouts and the host-resident streaming subsystem that maps logical blocks to device pages with CLOCK eviction.

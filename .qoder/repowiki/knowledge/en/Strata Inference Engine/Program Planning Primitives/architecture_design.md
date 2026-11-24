@@ -1,0 +1,8 @@
+The module is a collection of small, header-only utilities under `include/strata/program/` with no runtime dependencies on CUDA or the engine — every file is designed to be tested on the CPU from its corresponding `src/program/*_test.cpp`. The internal sub-namespaces each own one planning concern:
+- `batch_groups`: resolves `--batch-groups` (number, `auto`, or default) into pipelined vs. serial slot groups, factoring in `--batch-mtp` and `--adapt-async`.
+- `draft_kv_plan`: selects whether the draft layer's prompt K/V comes from the batched path (`Prefill::draft_kv`) or the drafter's own pass, gated by `STRATA_SPLIT_MTP_BATCH` and GGUF native embeds.
+- `split_ring`: computes the streamed-ring size override and the number of tail slots a cache lends for expert copies, based on `STRATA_SPLIT_RING` and resident-share.
+- `split_rules`: pure math for automatic layer-cut placement — minimum-stage-layer floors, share-of-room retry, headroom among near-ties, and PCIe link-speed miss scaling.
+- `message_boundary`, `conv_cache`, `logits_selection`, `batch_read`: smaller helpers for checkpointing, convolution caching, logit selection, and batch reads.
+
+Dependency direction is inward: tests depend only on the headers; the headers do not include engine internals, so callers (e.g. `generate.cpp`, `pipeline_gate.hpp`) supply all contextual inputs as plain arguments. There is no shared implementation file — logic lives inline in the headers.

@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: evidence_records
+title: Evidence Records Archive
+scope:
+    - evidence/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: b0215f89-792b-48bd-9dc1-331e0a494fe9
+kk_ordinal: 14
+kk_cards:
+    architecture_design:
+        id: ffa38284-dd02-47d3-be37-0fba26bcb137
+        title: Evidence Records Archive
+    coding_conventions:
+        id: 54dcca56-6230-4f75-a2be-1dc210fdbb83
+        title: Evidence Records Archive
+    overview:
+        id: acbaec50-b2e4-4148-b589-42cea1646ba8
+        title: Evidence Records Archive
+    tech_stack:
+        id: bad92b76-bc12-45a8-9617-623ea2cc977d
+        title: Evidence Records Archive

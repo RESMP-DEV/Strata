@@ -1,0 +1,5 @@
+Four flat files under `tools/patches/` form the module:
+- `llama-imatrix-token-file.patch` and `llama-perplexity-token-file.patch` are unified diffs against upstream `llama.cpp`, each adding a `--token-file` CLI flag so the tool can load a raw binary of little-endian `int32` token IDs instead of tokenizing text.
+- `llama-iq2-xs-double-sqrt.patch` is a small diff against `ggml/src/ggml-quants.c` forcing the iq2-xs quantization loop through `(double)sqrt(...)` to avoid float32 rounding issues in the inner weight computation.
+- `llama-imatrix-token-functions.cpp` is a standalone copy of the two functions (`read_token_file`, `extract_token_file_argument`) reused as documentation/reference; it is not compiled by the project — only the `.patch` files are applied.
+The dependency direction is one-way: patches target specific upstream sources (`tools/imatrix/imatrix.cpp`, `tools/perplexity/perplexity.cpp`, `ggml/src/ggml-quants.c`) and introduce no internal cross-file dependencies.

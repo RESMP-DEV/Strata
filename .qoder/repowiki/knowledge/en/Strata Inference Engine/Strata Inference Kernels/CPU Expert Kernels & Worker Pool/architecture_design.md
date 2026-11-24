@@ -1,0 +1,8 @@
+Two cooperating layers live under `src/kernels/cpu/`:
+
+- Kernel layer: architecture-specific implementations for the MoE expert forward pass. `expert.cpp` is the canonical validated path (Q2_0 GGUF block layout, VNNI dot products, fp16→fp32 unpack via `_mm512_multishift_epi64_epi8`, row-dot in 512-bit lanes). Dispatchers like `q2_avx1.cpp`, `q2_avx2.cpp`, `iq_avx1.cpp`, `iq_avx2.cpp`, `iq_avx512.cpp`, `kq_avx1.cpp`, `kq_avx2.cpp`, `nvfp4_avx2.cpp`, `nvfp4_avx512.cpp` expose per-ISA entry points selected at runtime by feature probes. `native_expert.cpp` provides a generic fallback over `NativeFmt`. Row kernels are split into per-file ISA variants plus shared `.inl` row loops (`iq_avx2_rows.inl`, `q2_avx2_rows.inl`).
+- Pool layer: `pool.cpp` implements `ExpertPool`, a fixed-size thread pool where host and workers share a single epoch/head/done protocol. Workers park on an epoch cache line; the host publishes batches, optionally participates in work (`host_works_`) to avoid spinning on its pinned core. Affinity selection lives in `pool_affinity_linux.hpp` / `pool_affinity_win.hpp` and detects hybrid P/E-core topologies, SMT siblings, and groups.
+
+Dependency direction: pool depends on kernels (calls `s2_expert_vnni_q`, `s2_expert_scalar`, quantizers); kernels do not depend on the pool. Tests and parity files sit alongside sources as peers.
+
+Key interface boundaries are declared in the public headers referenced from within the module (`strata/kernels/cpu/pool.hpp`, `strata/kernels/cpu/expert.hpp`, `strata/kernels/cpu/expert_layout.hpp`), which define `ExpertJob`, `ExpertJobMulti`, `ActQ`, `CpuTopology`, `PoolAffinity`, and `HostCore`.

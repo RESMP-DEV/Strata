@@ -1,0 +1,1 @@
+Pure Python standard library plus subprocess/cmake/ninja/ctest invocations; Pytest and unittest for gate regression tests; receipt-driven JSON artifacts under `build/reports/` rather than exit codes alone.

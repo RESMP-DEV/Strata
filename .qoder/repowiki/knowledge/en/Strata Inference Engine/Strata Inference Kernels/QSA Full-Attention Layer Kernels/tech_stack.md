@@ -1,0 +1,1 @@
+CUDA kernels targeting sm_75+/gfx103x/gfx906; uses Tensor Cores via m16n8k16 FP16 MMAs for the prompt path; supports three KV storage backends in one API — FP16, INT8 codes+scale per 64 values, and Q4_0 block-compressed (`block_q4_0`).

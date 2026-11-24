@@ -1,0 +1,3 @@
+- Each executable script under `tools/` has a corresponding `test_*.py` unit test in the same directory, and each gate script under `scripts/` has a matching `scripts/tests/test_*.py`.
+- Native helpers for HIP/ROCm, ggml, and the vision encoder live in flat `tools/{hip,ggml,vision}/` directories alongside pure-Python tools rather than being packaged as Python modules.
+- Benchmark outcomes are appended as dated snapshot directories under `bench/results/` instead of being regenerated on every CI run.

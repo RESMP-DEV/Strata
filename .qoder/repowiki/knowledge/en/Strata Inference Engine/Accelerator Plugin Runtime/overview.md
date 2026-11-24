@@ -1,0 +1,1 @@
+C++ runtime that dynamically loads Strata accelerator plugins via a stable C ABI and exposes router creation/execution over BF16 inputs to F32 logits.

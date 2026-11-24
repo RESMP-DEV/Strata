@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/mtp_pack_rt
+title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+scope:
+    - tools/mtp_fetch.py
+    - tools/mtp_pack.py
+    - tools/mtp_rt.py
+    - tools/test_mtp_fetch.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c78b0a73-6687-484e-a97d-9913ece89e0c
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: c54488a8-e45c-4026-be03-115e5be8d6f8
+        title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+    coding_conventions:
+        id: 2c4444e1-4592-4c40-a316-7ad0a42d761b
+        title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+    overview:
+        id: 3fe33a5b-42ca-47c8-9c36-59f6c353f1e7
+        title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+    tech_stack:
+        id: 69e99c5b-1ba4-4e6f-8f1b-9b084bd6f287
+        title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing
+    unique_setup_and_commands:
+        id: 04db89a2-5ffd-4cc9-8ccb-99db56c080bd
+        title: MTP Draft-Head Fetch, Pack & Runtime Preprocessing

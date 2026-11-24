@@ -1,0 +1,1 @@
+`python tools/calibrate.py <config.json>` measures and prints tuned settings; `setup.py --calibrate` also persists them. `python tools/calibration_npy.py --raw <tokens.bin> --output <out.npy> --sequences N --sequence-length L --split <split> --dataset <name>` produces a verified .npy matrix.

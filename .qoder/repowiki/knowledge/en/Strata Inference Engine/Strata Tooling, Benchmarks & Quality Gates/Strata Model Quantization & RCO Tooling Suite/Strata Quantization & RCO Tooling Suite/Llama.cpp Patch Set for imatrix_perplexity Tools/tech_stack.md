@@ -1,0 +1,1 @@
+Standard git unified-diff format (`.patch`) applied to a C/C++ codebase built with ggml; the token file format is a contiguous stream of little-endian `int32` values validated against `llama_vocab_n_tokens`.

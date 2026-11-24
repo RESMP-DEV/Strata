@@ -1,0 +1,1 @@
+Streams the multi-gigabyte PleTable n-gram lookup table directly from SSD, issuing page-granular reads behind a ticketed async API with row caching and keep-alive.

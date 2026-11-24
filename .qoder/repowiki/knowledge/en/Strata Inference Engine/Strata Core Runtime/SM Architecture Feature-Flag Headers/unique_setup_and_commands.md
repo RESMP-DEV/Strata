@@ -1,0 +1,1 @@
+Feature toggles are controlled at process start via environment variables — e.g. `STRATA_SM75_PERF=1` enables the Turing series even on non-Turing cards when combined with `STRATA_EMULATE_CC=75`, and `STRATA_SM120_PERF=0` disables all Blackwell-path switches.

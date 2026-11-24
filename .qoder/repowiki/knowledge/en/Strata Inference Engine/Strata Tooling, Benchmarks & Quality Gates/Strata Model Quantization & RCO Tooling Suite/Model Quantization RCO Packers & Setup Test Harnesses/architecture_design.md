@@ -1,0 +1,6 @@
+Flat collection of standalone Python scripts under `tools/`, each a self-contained CLI or unittest module that imports the top-level `setup` package (`sys.path.insert(0, ROOT)` + `import setup`) to exercise its logic without network or GPU access. Two sub-areas coexist:
+
+- Quantization / RCO packers: `iq_pack.py`, `iq3_qdq.py`, `ple_fp8_pack.py`, `strata_pack.py`, `holo4_mxfp4_quant_aware_rco.py`, `qwen4exp_*`, `deepseek_rco_*`, `mtp_pack.py`, `embd_bf16_pack.py`, plus helpers `pack_index.py`, `pack_layer.py`, `gguf_reader.py`, `gguf_writer.py`, `build_rco_tokens.py`. These are paired with `test_*.py` files that drive them via `unittest`.
+- Setup installer harnesses: `test_setup_*.py` (one per feature area — AMD detection, ROCm pinning, parallelism, config discovery, golden diff, etc.) mock sysfs/network/GPU and assert against `setup.py`'s public API; `test_setup_golden.json` is the byte-for-byte baseline config snapshot.
+
+Cross-cutting infrastructure lives in `_paths.py` (resolves llama.cpp's `gguf-py` dependency) and in sibling native assets (`hip/tune_hipblaslt.cpp`, `sm60_dp4a_check.cu`, `patches/`, `vision/`). The test harnesses never import from each other — they only depend on `setup` and stdlib, keeping each `test_*.py` independently runnable via `python tools/test_xxx.py` or `python -m unittest tools.test_xxx`.

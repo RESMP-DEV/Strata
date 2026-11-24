@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/cuda_device_kernels/native_ops
+title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+scope:
+    - sycl/src/kernels/cuda/native_flash_attn.dp.cpp
+    - sycl/src/kernels/cuda/native_rope.dp.cpp
+    - sycl/src/kernels/cuda/native_moe.dp.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9f9406f9-fdc3-4943-a7d2-6b6690762f57
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 77c99969-2aaf-4bde-9ae3-753fca37f6e6
+        title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+    coding_conventions:
+        id: f952a3d5-b2d1-434e-904c-b1ac1e8f28a1
+        title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+    overview:
+        id: 0028ef63-5653-47e2-a332-f6e29dea2dd6
+        title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+    tech_stack:
+        id: 12308167-0176-4d6a-8270-c51171b2b5c1
+        title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)
+    unique_setup_and_commands:
+        id: bc1f2c23-d5cc-41ad-8ae7-3ee07018182a
+        title: CUDA Native Kernel Backends (Flash-Attention, RoPE, MoE)

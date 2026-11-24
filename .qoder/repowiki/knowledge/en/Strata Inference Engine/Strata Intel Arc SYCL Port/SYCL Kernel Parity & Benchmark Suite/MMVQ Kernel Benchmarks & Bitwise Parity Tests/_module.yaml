@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/mmvq_xmx
+title: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+scope:
+    - sycl/src/kernels/mmvq_bench.cpp
+    - sycl/src/kernels/mmvq_sg_bench.cpp
+    - sycl/src/kernels/mmvq_multi_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 5a22b3c4-f11f-49eb-bb8c-954b4f755bf4
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 01989ffe-6121-4862-b8fc-26b00a10dfe7
+        title: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+    coding_conventions:
+        id: 334c2201-2624-4d4a-9c7c-87671c8edb93
+        title: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+    overview:
+        id: ba1383f7-b999-4de9-a900-60749834151d
+        title: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+    tech_stack:
+        id: 18b15397-39f3-4725-a5fa-2842f4da89fb
+        title: MMVQ Kernel Benchmarks & Bitwise Parity Tests
+    unique_setup_and_commands:
+        id: e577403a-6062-4ab4-8596-0a3aaa10766d
+        title: MMVQ Kernel Benchmarks & Bitwise Parity Tests

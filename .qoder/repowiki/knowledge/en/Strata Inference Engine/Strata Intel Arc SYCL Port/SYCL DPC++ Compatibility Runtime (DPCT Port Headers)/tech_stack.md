@@ -1,0 +1,1 @@
+Header-only C++ targeting SYCL (DPC++); depends on Intel oneAPI Math Kernel Library (oneMKL) at link time via `<oneapi/math.hpp>` or `<oneapi/mkl.hpp>` (detected by `__has_include`). The runtime can operate either with its own DPCT implementation or with the external `syclcompat` library, selected at compile time via `USE_DPCT_HELPER`.

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/gemm_gemv
+title: GEMV/GEMM Parity Test Harnesses
+scope:
+    - sycl/src/kernels/bf16_gemv_parity.cpp
+    - sycl/src/kernels/s_gemv_parity.cpp
+    - sycl/src/kernels/s2_gemv_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 770afe44-0421-4eb4-9bce-0a84c8a9ec20
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: e48282c8-8ade-41ff-9ef1-6ba73258fee9
+        title: GEMV/GEMM Parity Test Harnesses
+    coding_conventions:
+        id: 90ee5889-d4f5-442c-ac34-03249c285658
+        title: GEMV/GEMM Parity Test Harnesses
+    overview:
+        id: a59669b9-6271-4d87-b3e1-464fd948298a
+        title: GEMV/GEMM Parity Test Harnesses
+    tech_stack:
+        id: f1e0090e-1db3-43c6-b721-90232d72aff2
+        title: GEMV/GEMM Parity Test Harnesses
+    unique_setup_and_commands:
+        id: feace786-89d6-4864-86ae-c00f88270778
+        title: GEMV/GEMM Parity Test Harnesses

@@ -1,0 +1,1 @@
+CLI harnesses and unit tests that drive StrataEngine to validate conversation cache correctness, growth/rewind behavior, isolation, parity with upstream, HTTP smoke paths, soak stability, and restore speed.

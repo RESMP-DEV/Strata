@@ -1,0 +1,3 @@
+- Upstream `serve/` code is never edited; Intel-specific behavior is added by importing the shared modules and replacing functions/attributes (e.g. `T.gpu_reader`, `S.make_handler`, `Eng._pump`, `Eng.sampling_keys`).
+- Optional integrations are exposed as `install_*` helpers (`install_xe_reader`, `install_switcher`, `install_logprobs`) that take their configuration from argv or the JSON config file, keeping the side effects opt-in.
+- Hardware access gracefully degrades: if the preferred source (NVML, `/run/gpustat.json`, sysfs hwmon) is unavailable, the code returns None/None fields and falls back to alternatives rather than raising.

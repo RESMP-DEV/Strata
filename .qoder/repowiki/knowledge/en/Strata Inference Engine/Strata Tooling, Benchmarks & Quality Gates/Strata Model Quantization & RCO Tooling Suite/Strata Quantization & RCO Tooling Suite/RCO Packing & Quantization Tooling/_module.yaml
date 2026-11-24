@@ -1,0 +1,38 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/shared_pack_helpers
+title: RCO Packing & Quantization Tooling
+scope:
+    - tools/pack_layer.py
+    - tools/pack_index.py
+    - tools/optimizer_gate.py
+    - tools/quantscope.py
+    - tools/w4a16_cost_model.py
+    - tools/build_rco_tokens.py
+    - tools/test_build_rco_tokens.py
+    - tools/test_optimizer_gate.py
+    - tools/test_w4a16_cost_model.py
+    - tools/gguf_reader.py
+    - tools/gguf_writer.py
+    - tools/check_isa_guard.py
+    - tools/sm60_dp4a_check.cu
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 814dd236-e6f7-4bb7-a15a-91ed72b3fa88
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 666e0bbc-3038-407c-903a-c21d1f59551c
+        title: RCO Packing & Quantization Tooling
+    coding_conventions:
+        id: f5a7ab00-c216-4c75-bf14-868ca85f7380
+        title: RCO Packing & Quantization Tooling
+    overview:
+        id: 9317d04a-57bc-4061-b588-de47b0e6afe1
+        title: RCO Packing & Quantization Tooling
+    tech_stack:
+        id: 0c01b4f0-c9c4-415e-bb60-290e44aa2252
+        title: RCO Packing & Quantization Tooling
+    unique_setup_and_commands:
+        id: 1f22d2b4-b8d1-4844-a2e5-d1bbb60753c0
+        title: RCO Packing & Quantization Tooling

@@ -1,0 +1,3 @@
+- Each file defines a tiny anonymous-namespace `ck(dpct::err0 e, const char* what)` wrapper around `DPCT_CHECK_ERROR` to report allocation/memcpy failures without aborting the test loop.
+- Device memory is allocated with `sycl::malloc_device(..., dpct::get_in_order_queue())` and transfers go through `(dpct::get_current_device().queues_wait_and_throw(), dpct::get_in_order_queue()).memcpy(...).wait()` so the queue is flushed before host-side `memcmp`.
+- Random seeds are fixed per test (`rng(7)`, `rng(783)`, `rng(11 + l)`) so outputs are deterministic across runs.

@@ -1,0 +1,1 @@
+Builds and ships a multi-backend LLM inference engine that loads GGUF models, executes them through CUDA/HIP/SYCL kernels, and exposes an OpenAI-compatible HTTP server.

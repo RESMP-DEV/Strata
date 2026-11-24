@@ -1,0 +1,4 @@
+- Planning functions take all context as explicit parameters and return a small struct (`Input`/`Result`, `Plan`, etc.) rather than reading globals or env vars internally, keeping them pure and testable on the CPU.
+- Public API is exposed as `inline` functions and structs inside a dedicated sub-namespace under `strata::program` (e.g. `strata::program::batch_groups`, `strata::program::draft_kv`, `strata::program::split_rules`), with no `.cpp` translation units.
+- Heuristic constants carry a comment citing the issue number and performance rationale they were introduced to fix (e.g. `kMinStageLayers` #2644/#1616, `kLinkScaleMin` #2007), so trade-offs remain traceable.
+- Tests use a tiny `check(bool, const char*)` helper that prints the assertion and increments a global failure counter, then returns 0/1 from `main` instead of relying on an external test framework.

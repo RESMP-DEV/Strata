@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: intel_sycl_port/core_runtime/device_memory
+title: SYCL Device Memory & Native Weight Backends
+scope:
+    - sycl/src/core/device.dp.cpp
+    - sycl/src/core/pinned.dp.cpp
+    - sycl/src/core/vmm.cpp
+    - sycl/src/core/native_dense.cpp
+    - sycl/src/core/native_head.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: db238d34-f358-4c11-af71-9fc4c7a40753
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 25628497-a536-41bb-8df6-b4134029063d
+        title: SYCL Device Memory & Native Weight Backends
+    coding_conventions:
+        id: 305676bb-fd23-4cf6-80b8-57c9e287e653
+        title: SYCL Device Memory & Native Weight Backends
+    overview:
+        id: 0118e5ba-9ece-40bb-912d-ae1fb5a6006b
+        title: SYCL Device Memory & Native Weight Backends
+    tech_stack:
+        id: 3604591d-7242-411e-a234-2bec63a96b6a
+        title: SYCL Device Memory & Native Weight Backends
+    unique_setup_and_commands:
+        id: eea24d9d-c11b-41b6-b8c5-0cd0a954946b
+        title: SYCL Device Memory & Native Weight Backends

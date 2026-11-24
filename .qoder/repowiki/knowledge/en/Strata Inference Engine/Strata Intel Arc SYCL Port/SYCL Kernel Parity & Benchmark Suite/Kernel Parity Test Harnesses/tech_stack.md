@@ -1,0 +1,1 @@
+SYCL via oneAPI DPC++ Compatibility Tool (`#include <sycl/sycl.hpp>` + `#include <dpct/dpct.hpp>`), using `dpct::get_in_order_queue()` for all device allocations and async memcpy/memset; deterministic sampling relies on a hand-transcribed Philox round function rather than a PRNG library.
