@@ -2688,3 +2688,462 @@ the second is the canonical paired logits/residual run and its hashes must be co
 that run. The source-to-replay mapping, the meaning of the first run's dirty source snapshot, and the
 boundary between historical artifact validation and the current host guard are recorded in
 [native collector consolidation provenance](../evidence/native-collector-consolidation-provenance-2026-10-24.json).
+### W4A16 own-Coder lane: machinery, exact cost, and the remaining resource wall, 2026-10-23
+
+The DeepSeek lane stays parked. This entry records the W4A16 work for the 288-expert
+own-Coder Flash-Next model: what is now proven, what the exact deployment cost is, and
+which blockers remain before a full run can start.
+
+`tools/quant_candidate_plan.py` now accepts an explicit `candidate_mode` of
+`w4a16-only`. A manifest that declares it must carry exactly one W4A16 arm, and the
+emitted plan states that a single-arm plan is a deployable artifact lane and not RCO
+multi-candidate optimization. The default two-arm W4A16 plus W4A4 contract is unchanged,
+and both modes still report `gpu_allowed=false`.
+
+`tools/calibration_npy.py` converts the recorded raw int32 token streams into the exact
+`256x2048` and `64x2048` int32 matrices the W4A16 recipe loads, without a tokenizer and
+without numpy on the control host. On B550 the matrices load with `numpy.load` and match
+the original torch tensors element for element, and the two split hashes differ.
+
+The Qwen4Exp MoE path was probed live and two earlier blockers were refuted.
+llmcompressor 0.14.0 with transformers 5.17.0 recognizes `Qwen4ExpTextExperts` as a
+fused-expert module; the earlier negative result came from probing an uninitialized
+instance. Transformers 5.17.0 does ship `qwen4_exp`. Linearization, GPTQ MXFP4A16, and
+repack all run on a tiny random model on CPU and on GPU with the real layer types,
+including PLE and linear attention, with fused, linearized, and repacked logits identical
+to the fused reference.
+
+No released llmcompressor carries the compressed-expert repack: 0.14.0 and 0.14.0.1 fuse
+only `weight_*` qparams and cannot carry `weight_packed`, while upstream `main` implements
+it in `src/llmcompressor/modeling/moe/pack_helpers.py`. `tools/qwen4exp_moe_repack.py`
+therefore performs that fusion at the file level, so it never needs the whole model in
+RAM, and `tools/verify_fused_moe_artifact.py` proves the result by decompressing both
+layouts through compressed-tensors and comparing them exactly. compressed-tensors 0.19.0
+cannot decompress 3D fused packed tensors directly, so the verifier slices per expert.
+
+`tools/w4a16_cost_model.py` derives the exact MXFP4A16 deployment bytes from the real
+module geometry on the meta device: 820 quantized tensors, 48 fused expert stacks, and
+38,015,481,600 bytes, which is 35.4 GiB, of which 36,097,228,800 bytes are the routed
+experts.
+
+Three blockers remain, and none of them is GPU availability. The checkpoint is 231.09 GiB
+while the host has 91 GiB of RAM, so the stock llmcompressor sequential pipeline cannot run
+here and a layer-streaming runner is required. PLE is 95.43 GiB of BF16 n-gram embedding
+and is not a Linear target, so a W4A16 artifact that keeps PLE in BF16 is about 133 GiB
+and cannot be served from 48 GiB of VRAM, which forces an explicit decision to quantize
+PLE or to gather it on the CPU. Finally, the fused expert layout is proven equivalent but
+not yet proven loadable by an inference engine. No full-model quantization, oracle cache,
+quality measurement, or benchmark ran. The receipts are
+[W4A16 calibration inputs](../evidence/w4a16-calibration-inputs-2026-10-23.json),
+[Qwen4Exp MoE machinery](../evidence/qwen4exp-moe-machinery-2026-10-23.json),
+[W4A16 cost model](../evidence/w4a16-cost-model-2026-10-23.json), and
+[W4A16 resource plan](../evidence/w4a16-resource-plan-2026-10-23.json).
+
+### First real-weight W4A16 layer, 2026-10-23
+
+A streaming partial load made the real checkpoint usable on a host that cannot hold it.
+`tools/qwen4exp_partial_load.py` built the configured model on the meta device, kept only
+layer 0, and copied 29 tensors (5,540,726,208 bytes) from five safetensors shards in 4.985
+seconds, with no parameters left on meta and nothing missing.
+
+GPTQ then ran on real layer-0 weights with the real calibration matrix. A whole-decoder-
+layer sequential target ran out of memory on the second subgraph, which reproduced the
+coarse-target problem the earlier readiness receipt predicted. Targeting
+`Qwen4ExpTextGatedDeltaNet`, `Qwen4ExpTextAttention`, and the linearized
+`ExpertMLPWithGate` class with eight experts per subgraph completed on GPU0 in 23.387
+seconds for two calibration sequences, and produced a compressed-tensors
+`mxfp4-pack-quantized` artifact.
+
+`tools/qwen4exp_moe_repack.py` fused that artifact and
+`tools/verify_fused_moe_artifact.py` compared all 288 experts and 576 tensors after MXFP4
+decompression with exact equality. The fused layer-0 artifact is 3,340,325,470 bytes, of
+which 752,025,600 bytes are the expert tensors, which matches the independent cost model
+to the byte. GPTQ also reported errors of 50955.06 and 1296712.75 on the two
+hyper-connection mix weights against 0.06 on a normal module, so whether those weights
+belong in the ignore list is an open measured decision for the full run. Only layer 0 ran,
+calibration used two sequences rather than 256, and no oracle, quality metric, serving
+test, or benchmark exists yet. The receipt is
+[W4A16 real layer 0](../evidence/w4a16-real-layer0-2026-10-23.json).
+
+### Layer-scope quantization-aware RCO measurement, 2026-10-23
+
+With the machinery proven, the first measured quantization-aware RCO pass ran on real
+layer-0 weights. `tools/qwen4exp_quant_aware_rco.py` captured the exact inputs the model
+passes to layer 0, built 4-, 3-, and 2-bit group-32 RTN candidates, measured each expert
+individually against the BF16 layer output, and selected a byte-budgeted mixed assignment
+by marginal error reduction per marginal byte.
+
+All 288 experts were measured in 27.17 seconds. The default budget of 2,457,600 bytes per
+expert, the midpoint between all-W3 and all-W4, produced 13 experts at 2 bits, 118 at 3
+bits, and 157 at 4 bits, for 707,788,800 bytes total. On one held-out sequence the
+assembled layer error was 0.02926, against 0.05580 for all-W3, 0.02382 for all-W4, and
+0.15643 for all-W2. That is a 47.6 percent reduction against all-W3 at 88.9 percent of the
+all-W4 byte cost, and it remains 22.9 percent worse than all-W4.
+
+The measurement also shows that calibration error per individual expert understates
+held-out error by roughly an order of magnitude, because calibration quantizes one expert
+at a time while the controls quantize all 288 at once. This is a layer-0 reconstruction
+result: it is not end-to-end logits, and it used one calibration and one held-out sequence
+with RTN candidates rather than GPTQ or the stock RCO optimizer. The receipt is
+[quantization-aware RCO layer 0](../evidence/quant-aware-rco-layer0-2026-10-23.json).
+
+### PLE streamed from disk, and quant-aware RCO across layer types, 2026-10-23
+
+The layer-0 result was limited by the 95.43 GiB BF16 PLE table, which cannot sit in B550's
+91 GiB of RAM. The engine already solves this with `--ple-io direct`, unbuffered row reads
+and a bounded row cache. `tools/qwen4exp_ple_stream.py` gives the Python measurement path
+the same property: the 320,001,536 by 160 table is addressed as row ranges across the 128
+safetensors shards, gathered with `os.pread` on demand, held in a bounded row cache, and
+memoized per token batch.
+
+With PLE streamed, layer 1 loads in 8.59 GB resident instead of 104 GB, and the full
+288-expert quant-aware RCO sweep ran through the real PLE path. Layer 1 served 28.6 million
+row requests from 39,200 distinct rows with 12.2 MB of disk reads; memoizing the gathered
+output cut PLE gather time from 61.9 seconds to 0.747 seconds with identical errors. Layer 2
+then ran as the first full-attention layer.
+
+The mixed assignment holds across layer types at 707,788,800 bytes, 88.9 percent of the
+all-W4 cost. Layer 1 reached 0.01107 held-out error against 0.01905 all-W3 and 0.00808
+all-W4; layer 2 reached 0.01845 against 0.03505 and 0.01498. That is roughly 42 to 47
+percent below all-W3 and 23 to 37 percent above all-W4. Each layer used one calibration and
+one held-out sequence with RTN candidates, so this remains layer-scope reconstruction, not
+end-to-end quality, and the reader is a Python measurement path rather than the engine's C++
+reader. The receipt is
+[quant-aware RCO with streamed PLE](../evidence/quant-aware-rco-ple-stream-2026-10-23.json).
+
+### Holo4 MXFP4 W4A16 quant-aware RCO on Strix, 2026-10-23
+
+`tools/holo4_mxfp4_quant_aware_rco.py` extends the layer-scope RCO measurement to
+Holo4's fused-expert MoE block with the serving shape held at W4A16: MXFP4 E2M1
+expert weights with one E8M0 power-of-two scale per 32 weights, BF16 activations,
+and every non-expert module in BF16. The fake quantizer, after correcting its E8M0 exponent to the smallest power of two that keeps a block maximum within E2M1's 6, matched MLX 0.32.4's
+`mxfp4` quantize/dequantize exactly on random 2x32 blocks and a real 1024x2048 expert tensor, so the error measurement
+uses the intended number format rather than a generic int4 approximation.
+
+The real layer-0 package is exported by the `omni-use` repository: embeddings,
+decoder layer 0, and the final norm from the pinned Holo4 BF16 checkpoint, 20
+tensors and 2,702,527,008 bytes, hash `d2be790e`. Strix has only an 8 GB SM120
+GPU and 5.3 GB of it is owned by the resident embedding service, so the pilot ran
+on the 24-thread CPU with 91 GiB of host RAM. No service was stopped.
+
+On 128 calibration and 128 held-out tokens, all 256 experts were quantized to
+W4A16. Removing 16 of the 64 lowest-router-mass candidates (6.25 percent of the
+layer) held held-out MoE-block error to 0.07252 over the W4A16 base, versus
+0.16228 for router-mass-only and 0.15253 for random. Removing 64 of all 256
+experts (25 percent sparsity) gave 0.22758 for impact pruning, 0.38711 for
+router-only, and 0.36089 for random, saving 106,954,752 bytes in the layer. The
+W4A16 MoE-block error was 0.09733 against BF16, so weight quantization dominates
+this layer sample; the impact arm removed more router mass than the router-only
+arm and still produced the lowest error.
+
+The measured Strix curve has a knee between 5 and 10 percent expert removal:
+held-out MoE-block error is 0.05445 at 5 percent, 0.07619 at 7.5 percent, and
+0.13114 at 10 percent, then 0.13788, 0.14752, 0.17718, and 0.22758 at 12.5, 15,
+20, and 25 percent. The measured low-side point is 7.5 percent (19 of 256
+experts per layer). Under the amortized multi-cycle training direction, the
+first production recovery arm is 15 percent (38 of 256), with 10 percent as the
+rollback and 20 percent as the next stage after a successful cycle. Expert pruning leaves top-k 8 unchanged, so the gain is
+checkpoint and VRAM footprint, not active-expert FLOPs. The intended repair is
+QLoRA CPT on the BF16 non-expert modules and routers with the MXFP4 experts
+frozen, followed by GRPO on deterministic app-state reward.
+
+This is layer-scope reconstruction, not full-model RCO, vLLM serving, or Ampere
+kernel evidence. A full MXFP4A16 artifact and a SM86 serving probe that records
+the selected W4A16 kernel remain the promotion gates. The receipt is
+[Holo4 MXFP4 W4A16 quant-aware RCO](../evidence/holo4-mxfp4-quant-aware-rco-2026-10-23.json).
+
+### Full-depth quantization-aware RCO allocation, 2026-10-23
+
+The allocation now covers all 48 layers. `tools/qwen4exp_chunked_rco.py` materializes
+three layers at a time, runs one real forward per chunk to capture each layer's inputs and
+BF16 reference, carries the boundary hidden state into the next chunk through a pre-hook,
+and keeps absolute layer indices with parameter-free placeholders so checkpoint names keep
+matching. RCO is a one-for-one expert replacement: all 288 experts per layer stay, and no
+REAP mask or expert removal is produced.
+
+The first attempt selected widths from weight-space error alone. That failed as a
+quantization-aware signal: mean Spearman correlation against sampled per-expert output
+error was -0.003 over 144 samples, and the 48-layer mean assembled error was 0.044624.
+Weighting the same error by the square root of each expert's routed token count, which is
+free to compute from the captured input, cut the mean assembled error to 0.027626.
+
+Over 13,824 experts the allocation chose 23 at 2 bits, 6,866 at 3 bits, and 6,935 at 4
+bits, for 33,973,862,400 expert bytes, 88.9 percent of all-W4. Mean assembled layer error
+was 0.027626 against 0.062173 for all-W3, 0.026193 for all-W4, and 0.18182 for all-W2.
+Every layer beat all-W3; no layer beat all-W4. Linear-attention layers averaged 0.028113
+and full-attention layers 0.026162. The sweep took 329 seconds on GPU0 while an unrelated
+Flint job held 2.7 GiB, and the Windows VM was left running because GPU1 was not needed.
+
+The own-Coder mapping is recorded as `strata-expert-width-allocation-v1`, widths aligned to
+the existing 288-expert order, with candidate GGML types per width. The current own-Coder
+packer applies one recipe width to every expert, so per-expert packing is the implementation
+step this allocation now feeds. This is still one 512-token calibration sequence, per-layer
+BF16-input reconstruction, a measured proxy for per-expert selection, and no end-to-end
+logits or served throughput. The receipts are
+[full-depth allocation](../evidence/rco-full-depth-allocation-2026-10-23.json) and
+[expert width allocation](../evidence/rco-expert-width-allocation-2026-10-23.json).
+
+### QDQ selection chosen for the own-Coder RCO allocation, 2026-10-23
+
+Three selection methodologies were compared on real weights at the MoE block, where expert
+quantization actually acts, using the same 2,457,600-byte-per-expert budget. Weight-space
+error scored 0.10883 mean assembled block error, router-weighted error 0.08738, and direct
+QDQ impact 0.08445, where QDQ quantizes one expert (MXFP4 E2M1 with an E8M0 scale per 32
+for the 4-bit candidate, int group-32 RTN for 3 and 2 bits) and measures the block output
+against BF16. On the first six layers at the decoder-layer level QDQ beat router-weighted
+error on every layer, 0.018399 against 0.022428.
+
+Direct QDQ impact is therefore the chosen methodology, and it won at full depth. The
+48-layer allocation chose 3,069 experts at 2 bits, 1,526 at 3 bits, and 9,229 at 4 bits,
+for 33,511,833,600 expert bytes, 87.68 percent of all-W4. Mean assembled layer error was
+0.026311 against 0.062173 for all-W3, 0.026193 for all-W4, and 0.18182 for all-W2: 57.68
+percent better than all-W3 and 0.45 percent worse than all-W4. Every layer beat all-W3 and
+none beat all-W4. Linear-attention layers averaged 0.026538 and full-attention layers
+0.025631. The sweep took 770.643 seconds on GPU0.
+
+This supersedes the router-weighted allocation. The 4-bit candidate uses the true W4A16
+number format; 3 and 2 bits remain int RTN proxies for IQ3_S and IQ2_S, so exact IQ QDQ
+needs the llama.cpp quantizers per tensor. RCO remains one-for-one with no expert removal,
+and the own-Coder packer still needs per-expert width support. The receipts are
+[QDQ methodology decision](../evidence/qdq-method-selection-2026-10-23.json) and
+[QDQ expert width allocation](../evidence/rco-expert-width-allocation-qdq-2026-10-23.json).
+
+### IQ3 QDQ choice and the Strata-servable allocation, 2026-10-23
+
+Serving through Strata means GGML IQ expert types, so the 2-bit arm is dropped and the
+3-bit arm has to be a real IQ3 format. `tools/ggml/iq_qdq.c` builds a small shared
+library against the pinned llama.cpp tree (`3cf0325`) that exposes the reference
+quantize/dequantize functions for IQ3_S, IQ3_XXS, IQ4_NL, and IQ4_XS, driven from Python
+through `tools/iq3_qdq.py`.
+
+On layers 0, 1, and 3 with 16 experts per role, gate/up IQ3_S measured 0.170541 mean
+weight error at 1,408,000 bytes against IQ3_XXS at 0.217886 and 1,254,400 bytes, so IQ3_S
+is 21.7 percent better for 12.2 percent more bytes and is the chosen 3-bit format. The down
+projection cannot use a 256-block type because its in_features is 640, so both arms keep
+IQ4_NL for down, matching the existing own-Coder recipe. IQ4_XS beat IQ4_NL for gate/up on
+both error and bytes (0.079044 versus 0.08071), so it is the 4-bit gate/up type.
+
+The Strata allocation therefore has two role-based arms: 3 is IQ3_S plus IQ4_NL at
+2,329,600 bytes per expert, and 4 is IQ4_XS plus IQ4_NL at 2,662,400 bytes. Mapping the
+measured QDQ ranking (2 and 3 to arm 3, 4 to arm 4) gives 4,595 experts on arm 3 and 9,229
+on arm 4, 35,275,801,600 expert bytes, 95.85 percent of an all-arm-4 layout, with no 2-bit
+arm. The reference IQ3 quantizer costs about a second per expert tensor, so the ranking is
+reused from the measured MXFP4 QDQ sweep rather than re-measured per expert; the arms and
+their bytes are the exact Strata types. Re-measuring every expert with IQ3 and packing the
+artifact remain open. The receipts are
+[IQ3 QDQ selection](../evidence/iq3-qdq-selection-2026-10-23.json) and
+[Strata IQ allocation](../evidence/rco-expert-width-allocation-strata-iq-2026-10-23.json).
+
+### Servable IQ arm decision and the per-expert engine boundary, 2026-10-23
+
+The engine's native expert pack stores one gate/up type, one down type, and one blob size per
+layer (`ExpertLayout` in `include/strata/kernels/cpu/expert_layout.hpp`). Per-expert widths are
+therefore not representable today; supporting them would require a `native_experts.txt` format
+bump and changes in the arena, VRAM tier, CPU pool, and GPU window.
+
+To decide whether that engine change is worth it, the three servable uniform arms and the
+per-expert reference were measured on real layers 0, 1, and 2 through the pinned llama.cpp
+reference quantizers: IQ3_S, IQ3_XXS, and IQ4_XS gate/up, each with IQ4_NL down. On MoE-block
+output, IQ3_XXS and IQ3_S are effectively tied (0.07881 versus 0.07805) while IQ3_XXS stores
+6.6 percent fewer bytes. IQ4_XS plus IQ4_NL is 40.06 percent lower error than arm 3 for 14.29
+percent more bytes. The per-expert reference is only 1.10 percent worse than uniform IQ4_XS
+while saving 5.3 percent, so it does not justify changing the engine layout on this evidence.
+
+This supersedes the earlier weight-space-only choice of IQ3_S: real MoE output makes IQ3_XXS
+the better 3-bit value lane, while IQ4_XS plus IQ4_NL is the recommended own-Coder arm. The
+reference IQ quantizers are CPU-bound, so the bridge now quantizes independent rows across CPU
+workers: 0.926 experts per second serially and 6.419 with 16 workers, a 6.93x speedup. The
+Windows VM was shut off and GPU1 rebound to nvidia for this measurement; GPU0 remained shared
+with an unrelated Flint job. No packed artifact or engine run exists yet. The receipt is
+[IQ arm serving decision](../evidence/iq-arm-serving-decision-2026-10-23.json).
+
+### First own-Coder IQ4_XS plus IQ4_NL artifact, 2026-10-23
+
+The measured serving arm is now a real GGUF artifact. The 288-expert BF16 checkpoint was
+quantized from its six-shard GGUF with the full 256-chunk AlphaHENG iMatrix, leaving the
+output and dense tensors in source precision while selecting IQ4_XS for every layer's gate and
+up experts, IQ4_NL for every down expert, and IQ4_NL for the 95.4-GiB PLE table.
+
+The unpatched B550 llama.cpp build ignored per-tensor overrides under `COPY`, so the first
+attempt was stopped before completion and its partial files removed. The Mac build carries
+`STRATA_EXACT_COPY_PATCH`, which applies tensor overrides in copy mode; with four threads, a
+2-GiB row buffer, and Metal disabled, the full quantization completed in 44.2 minutes and
+reported 72,022.97 MiB at 4.87 BPW.
+
+Verification reads all six shards and checks every expert tensor: all 48 layers use IQ4_XS
+gate/up and IQ4_NL down. Expert bytes are exactly 36,805,017,600 (34.277 GiB), matching the
+arm plan; PLE is 26.822 GiB of IQ4_NL and other tensors total 9.235 GiB. The artifact is
+70.33 GiB across six shards, and every shard SHA-256 is recorded. This proves artifact
+creation and type/byte identity, not quality: no end-to-end logits, held-out KL, Strata engine
+load, or runtime benchmark has run. The receipt is
+[own-Coder IQ4_XS+IQ4_NL artifact](../evidence/own-coder-iq4xs-iq4nl-artifact-2026-10-23.json).
+
+### Own-Coder native pack and source-precision B550 serving, 2026-10-23
+
+The six-shard artifact now has exact SHA-256 parity on B550. `tools/iq_pack.py --compat-bf16`
+built a 9.17-GiB dense native pack totaling 9,855,368,198 bytes: 1,079 dense-index rows, a
+v4 per-role expert manifest for 48 layers, and 97 conversions of which only
+`blk.1.ple_conv1d.weight` rounds (BF16 to F16, maximum absolute error `2.98e-08`). Every
+manifest row names 288 experts, IQ4_XS gate/up, IQ4_NL down, and exactly
+36,805,017,600 expert bytes.
+
+The first engine attempts exposed a real contract boundary rather than an artifact defect:
+`--native` assumed MMVQ-quantized dense projections and output, while this artifact keeps
+those tensors in source precision. The engine now keeps canonical BF16/F32 dense rows, the
+BF16 PLE key, and the BF16 output head when no native MMVQ replacement exists; native-pack
+prefill, verification, and the shared-expert window use resident BF16 GEMMs rather than
+borrowing weights from another quantized checkpoint. The verifier passes each projection's
+current F32 input and row stride, including the GDN and attention output projections.
+
+On the recorded B550 machine, an SM86 build with those changes loaded the 34.28-GiB expert
+arena, opened the 320,001,536-row IQ4_NL PLE table from shard 2 with direct I/O, filled 5,772
+VRAM expert slots from a neutral all-pair STRP profile, and generated eight greedy tokens with
+exit 0 on physical GPU1. The corrected observed run produced tokens `227 50223 5188 5188
+5188 5188 5188 5188` at 18.79 tok/s decode and 16.96 tok/s prefill, with a 56.41 percent
+expert-cache hit rate. An earlier exit-0 run before the verifier input-pointer repair is
+superseded and is not acceptance evidence. An identical repeat command reproduced all eight
+token IDs at 19.66 tok/s decode. Both GPUs returned to idle afterward. The receipt is
+[own-Coder B550 pack and smoke](../evidence/own-coder-iq4xs-iq4nl-b550-pack-and-smoke-2026-10-23.json).
+
+### Own-Coder held-out perplexity and warm throughput, 2026-10-23
+
+The pinned llama.cpp perplexity tool now accepts the exact-token format already used by the
+own-Coder token pipeline. On held-out AlphaHENG Claude Code validation sequence 0 (2,048
+token IDs, distinct from the calibration stream), context 1,024, and two non-overlapping
+chunks, the source-preserving IQ4_XS+IQ4_NL artifact measured PPL `2.3960 +/- 0.15989`.
+Its own-288 BF16 source measured `2.4526 +/- 0.16817` with the same tokens, chunks, thread
+count, and both 3090 Ti cards. The quantized file is 2.31 percent lower, well inside the
+reported uncertainty; this is a sanity check, not evidence of improved quality.
+
+The warm Strata throughput run used both GPUs, layer split auto, INT8 KV, direct PLE I/O,
+the neutral all-pair expert profile, prompt cache off, and no MTP. An attempted MTP server
+loaded 11,105 resident experts but exited because the existing draft layer requires a native
+quantized head; no foreign head was substituted. The working server kept 11,507 of 13,824
+experts resident (83.24 percent). After one discarded short warm-up, the five repeated short
+requests had medians of 85.4 engine-reported decode tok/s, 325.6 prompt tok/s, and 77.3
+end-to-end streaming tok/s.
+
+The 4K arm used the first 4,000 real tokens from Strata's Python tools corpus and produced
+4,027 server prompt tokens after template processing. Across five fresh-prompt requests,
+median prompt throughput was 2,234.7 tok/s and decode was 95.8 tok/s; the last four warm
+requests median was 2,235.45 prompt tok/s. Every request accepted all 62 suffix drafts, the
+first request hit 99.4 percent of routed experts, and the four repeats hit 100 percent.
+These repeated identical prompts overstate suffix-draft and cache behavior for varied user
+traffic. The full commands, placement controls, raw logs, and non-claims are in
+[own-Coder perplexity and throughput](../evidence/own-coder-perplexity-and-throughput-2026-10-23.json).
+
+### Wrong 27B prefiller rollback, 2026-10-24
+
+The short-lived dense Qwen3.8-27B NVFP4 lane selected the wrong model family and
+has been withdrawn. CCR source commit `d952f22` reverts the route, the live
+policy returned to SHA-256
+`d7fa0faaa87cd5b78291eeca7ef5bdded88e4070caa121dddd68fd051ce35ca8`, all four
+listeners restarted healthy, and the Mac model copies plus dedicated credential
+were removed. The four exact B550 model/service paths were then removed through
+the authenticated Strix jump; port 18098 closed and both GPUs returned to 1 MiB.
+The intended follow-on concept is the equivalent disaggregated prefill artifact
+for the Flash-Next family, not this dense 27B release. See
+[Qwen27B NVFP4 rollback](../evidence/qwen27b-nvfp4-prefiller-rollback-2026-10-24.json).
+
+### Flash-Next MoESQ W4A8 research pack, 2026-10-24
+
+The correct published lane is the whole-model
+`ISTA-DASLab/Qwen3.8-Flash-Next-P48NVFP4-MoESQ` checkpoint at revision
+`80266c60…`, not a Flash-Next ODP release.  Its 96.38-GiB third shard was
+reassembled from the verified changed edge ranges and unchanged BF16 PLE tensors;
+all 49 published shard hashes pass.  Full-BF16 routed-expert streaming remains
+rejected as a performance-neutral lane: one expert is 9,830,400 BF16 bytes, the
+complete set is 225 GiB, and a real 4,096-token STRP v2 prompt touches 22,041 of
+24,576 layer/expert pairs (89.69 percent), which cannot fit B550's 91-GiB RAM and
+is storage-bound.  Small dense/shared or PLE-row working sets are a different
+question.
+
+`tools/moesq_pack.py` now converts paired-4:8 sparse NVFP4 into ggml type-40
+blobs without changing FP4 codes or E4M3 scale bytes.  MoESQ's effective scale is
+`E4M3 / weight_global_scale`; the first attempt mistakenly stored that divisor in
+Strata's multiplier tail and produced a 100-percent real-expert error.  The tail
+now stores the nearest F32 reciprocal.  The complete 48x512 pack is 67,948,118,016
+expert bytes (63.282 GiB), reuses the hash-bound IQ2_XS dense/index/tokenizer
+base, and records that it is a hybrid W4A8 research pack rather than a whole
+MoESQ checkpoint.  Full-file grouped prompt parity is 0.5359-0.5381 percent,
+every-layer MMQ parity stays within 0.5262-0.5467 percent, and sampled grouped
+decode experts are within 1.100-1.173 percent of the dequantized reference.  A
+clean-main SM86 engine loaded the arena, generated eight greedy tokens with exit
+0 on physical GPU1, and returned both GPUs to idle.  Moving the PLE-bearing
+source shard to NVMe improved the one-shot decode observation from 7.68 to
+21.09 tok/s; the HDD run spent 1.409 seconds blocked on 53.6-ms median PLE reads.
+The two auto-cache runs selected different GPU/CPU expert placements and produced
+different token IDs, so no deterministic full-model output or quality claim is
+made.  The correctness-first no-iMatrix fallback is also explicit now:
+`tools/qwen4exp_quant_aware_rco.py --assignment-mode all-width --all-width-bits 4`
+skips the greedy per-expert sweep and measures fixed group-32 RTN.  See
+[MoESQ pack evidence](../evidence/qwen38-moesq-strata-pack-2026-10-24.json).
+
+### High-cache parallel agent lane, 2026-10-24
+
+The lower-bits-per-weight lane is now the performance leader for many parallel
+agent turns over a pinned shared prefix.  `tools/agent_cache_bench.py` runs a
+cold prime plus four warm bursts, streams OpenAI SSE events, and records prompt
+reuse, TTFT, aggregate completion throughput, engine timing, draft statistics,
+and per-worker transcripts.  The shared prefix is a first user document pinned
+with `strata_prefix`, because a system-only prefix makes the Qwen template reject
+the request.  `STRATA_PARALLEL_SOLO=0` now also forces the first request into a
+batch slot rather than only preventing a later return to the solo path; this
+preserves slot affinity when a parallel burst starts unevenly.
+
+On B550 with the same dual-GPU engine, native dense/PLE source, worker stream,
+and server policy, calibrated IQ2_XS/Q2_0 at about 2.29 expert bpw reached
+35.18 completion tok/s, 2.564 s TTFT p50, 4.252 s p95, 90.92 percent warm cache
+reuse, and zero errors with eight batch slots.  The 4.5-bpw MoESQ W4A8 control
+reached 24.18 tok/s, 5.356 s p50, 9.504 s p95, 92.09 percent reuse, and zero
+errors.  The lower-bpw pack is 1.96x smaller and keeps 23,368 of 24,576 expert
+slots resident in the final eight-slot run, versus 14,206 for MoESQ.  At four
+workers the same IQ2_XS arm reached 39.54 tok/s versus 20.66 for MoESQ.
+
+Admission tuning favored the defaults for the four-slot high-cache lane:
+`--short-read 128` and `256` reduced throughput to 29.63 and 25.44 tok/s.
+Eight slots improved eight-worker throughput from 34.01 to 35.18 tok/s
+trace-free, but lowered measured reuse from 93.63 to 90.92 percent.  Raising
+prompt-cache entries from six to eight did not recover the ratio.  The operating
+choice is therefore eight slots for a throughput-oriented worker tier and four
+slots plus conversation parking when maximum measured reuse is preferred.  The
+4096-context/larger-prefix arm was not tried because the eight-slot engine had
+only 464 MiB free and one GPU was effectively full.  These are one-shot burst
+results, and no perplexity or held-out quality claim is made.  Full hashes,
+rounds, metrics, configurations, logs, and non-claims are in
+[high-cache parallel agent evidence](../evidence/high-cache-parallel-agent-bench-2026-10-24.json).
+
+### Own-288 prefill/decode handoff, 2026-10-24
+
+The own-288 RCO/Coder artifact now has a real cross-process prefill/decode
+handoff lane.  The only available transfer is a full model-bound session file:
+one serial single-GPU engine prefills and publishes the conversation, and a
+second serial engine restores it before decoding.  This is a turn-boundary
+handoff with a short decode-side tail re-read, not a literal mid-prompt or
+mid-generation boundary.  The disaggregated KV tier is not that transport: its
+session identity is process-scoped and it refuses batch and layer split.
+
+Two source defects had to be repaired first.  Session SAVE passed the default
+MTP drafter state even when no drafter was loaded, producing an invalid K/V
+extent; nullable-draft source/read-limit overloads now omit that layer.  The
+newer verifier also sent source-precision BF16 tensors down a Q8 MMVQ side
+branch when their native descriptor was non-null.  Its stream-aware projection
+helper now selects BF16 MMVF from the tensor kind.  The resulting branch engine
+saved 65 tokens to a 237,094,484-byte file in 351 ms, restored in 234 ms,
+reused 58 of 65 prompt tokens, and reproduced the control text exactly.
+
+`tools/disaggregated_handoff_bench.py` pipelines the two serial lanes.  With
+four workers, two rounds, a 256-word pinned shared prefix, 32 output tokens,
+fixed 5,000-slot expert placement, exact IQ reduction, and disjoint CPU
+affinity, the split matched all eight warm-control replies.  It reached 91.68
+percent decode-side prompt reuse but only 13.54 completion tok/s; the warm
+exact single-lane control reached the same 91.68 percent reuse at 19.20 tok/s.
+The final split spent 16.99 seconds busy in decode and 12.05 in prefill, with
+10.13 seconds of overlap.  An unpinned 22.56-tok/s split was rejected because
+zero of eight outputs matched its control.  Full-session serialization and
+duplicated lane work outweigh overlap, and session files cannot combine with
+`--batch`, so this lane is a correctness/diagnostic boundary rather than the
+serving choice for many parallel agents.  A competitive split needs a
+lightweight per-request KV/page transfer and batch-aware admission.  The
+complete configs, repairs, diagnostics, hashes, and non-claims are in
+[own-288 handoff evidence](../evidence/own-coder-disaggregated-handoff-2026-10-24.json).
