@@ -2907,3 +2907,52 @@ needs the llama.cpp quantizers per tensor. RCO remains one-for-one with no exper
 and the own-Coder packer still needs per-expert width support. The receipts are
 [QDQ methodology decision](../evidence/qdq-method-selection-2026-10-23.json) and
 [QDQ expert width allocation](../evidence/rco-expert-width-allocation-qdq-2026-10-23.json).
+
+### IQ3 QDQ choice and the Strata-servable allocation, 2026-10-23
+
+Serving through Strata means GGML IQ expert types, so the 2-bit arm is dropped and the
+3-bit arm has to be a real IQ3 format. `tools/ggml/iq_qdq.c` builds a small shared
+library against the pinned llama.cpp tree (`3cf0325`) that exposes the reference
+quantize/dequantize functions for IQ3_S, IQ3_XXS, IQ4_NL, and IQ4_XS, driven from Python
+through `tools/iq3_qdq.py`.
+
+On layers 0, 1, and 3 with 16 experts per role, gate/up IQ3_S measured 0.170541 mean
+weight error at 1,408,000 bytes against IQ3_XXS at 0.217886 and 1,254,400 bytes, so IQ3_S
+is 21.7 percent better for 12.2 percent more bytes and is the chosen 3-bit format. The down
+projection cannot use a 256-block type because its in_features is 640, so both arms keep
+IQ4_NL for down, matching the existing own-Coder recipe. IQ4_XS beat IQ4_NL for gate/up on
+both error and bytes (0.079044 versus 0.08071), so it is the 4-bit gate/up type.
+
+The Strata allocation therefore has two role-based arms: 3 is IQ3_S plus IQ4_NL at
+2,329,600 bytes per expert, and 4 is IQ4_XS plus IQ4_NL at 2,662,400 bytes. Mapping the
+measured QDQ ranking (2 and 3 to arm 3, 4 to arm 4) gives 4,595 experts on arm 3 and 9,229
+on arm 4, 35,275,801,600 expert bytes, 95.85 percent of an all-arm-4 layout, with no 2-bit
+arm. The reference IQ3 quantizer costs about a second per expert tensor, so the ranking is
+reused from the measured MXFP4 QDQ sweep rather than re-measured per expert; the arms and
+their bytes are the exact Strata types. Re-measuring every expert with IQ3 and packing the
+artifact remain open. The receipts are
+[IQ3 QDQ selection](../evidence/iq3-qdq-selection-2026-10-23.json) and
+[Strata IQ allocation](../evidence/rco-expert-width-allocation-strata-iq-2026-10-23.json).
+
+### Servable IQ arm decision and the per-expert engine boundary, 2026-10-23
+
+The engine's native expert pack stores one gate/up type, one down type, and one blob size per
+layer (`ExpertLayout` in `include/strata/kernels/cpu/expert_layout.hpp`). Per-expert widths are
+therefore not representable today; supporting them would require a `native_experts.txt` format
+bump and changes in the arena, VRAM tier, CPU pool, and GPU window.
+
+To decide whether that engine change is worth it, the three servable uniform arms and the
+per-expert reference were measured on real layers 0, 1, and 2 through the pinned llama.cpp
+reference quantizers: IQ3_S, IQ3_XXS, and IQ4_XS gate/up, each with IQ4_NL down. On MoE-block
+output, IQ3_XXS and IQ3_S are effectively tied (0.07881 versus 0.07805) while IQ3_XXS stores
+6.6 percent fewer bytes. IQ4_XS plus IQ4_NL is 40.06 percent lower error than arm 3 for 14.29
+percent more bytes. The per-expert reference is only 1.10 percent worse than uniform IQ4_XS
+while saving 5.3 percent, so it does not justify changing the engine layout on this evidence.
+
+This supersedes the earlier weight-space-only choice of IQ3_S: real MoE output makes IQ3_XXS
+the better 3-bit value lane, while IQ4_XS plus IQ4_NL is the recommended own-Coder arm. The
+reference IQ quantizers are CPU-bound, so the bridge now quantizes independent rows across CPU
+workers: 0.926 experts per second serially and 6.419 with 16 workers, a 6.93x speedup. The
+Windows VM was shut off and GPU1 rebound to nvidia for this measurement; GPU0 remained shared
+with an unrelated Flint job. No packed artifact or engine run exists yet. The receipt is
+[IQ arm serving decision](../evidence/iq-arm-serving-decision-2026-10-23.json).
