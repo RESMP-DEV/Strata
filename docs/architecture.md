@@ -2738,3 +2738,115 @@ quality measurement, or benchmark ran. The receipts are
 [Qwen4Exp MoE machinery](../evidence/qwen4exp-moe-machinery-2026-10-23.json),
 [W4A16 cost model](../evidence/w4a16-cost-model-2026-10-23.json), and
 [W4A16 resource plan](../evidence/w4a16-resource-plan-2026-10-23.json).
+
+### First real-weight W4A16 layer, 2026-10-23
+
+A streaming partial load made the real checkpoint usable on a host that cannot hold it.
+`tools/qwen4exp_partial_load.py` built the configured model on the meta device, kept only
+layer 0, and copied 29 tensors (5,540,726,208 bytes) from five safetensors shards in 4.985
+seconds, with no parameters left on meta and nothing missing.
+
+GPTQ then ran on real layer-0 weights with the real calibration matrix. A whole-decoder-
+layer sequential target ran out of memory on the second subgraph, which reproduced the
+coarse-target problem the earlier readiness receipt predicted. Targeting
+`Qwen4ExpTextGatedDeltaNet`, `Qwen4ExpTextAttention`, and the linearized
+`ExpertMLPWithGate` class with eight experts per subgraph completed on GPU0 in 23.387
+seconds for two calibration sequences, and produced a compressed-tensors
+`mxfp4-pack-quantized` artifact.
+
+`tools/qwen4exp_moe_repack.py` fused that artifact and
+`tools/verify_fused_moe_artifact.py` compared all 288 experts and 576 tensors after MXFP4
+decompression with exact equality. The fused layer-0 artifact is 3,340,325,470 bytes, of
+which 752,025,600 bytes are the expert tensors, which matches the independent cost model
+to the byte. GPTQ also reported errors of 50955.06 and 1296712.75 on the two
+hyper-connection mix weights against 0.06 on a normal module, so whether those weights
+belong in the ignore list is an open measured decision for the full run. Only layer 0 ran,
+calibration used two sequences rather than 256, and no oracle, quality metric, serving
+test, or benchmark exists yet. The receipt is
+[W4A16 real layer 0](../evidence/w4a16-real-layer0-2026-10-23.json).
+
+### Layer-scope quantization-aware RCO measurement, 2026-10-23
+
+With the machinery proven, the first measured quantization-aware RCO pass ran on real
+layer-0 weights. `tools/qwen4exp_quant_aware_rco.py` captured the exact inputs the model
+passes to layer 0, built 4-, 3-, and 2-bit group-32 RTN candidates, measured each expert
+individually against the BF16 layer output, and selected a byte-budgeted mixed assignment
+by marginal error reduction per marginal byte.
+
+All 288 experts were measured in 27.17 seconds. The default budget of 2,457,600 bytes per
+expert, the midpoint between all-W3 and all-W4, produced 13 experts at 2 bits, 118 at 3
+bits, and 157 at 4 bits, for 707,788,800 bytes total. On one held-out sequence the
+assembled layer error was 0.02926, against 0.05580 for all-W3, 0.02382 for all-W4, and
+0.15643 for all-W2. That is a 47.6 percent reduction against all-W3 at 88.9 percent of the
+all-W4 byte cost, and it remains 22.9 percent worse than all-W4.
+
+The measurement also shows that calibration error per individual expert understates
+held-out error by roughly an order of magnitude, because calibration quantizes one expert
+at a time while the controls quantize all 288 at once. This is a layer-0 reconstruction
+result: it is not end-to-end logits, and it used one calibration and one held-out sequence
+with RTN candidates rather than GPTQ or the stock RCO optimizer. The receipt is
+[quantization-aware RCO layer 0](../evidence/quant-aware-rco-layer0-2026-10-23.json).
+
+### PLE streamed from disk, and quant-aware RCO across layer types, 2026-10-23
+
+The layer-0 result was limited by the 95.43 GiB BF16 PLE table, which cannot sit in B550's
+91 GiB of RAM. The engine already solves this with `--ple-io direct`, unbuffered row reads
+and a bounded row cache. `tools/qwen4exp_ple_stream.py` gives the Python measurement path
+the same property: the 320,001,536 by 160 table is addressed as row ranges across the 128
+safetensors shards, gathered with `os.pread` on demand, held in a bounded row cache, and
+memoized per token batch.
+
+With PLE streamed, layer 1 loads in 8.59 GB resident instead of 104 GB, and the full
+288-expert quant-aware RCO sweep ran through the real PLE path. Layer 1 served 28.6 million
+row requests from 39,200 distinct rows with 12.2 MB of disk reads; memoizing the gathered
+output cut PLE gather time from 61.9 seconds to 0.747 seconds with identical errors. Layer 2
+then ran as the first full-attention layer.
+
+The mixed assignment holds across layer types at 707,788,800 bytes, 88.9 percent of the
+all-W4 cost. Layer 1 reached 0.01107 held-out error against 0.01905 all-W3 and 0.00808
+all-W4; layer 2 reached 0.01845 against 0.03505 and 0.01498. That is roughly 42 to 47
+percent below all-W3 and 23 to 37 percent above all-W4. Each layer used one calibration and
+one held-out sequence with RTN candidates, so this remains layer-scope reconstruction, not
+end-to-end quality, and the reader is a Python measurement path rather than the engine's C++
+reader. The receipt is
+[quant-aware RCO with streamed PLE](../evidence/quant-aware-rco-ple-stream-2026-10-23.json).
+
+### Holo4 MXFP4 W4A16 quant-aware RCO on Strix, 2026-10-23
+
+`tools/holo4_mxfp4_quant_aware_rco.py` extends the layer-scope RCO measurement to
+Holo4's fused-expert MoE block with the serving shape held at W4A16: MXFP4 E2M1
+expert weights with one E8M0 power-of-two scale per 32 weights, BF16 activations,
+and every non-expert module in BF16. The fake quantizer, after correcting its E8M0 exponent to the smallest power of two that keeps a block maximum within E2M1's 6, matched MLX 0.32.4's
+`mxfp4` quantize/dequantize exactly on random 2x32 blocks and a real 1024x2048 expert tensor, so the error measurement
+uses the intended number format rather than a generic int4 approximation.
+
+The real layer-0 package is exported by the `omni-use` repository: embeddings,
+decoder layer 0, and the final norm from the pinned Holo4 BF16 checkpoint, 20
+tensors and 2,702,527,008 bytes, hash `d2be790e`. Strix has only an 8 GB SM120
+GPU and 5.3 GB of it is owned by the resident embedding service, so the pilot ran
+on the 24-thread CPU with 91 GiB of host RAM. No service was stopped.
+
+On 128 calibration and 128 held-out tokens, all 256 experts were quantized to
+W4A16. Removing 16 of the 64 lowest-router-mass candidates (6.25 percent of the
+layer) held held-out MoE-block error to 0.07252 over the W4A16 base, versus
+0.16228 for router-mass-only and 0.15253 for random. Removing 64 of all 256
+experts (25 percent sparsity) gave 0.22758 for impact pruning, 0.38711 for
+router-only, and 0.36089 for random, saving 106,954,752 bytes in the layer. The
+W4A16 MoE-block error was 0.09733 against BF16, so weight quantization dominates
+this layer sample; the impact arm removed more router mass than the router-only
+arm and still produced the lowest error.
+
+The measured Strix curve has a knee between 5 and 10 percent expert removal:
+held-out MoE-block error is 0.05445 at 5 percent, 0.07619 at 7.5 percent, and
+0.13114 at 10 percent, then 0.13788, 0.14752, 0.17718, and 0.22758 at 12.5, 15,
+20, and 25 percent. The first recovery candidate is therefore 7.5 percent
+(19 of 256 experts per layer), with 5 percent as the low bracket and 10 percent
+as the stretch. Expert pruning leaves top-k 8 unchanged, so the gain is
+checkpoint and VRAM footprint, not active-expert FLOPs. The intended repair is
+QLoRA CPT on the BF16 non-expert modules and routers with the MXFP4 experts
+frozen, followed by GRPO on deterministic app-state reward.
+
+This is layer-scope reconstruction, not full-model RCO, vLLM serving, or Ampere
+kernel evidence. A full MXFP4A16 artifact and a SM86 serving probe that records
+the selected W4A16 kernel remain the promotion gates. The receipt is
+[Holo4 MXFP4 W4A16 quant-aware RCO](../evidence/holo4-mxfp4-quant-aware-rco-2026-10-23.json).
