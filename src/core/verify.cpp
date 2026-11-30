@@ -2199,6 +2199,19 @@ void Verifier::publish_plan(void* ctx) {
     *(volatile uint32_t*) v->h_flagA_ = v->cur_layer_ + 1;
 }
 
+bool Verifier::logprobs_all() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_LOGPOS_ALL");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
+
+bool Verifier::stream_logprobs(const int32_t* targets, int T, int64_t pos0, int32_t extra_id, std::FILE* out,
+                                std::string& err) {
+    return window_logprobs(targets, T, pos0, extra_id, out, err);
+}
+
 bool Verifier::window_logprobs(const int32_t* targets, int T, int64_t pos0, int32_t extra_id, std::FILE* out,
                                std::string& err) {
     if (next_ != nullptr) return next_->window_logprobs(targets, T, pos0, extra_id, out, err);

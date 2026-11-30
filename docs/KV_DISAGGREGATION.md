@@ -353,6 +353,29 @@ No speed or context-support claim is valid without those controls.
 
 ## Implementation phases
 
+### Phase 0: establish the performance integration base
+
+The current fork is based on the October 8 upstream `fb58e0d` engine. Building a
+new coordinator directly against that old verify/prefill shape would couple the
+design to code upstream has already replaced.
+
+1. Create an isolated `upstream-v0.1.45-engine` branch from owned `main`.
+2. Import the coherent runtime delta through upstream tag `v0.1.45`
+   (`src/`, `include/`, and only the build/runtime support needed by those
+   files), not the 0.2.0 app/package/release tree.
+3. Reapply local runtime additions explicitly: accelerator plugin ABI/probe,
+   DeepSeek host contracts, repository quality dispatch, and local CMake
+   targets.
+4. Build CUDA sm86 on B550 and run the existing Qwen control before any KV
+   coordinator work.
+5. Treat post-v0.1.45 changes as selective patches, beginning with the SM86
+   exact-kernel default cluster (`2725c23f746e`) and the source-audited I/O,
+   CPU-pool, and prefill-planner clusters. Do not merge `upstream/main`
+   wholesale: its October 19 tip is 0.2.0 release/packaging churn and contains
+   no `src/include` engine commits.
+
+No coordinator PR is based on the old engine after this point.
+
 ### Phase A: stabilize the boundary
 
 - Quarantine the current one-file pager behind the `KvBlockStore` ABI.
@@ -387,6 +410,31 @@ No speed or context-support claim is valid without those controls.
 - Study per-layer and selection-aware placement.
 - Consider local/shared replication for shared agent prefixes.
 - Promote a policy only from matched measurements.
+
+## Execution backlog
+
+This is the implementation-ready interpretation of the phases above. A ticket
+that cannot name its path inventory and counters is not ready.
+
+| ID | Phase | Deliverable | Primary files | Acceptance |
+| --- | --- | --- | --- | --- |
+| U0 | 0 | Clean owned branch from `main`, preserving local dirty work elsewhere | branch only | ancestry and dirty-work receipt |
+| U1 | 0 | Import upstream v0.1.45 runtime tree without 0.2.0 packaging | `src/`, `include/`, `CMakeLists.txt`, required runtime support | sm86 build plus existing Qwen control |
+| U2 | 0 | Reapply local plugin/DeepSeek/build additions one by one | local runtime files | each local check and CUDA link |
+| U3 | 0 | Apply SM86 exact-default cluster and isolate its env table | `nv_defaults.*`, `generate.cpp`, affected kernels | identity gate plus same-day B550 A/B |
+| U4 | 0 | Audit/apply CPU-pool plan only if it improves B550 | CPU pool/plan files | interleaved decode A/B |
+| U5 | 0 | Audit/apply request-sized prefill and I/O planner clusters | prefill planner/expert source | long-prompt A/B with page-cache counters |
+| K1 | A | `KvBlockStore` ABI and local store adapter | new core KV files | all-format group-size tests |
+| K2 | A | `KvTierCoordinator` state machine and epoch keys | new coordinator files | reset/rewind/failure tests |
+| K3 | A | Move serving append boundary into coordinator | `verify.cpp` append sites | counters prove every append |
+| K4 | A | Move serving read-plan boundary into coordinator | `verify.cpp` selection/resolve sites | readiness assertion in tests |
+| K5 | A | Share token/prompt-path coordinator hooks | `layer.cpp`, prefill append sites | one policy, no duplicate state |
+| K6 | A | Graph split proof | verify capture code | capture log contains two graph phases |
+| K7 | B | Real-source matched NLL control | B550 runtime | zero argmax mismatch, NLL <= `1e-4`, forced cold reads/evictions |
+| K8 | B | 600K scale gate | B550 runtime | correctness then throughput and cold-latency receipt |
+| K9 | C | Async read batch and background group writes | coordinator/store | GPU-wait metric and no write on critical path |
+| K10 | D | Mooncake-compatible store adapter | `KvBlockStore` implementation | opaque payload round trip and quota test |
+| K11 | E | Placement policy sweep | coordinator policy | beats CLOCK in matched control |
 
 ## Known risks
 

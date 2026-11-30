@@ -958,6 +958,9 @@ strata::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
 void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps, int64_t n_q,
                     int64_t cap, void* stream) {
     if (st.kv_mode != 1) return;
+    // `st.host` is the WHOLE authoritative copy for an ordinary streamed state and a SLOT-INDEXED host CACHE for a
+    // cold-tier state. Both are addressed through `host.host_table` when it is set (kv_stream.cu's `runs_of` and
+    // the append kernels), so the same call serves both: there is no second resolve path.
     strata::kernels::kv_stream_resolve(st.map, qsa_attn_pools(st), st.host, qsa_kv_format(st), ids, steps, n_q, cap,
                                        qsa_shapes(g), stream);
 }
@@ -1144,6 +1147,39 @@ bool disk_finish_token(const QsaState& st, const ModelGeometry& g, int64_t pos, 
 }
 
 }  // namespace
+
+/// The pager's own counters, summed over this session's layers. Reported so a run can prove the disk tier was
+/// actually exercised (reads > 0, and evictions > 0 in the small-window arm) instead of silently behaving like the
+/// RAM path it was meant to replace.
+KvDiskTotals qsa_kv_disk_totals() {
+    KvDiskTotals t;
+    for (const auto& p : g_kv_disk_pagers) {
+        const KvDiskPager::Stats& s = p->stats();
+        t.reads += s.reads;
+        t.writes += s.writes;
+        t.evictions += s.evictions;
+        t.published_blocks += s.published_blocks;
+        t.checksum_errors += s.checksum_errors;
+        t.read_bytes += s.read_bytes;
+        t.write_bytes += s.write_bytes;
+    }
+    return t;
+}
+
+void qsa_kv_disk_reset_totals() {
+    for (auto& p : g_kv_disk_pagers) p->reset_stats();
+}
+
+void qsa_kv_disk_report(const char* tag) {
+    const KvDiskTotals t = qsa_kv_disk_totals();
+    if (t.reads == 0 && t.writes == 0) return;
+    std::fprintf(stderr,
+                 "strata: KV disk %s: %llu group reads (%.1f MiB), %llu writes (%.1f MiB), %llu evictions, "
+                 "%llu blocks published, %llu checksum errors\n",
+                 tag, (unsigned long long) t.reads, (double) t.read_bytes / 1048576.0, (unsigned long long) t.writes,
+                 (double) t.write_bytes / 1048576.0, (unsigned long long) t.evictions,
+                 (unsigned long long) t.published_blocks, (unsigned long long) t.checksum_errors);
+}
 
 // Declared here because `qsa_layer` is defined above `block_layer_pre`, where the body lives.  The dump buffer
 // is a plain host pointer and the copy is a graph node of whichever layer's capture is running, so the helper

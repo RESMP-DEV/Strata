@@ -237,6 +237,14 @@ public:
     /// The watchdog's line for a pipelined verifier: in flight, layers served, the GPU's ring and flags, its events.
     void diag_pipelined(std::FILE* f, const char* name) const;
 
+    /// STRATA_LOGPOS_ALL: the same measurement as `window_logprobs`, but for EVERY window's head as it commits,
+    /// not only the last one. A perplexity score needs all scored positions; the last-window-only hook cannot
+    /// produce one over a long prompt, and reading the head twice would perturb what it measures.
+    bool stream_logprobs(const int32_t* targets, int T, int64_t pos0, int32_t extra_id, std::FILE* out,
+                         std::string& err);
+    /// True when STRATA_LOGPOS_ALL asked for every window. Read once at startup.
+    static bool logprobs_all();
+
     /// Measurement hook (STRATA_LOGPOS): after run(), write one line per row t of the last window's head -
     /// "pos target logprob top top_logprob hit extra_logprob target_logprob_without_extra" - where row t is the
     /// distribution at pos0 + t, targets[t] is the token at pos0 + t + 1, extra_logprob is the log-probability of

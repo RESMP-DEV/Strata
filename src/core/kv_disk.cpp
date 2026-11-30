@@ -127,7 +127,9 @@ bool KvDiskPager::reset(std::string& error) {
     h.blocks_per_group = (uint64_t) kBlocksPerGroup;
     h.block_bytes = block_bytes_;
     h.run_count = run_bytes_.size();
-    h.payload_offset = payload_offset;
+    payload_offset_ = payload_offset;
+    entries_offset_ = entries_offset;
+    h.payload_offset = payload_offset_;
     h.payload_bytes = (uint64_t) groups_ * group_bytes();
     h.checksum = crc32(reinterpret_cast<const uint8_t*>(&h), sizeof(h) - sizeof(h.checksum));
     if (!write_exact(meta_fd_, 0, &h, sizeof(h), "header", error)) return false;
@@ -172,11 +174,26 @@ bool KvDiskPager::open(std::string& error) {
         uint64_t checksum;
     } h{};
     if (!read_exact(meta_fd_, 0, &h, sizeof(h), "header", error)) return false;
+    // THE HEADER'S OWN CHECKSUM, FIRST. Without it a corrupted header would be judged against the reader's
+    // expectations and rejected as a "mismatch" - which reads like a wrong configuration rather than a damaged
+    // file, and would mask a torn header as a refusal to open.
+    if (crc32(reinterpret_cast<const uint8_t*>(&h), sizeof(h) - sizeof(h.checksum)) != h.checksum) {
+        error = "KV disk: header checksum mismatch";
+        return false;
+    }
     if (std::memcmp(h.magic, "STRKVD\0\0", 8) != 0 || h.version != 1 ||
         h.blocks != (uint64_t) blocks_ || h.groups != (uint64_t) groups_ ||
         h.blocks_per_group != (uint64_t) kBlocksPerGroup || h.block_bytes != block_bytes_ ||
         h.run_count != run_bytes_.size()) {
         error = "KV disk: header does not match this layer/configuration";
+        return false;
+    }
+    // Adopt the layout the file declares, having proved it is intact and consistent above.
+    entries_offset_ = kHeaderSize;
+    payload_offset_ = h.payload_offset;
+    const uint64_t expect_entries = kHeaderSize + (uint64_t) groups_ * kEntryBytes;
+    if (payload_offset_ != align_up(expect_entries, 4096)) {
+        error = "KV disk: header payload offset is not the aligned directory end";
         return false;
     }
     for (int64_t g = 0; g < groups_; ++g) {
@@ -246,13 +263,16 @@ bool KvDiskPager::write_exact(int fd, uint64_t offset, const void* src, size_t b
 }
 
 bool KvDiskPager::read_entry(int64_t group, uint32_t& valid, uint64_t& checksum, std::string& error) const {
+    // `entries_offset_` is the header's own value, not a recomputation of the layout: a file whose header is
+    // corrupt must fail on its checksum, and a reader must never derive a second answer about where things live.
     struct Entry {
         uint32_t valid;
         uint32_t reserved;
         uint64_t checksum;
         uint64_t reserved2[2];
     } entry{};
-    if (!read_exact(meta_fd_, kHeaderSize + (uint64_t) group * kEntryBytes, &entry, sizeof(entry), "group entry", error))
+    if (!read_exact(meta_fd_, entries_offset_ + (uint64_t) group * kEntryBytes, &entry, sizeof(entry), "group entry",
+                    error))
         return false;
     valid = entry.valid;
     checksum = entry.checksum;
@@ -266,7 +286,8 @@ bool KvDiskPager::write_entry(int64_t group, uint32_t valid, uint64_t checksum, 
         uint64_t checksum;
         uint64_t reserved2[2];
     } entry{valid, 0, checksum, {0, 0}};
-    return write_exact(meta_fd_, kHeaderSize + (uint64_t) group * kEntryBytes, &entry, sizeof(entry), "group entry", error);
+    return write_exact(meta_fd_, entries_offset_ + (uint64_t) group * kEntryBytes, &entry, sizeof(entry), "group entry",
+                       error);
 }
 
 void KvDiskPager::gather_group(int64_t group, uint8_t* dst, const std::vector<KvDiskRun>& runs) const {
@@ -284,8 +305,13 @@ void KvDiskPager::gather_group(int64_t group, uint8_t* dst, const std::vector<Kv
         }
 }
 
-void KvDiskPager::scatter_block(int64_t, int64_t cache_slot, const uint8_t* src,
+void KvDiskPager::scatter_block(int64_t block, int64_t cache_slot, const uint8_t* src,
                                 const std::vector<KvDiskRun>& runs) const {
+    // `src` already points at THIS block's byte run inside the group payload (the caller adds the block's
+    // offset), so it starts at run 0's first byte. Skipping a whole block here, as an earlier revision did, made the
+    // writer and the reader agree on a WRONG offset: a group round-tripped perfectly while every block's bytes sat
+    // 4,224 bytes away from where the checksum said they were, and a torn payload went unnoticed for that reason.
+    (void) block;
     size_t at = 0;
     for (size_t r = 0; r < run_bytes_.size(); ++r) {
         const uint64_t bytes = run_bytes_[r];
@@ -305,8 +331,8 @@ bool KvDiskPager::load_block(int64_t block, int64_t cache_slot, const std::vecto
         error = "KV disk: read an unpublished group";
         return false;
     }
-    uint64_t payload_offset = align_up(kHeaderSize + (uint64_t) groups_ * kEntryBytes, 4096);
-    if (!read_exact(payload_fd_, payload_offset + (uint64_t) group * group_bytes(), io_.data(), io_.size(), "group", error))
+    if (!read_exact(payload_fd_, payload_offset_ + (uint64_t) group * group_bytes(), io_.data(), io_.size(), "group",
+                    error))
         return false;
     if (crc32(io_.data(), io_.size()) != expected) {
         ++stats_.checksum_errors;
@@ -322,12 +348,12 @@ bool KvDiskPager::load_block(int64_t block, int64_t cache_slot, const std::vecto
 bool KvDiskPager::store_group(int64_t group, const std::vector<KvDiskRun>& runs, std::string& error) {
     gather_group(group, io_.data(), runs);
     const uint64_t checksum = crc32(io_.data(), io_.size());
-    const uint64_t payload_offset = align_up(kHeaderSize + (uint64_t) groups_ * kEntryBytes, 4096);
     if (payload_fd_ < 0) {
         error = std::string("KV disk: open payload write: ") + std::strerror(errno);
         return false;
     }
-    if (!write_exact(payload_fd_, payload_offset + (uint64_t) group * group_bytes(), io_.data(), io_.size(), "group", error))
+    if (!write_exact(payload_fd_, payload_offset_ + (uint64_t) group * group_bytes(), io_.data(), io_.size(), "group",
+                     error))
         return false;
     if (!write_entry(group, 1, checksum, error)) return false;
     ++stats_.writes;

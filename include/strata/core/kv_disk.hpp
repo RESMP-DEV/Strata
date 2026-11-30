@@ -63,6 +63,7 @@ public:
     int32_t slot_for(int64_t block) const { return slot_of_block_[(size_t) block]; }
     uint64_t group_bytes() const { return block_bytes_ * kBlocksPerGroup; }
     const Stats& stats() const { return stats_; }
+    void reset_stats() { stats_ = Stats{}; }
 
 private:
     static constexpr int64_t kBlocksPerGroup = 32;
@@ -100,6 +101,11 @@ private:
     std::vector<int32_t> slot_of_block_;
     std::vector<uint8_t> group_building_;
     int64_t next_stamp_ = 0;
+    /// Where the header says the group directory and the payload start. Read back from the header on open and
+    /// written by reset, so the reader and the writer share ONE source of truth about the file layout instead of
+    /// each recomputing it (which is how a corrupt header could pass as a clean one).
+    uint64_t entries_offset_ = 0;
+    uint64_t payload_offset_ = 0;
     int meta_fd_ = -1;
     int payload_fd_ = -1;
     Stats stats_;
@@ -110,5 +116,18 @@ void qsa_set_kv_disk(const std::string& path, int64_t host_blocks_per_layer);
 bool qsa_kv_disk_enabled();
 int64_t qsa_kv_disk_host_blocks();
 const std::string& qsa_kv_disk_path();
+
+/// The pagers' counters summed over every layer this session created. A run that claims to have used the cold tier
+/// must show reads (and evictions, in the small-window arm) here: output equality alone cannot tell the disk path
+/// from the RAM path it replaced.
+struct KvDiskTotals {
+    uint64_t reads = 0, writes = 0, evictions = 0, published_blocks = 0, checksum_errors = 0;
+    uint64_t read_bytes = 0, write_bytes = 0;
+};
+KvDiskTotals qsa_kv_disk_totals();
+/// One line on stderr with the same numbers; `tag` names the phase ("start", "end", a request).
+void qsa_kv_disk_report(const char* tag);
+/// Zeroes every pager's counters, so the next report describes ONE sequence.
+void qsa_kv_disk_reset_totals();
 
 }  // namespace strata::core

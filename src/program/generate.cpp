@@ -677,11 +677,11 @@ void usage() {
                  "  --kv-resident N      KV streaming: keep N cells of each QSA layer in VRAM (min 20480) and the\n"
                  "                       whole K/V in pinned RAM; the freed VRAM goes to expert slots. 0 (default):\n"
                  "                       all of it in VRAM. A context of N cells or fewer is not streamed\n"
-                 "  --kv-disk DIR        experimental cold KV tier: immutable 32-block groups on SSD/Optane with\n"
-                 "                       a bounded pinned-RAM cache, page-in inside the attention resolve. v1 needs\n"
-                 "                       --kv int8, --kv-resident N and --kv-disk-host-blocks N (min 64); the MTP\n"
-                 "                       drafter ring, --batch, --peer-device, --layer-split and --kv-grow are refused\n"
-                 "                       with it\n"
+                 "  --kv-disk DIR        experimental cold KV tier for the main QSA layers: immutable 32-block\n"
+                 "                       groups on SSD/Optane behind a bounded pinned-RAM cache, paged in at the\n"
+                 "                       attention resolve. v1 needs --kv int8, --kv-resident N and\n"
+                 "                       --kv-disk-host-blocks N (min 64). --mtp and --spec are allowed; --batch, a\n"
+                 "                       layer split, --peer-device and --kv-grow are refused with it\n"
                  "  --kv-disk-host-blocks N\n"
                  "                       bounded 4-cell host-cache blocks per QSA layer (default 8192; min 64)\n"
                  "  --kv-grow            the K/V takes VRAM only for the cells the requests reach and the expert\n"
@@ -2203,22 +2203,32 @@ int main(int argc, char** argv) {
         // k8v4 the drafter is created plain INT8 (mtp.cpp), and `kv_plan` picks the ring only when
         // `g_kv_resident > 0` at that moment. So the check is made after the drafter's creation would set
         // the format, at the point where `o.mtp` is already resolved and the intent is unambiguous.
-        const bool kv_disk_mtp = !o.mtp.empty() || o.spec >= 2 || o.suffix_draft > 0 || o.lookup_chain > 0;
+        // WHAT THE COLD TIER OWNS: the main QSA layers' K/V, which is the state every reader (the gathered
+        // attention and the verify windows alike) goes through `qsa_kv_resolve`. The drafter's state is a RING over
+        // its own last window, sized by that window rather than by the context, and it has its own host copy, so
+        // it is NOT the pager's business: `--mtp` and `--spec` are both allowed. What v1 still refuses is the
+        // modes where a SINGLE `QsaState` no longer describes the whole request's KV: a layer split (each stage
+        // owns different layers), `--peer-device`, and `--batch` (each slot owns its own state). Those need the
+        // pager keyed per stage/slot rather than per layer, which is a different indexing problem.
+        const bool kv_disk_mtp = false;
         if (o.kv != "int8" || o.kv_resident <= 0 || o.kv_disk_host_blocks < 64 || !o.layer_split.empty() ||
             std::any_of(o.expert_cache_remote.begin(), o.expert_cache_remote.end(),
                         [](int n) { return n > 0; }) ||
             o.batch > 0 || o.peer_device >= 0 || o.kv_grow || kv_disk_mtp) {
-            std::fprintf(stderr, "strata generate: --kv-disk v1 needs --kv int8, a positive --kv-resident and\n"
-                                 "--kv-disk-host-blocks >= 64; the MTP ring (--mtp/--spec/--lookup-chain),\n"
-                                 "--batch, --peer-device, a layer split, the helper expert caches and\n"
-                                 "--kv-grow are refused with it\n");
+            std::fprintf(stderr,
+                         "strata generate: --kv-disk v1 needs --kv int8, a positive --kv-resident and\n"
+                         "--kv-disk-host-blocks >= 64. The drafter ring and --spec are allowed; --batch, a layer\n"
+                         "split, --peer-device, the helper expert caches and --kv-grow are refused because one\n"
+                         "pager per layer cannot describe them\n");
             return 2;
         }
         strata::core::qsa_set_kv_disk(o.kv_disk, o.kv_disk_host_blocks);
         std::fprintf(stderr,
-                     "strata generate: experimental KV disk tier: %lld 4-cell host blocks per QSA layer, groups of\n"
-                     "32 blocks (33 x 4 KiB in INT8); initial correctness path is synchronous and uncaptured\n",
-                     (long long) o.kv_disk_host_blocks);
+                     "strata generate: experimental KV disk tier: %lld 4-cell host-cache blocks per QSA layer "
+                     "(%.2f GiB over the 12 QSA layers), groups of 32 blocks = 33 x 4 KiB in INT8; page-in is "
+                     "synchronous on the selection\n",
+                     (long long) o.kv_disk_host_blocks,
+                     (double) o.kv_disk_host_blocks * 12.0 * 4096.0 * 1056.0 / 1073741824.0);
     }
     // Prompt lookup (the suffix drafter, on by default): the MTP keeps its --spec windows and a lookup window may be
     // up to 2 tokens longer; the draft policy (strata/spec/draft_policy.hpp) takes one only where it pays. Code
@@ -2616,13 +2626,6 @@ int main(int argc, char** argv) {
     }
     strata::core::NativeEmbed native_embed;
     if (native_pack) {
-        if (strata::core::qsa_kv_disk_enabled()) {
-            std::fprintf(stderr,
-                         "strata generate: --kv-disk with a native (IQ) pack: that pack runs its experts "
-                         "natively and its decode path needs --spec T (the MTP ring), and v1 refuses the "
-                         "ring; use a canonical (Q2_0) pack for the cold tier\n");
-            return 2;
-        }
         if (o.native_preset.empty() || o.spec < 2 || o.keep_canonical ||
             (o.prefill_chunk <= 0 && o.tokens.size() > 1)) {
             std::fprintf(stderr, "strata generate: %s is a native (IQ) pack: it needs --native SHARD1, --spec T (T >= 2) "
@@ -9374,6 +9377,10 @@ int main(int argc, char** argv) {
                     strata::core::session_zero(st->ss, g, nullptr, (void*) st->stream);
                     cudaStreamSynchronize(st->stream);
                 }
+                // A new sequence invalidates every cached block: the pager's counters are per-session evidence, so
+                // they are reported and reset here rather than accumulated across conversations.
+                strata::core::qsa_kv_disk_report("before the new sequence");
+                strata::core::qsa_kv_disk_reset_totals();
                 checks.clear();
             } else if (!from_live) {
                 ConvCheckpoint* c = nullptr;
@@ -9597,8 +9604,14 @@ int main(int argc, char** argv) {
                         const char* p = std::getenv("STRATA_LOGPOS_EXTRA");
                         return p != nullptr ? (int32_t) std::atoi(p) : (int32_t) 248046;
                     }();
-                    if (logpos != nullptr && !ver.window_logprobs(nxt.data(), T, q, logpos_extra, logpos, e))
-                        return false;
+                    // STRATA_LOGPOS_ALL: every window's head, so a perplexity can be computed over a whole
+                    // prompt. Without it the hook covers only the last window, which cannot score a long document.
+                    if (logpos != nullptr) {
+                        const bool ok = strata::core::Verifier::logprobs_all()
+                                            ? ver.stream_logprobs(nxt.data(), T, q, logpos_extra, logpos, e)
+                                            : ver.window_logprobs(nxt.data(), T, q, logpos_extra, logpos, e);
+                        if (!ok) return false;
+                    }
                     if (!ver.commit(T, e) || (use_mtp && !mtp.prefill(ver.final_R_all(), nxt.data(), T, q, e))) return false;
                     q += T;
                     pp_reached = q;   // #471
