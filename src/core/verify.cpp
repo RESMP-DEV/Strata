@@ -700,8 +700,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                  (long long) g.n_embd, (long long) g.hc, (long long) g.hc_lr, (long long) ss.k,
                  (long long) g.ssm_state_size, (long long) g.ssm_d_conv,
                  (int) strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr));
-    if (!strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != 10 || g.ssm_state_size != 128 ||
-        g.ssm_d_conv != 4) {
+    // `ss.k` is the routed top-k, which is 10 for Flash-Next and 8 for the 35B; the native router covers
+    // 512x10 and 256x8 (see the guard below), so the check is against the geometry, not the literal.
+    if (!strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != g.n_expert_used ||
+        g.ssm_state_size != 128 || g.ssm_d_conv != 4) {
         err = "verify: geometry differs from the artifact's";
         return false;
     }
