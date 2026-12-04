@@ -33,9 +33,15 @@
 namespace strata::kernels::cpu {
 
 // ---- geometry, all of it fixed by the artifact (tools/verify_q2_0_geometry.py: 202/202 tensors at QK=64) ----
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+inline constexpr int H = 2048;      // n_embd
+inline constexpr int FF = 512;      // expert intermediate width
+inline constexpr int NE = 256;      // routed experts per layer
+#else
 inline constexpr int H = 2560;      // n_embd
 inline constexpr int FF = 640;      // expert intermediate width
 inline constexpr int NE = 512;      // routed experts per layer
+#endif
 static_assert(H == strata::core::kCompiledGeometry.n_embd && FF == strata::core::kCompiledGeometry.n_ff,
               "the CPU expert path is compiled for core/geometry.hpp");
 inline constexpr int QK = 64;       // QK2_0: weights per fp16 scale

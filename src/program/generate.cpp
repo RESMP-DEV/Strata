@@ -2266,7 +2266,11 @@ static double ple_direct_rows_per_s(strata::kernels::PleTable& t) {
     if (n < 4096) return -1.0;
     constexpr size_t kTok = 4;   // 64 rows a batch
     std::vector<uint32_t> rows(kTok * 16);
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+    std::vector<float> out(kTok * 2048);
+#else
     std::vector<float> out(kTok * 2560);
+#endif
     uint64_t x = 0x9E3779B97F4A7C15ull ^ n;
     const auto t0 = std::chrono::steady_clock::now();
     uint64_t done = 0;

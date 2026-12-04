@@ -682,6 +682,17 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
     };
     for (const Key& k : keys)
         if (!read_int(k.key, g.*k.field, k.required)) return err;
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+    // Qwen4-35B-A3B counts its in-file MTP block in block_count (41), so the trunk is 40 layers and the block is
+    // n_mtp_layers.  Flash-Next's block_count is the trunk alone, which is why the subtraction is guarded.
+    if (!read_int("nextn_predict_layers", g.n_mtp_layers, false)) return err;
+    if (g.n_mtp_layers > 0) {
+        if (g.n_mtp_layers >= g.n_layers)
+            return p + "nextn_predict_layers = " + std::to_string(g.n_mtp_layers) +
+                   " is not smaller than block_count = " + std::to_string(g.n_layers);
+        g.n_layers -= g.n_mtp_layers;
+    }
+#endif
 
     int64_t value_length = g.head_dim, ff_shexp = g.n_ff;
     if (!read_int("attention.value_length", value_length, false) ||
@@ -720,9 +731,17 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
     // The layer split, twice over: the interval, and a ratio per layer that is non-zero (the indexer's pooling
     // block) exactly on the full-attention layers.
     if (const MetaValue* v = f.get(p + "attention.compress_ratios")) {
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+        // the file lists one ratio per block, MTP block included; only the trunk's entries are checked below
+        const uint64_t want_ratios = (uint64_t) (g.n_layers + g.n_mtp_layers);
+        if (v->type != MetaType::ARRAY || v->count != want_ratios || v->items.size() != v->count)
+            return p + "attention.compress_ratios must list one entry for each of the " + std::to_string(want_ratios) +
+                   " layers";
+#else
         if (v->type != MetaType::ARRAY || v->count != (uint64_t) g.n_layers || v->items.size() != v->count)
             return p + "attention.compress_ratios must list one entry for each of the " + std::to_string(g.n_layers) +
                    " layers";
+#endif
         // A list of zeros only is a converter's placeholder, not a layer split (#2396: orcarouter's
         // Qwen3.8-Flash-Next-Uncensored GGUFs carry 48 zeros; 0.1.43 never read the key): it is treated as absent
         // and the compiled pooling block is used.  A list with any non-zero entry is checked in full below.

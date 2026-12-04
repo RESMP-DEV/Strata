@@ -68,7 +68,47 @@ struct ModelGeometry {
 };
 
 /// The shape the kernels are compiled for.  A kernel that fixes a dimension at compile time asserts it here.
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+/// Qwen4-35B-A3B, the second compiled geometry: the same `qwen4exp` architecture string, a different shape.  The
+/// values are the GGUF metadata of `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf`; `block_count` is 41 and one of
+/// those blocks is the in-file MTP block, so the trunk is 40 layers and `n_mtp_layers` is 1.  `n_vocab` is the
+/// length of `tokenizer.ggml.tokens` and `rms_eps` is `attention.layer_norm_rms_epsilon` (1e-6, carried as an
+/// f32).  `ssm_conv_channels` is derived: 2*128*16 + 128*32.
+constexpr ModelGeometry qwen4_35b_geometry() {
+    ModelGeometry g{};
+    g.n_embd = 2048;
+    g.n_layers = 40;
+    g.qsa_interval = 4;
+    g.n_vocab = 248320;
+    g.rms_eps = 1e-6;
+    g.ssm_state_size = 128;
+    g.ssm_k_heads = 16;
+    g.ssm_v_heads = 32;
+    g.ssm_d_conv = 4;
+    g.ssm_conv_channels = 8192;
+    g.ssm_value_dim = 4096;
+    g.n_head = 16;
+    g.n_head_kv = 2;
+    g.head_dim = 256;
+    g.n_rot = 64;
+    g.idx_q_heads = 4;
+    g.idx_key_dim = 128;
+    g.idx_block = 4;
+    g.idx_top_k = 2048;
+    g.hc = 4;
+    g.hc_lr = 256;
+    g.n_expert = 256;
+    g.n_expert_used = 8;
+    g.n_ff = 512;
+    g.n_ff_shexp = 512;
+    g.family = ModelFamily::Qwen4Exp;
+    g.n_mtp_layers = 1;
+    return g;
+}
+inline constexpr ModelGeometry kCompiledGeometry = qwen4_35b_geometry();
+#else
 inline constexpr ModelGeometry kCompiledGeometry{};
+#endif
 
 /// True for the full-attention layers.  `docs/semantics.md` gives this twice over - `full_attention_interval
 /// = 4` and an explicit `attention.compress_ratios` array - and `read_geometry` checks that the two agree.

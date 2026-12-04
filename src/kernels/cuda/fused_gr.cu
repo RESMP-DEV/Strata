@@ -26,10 +26,17 @@
 namespace strata::kernels {
 namespace {
 
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+constexpr int N = 2048;         // n_embd
+constexpr int HC = 4;           // streams
+constexpr int D = N * HC;       // 8192
+constexpr int LR = 256;         // hc_lr
+#else
 constexpr int N = 2560;         // n_embd
 constexpr int HC = 4;           // streams
 constexpr int D = N * HC;       // 10240
 constexpr int LR = 320;         // hc_lr
+#endif
 // the latency-hidden norm/up (gr_norm_fast_kernel / gr_up_fast_kernel, STRATA_GR_FAST): gfx906's, built for CUDA too
 #if defined(STRATA_HIP_GFX906) || !defined(__HIPCC__)
 #define STRATA_GR_FAST_BUILD 1
@@ -441,7 +448,11 @@ __global__ void __launch_bounds__(THREADS) gr_up_multi_kernel(GrMulti m) {
 template <int MAX_T = kFusedGrMaxT, bool EXACT_T = false>
 __global__ void __launch_bounds__(THREADS, 4) gr_up75_kernel(GrMulti m) {
     constexpr int RPW = HC * UPM_COLS / WARPS;    // 8 rows per warp: row r = warp + WARPS i -> stream i / 2
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+    static_assert(RPW == 8 && UPM_COLS == 2 * WARPS && HC == 4 && LR / 8 - 32 == 0, "geometry");
+#else
     static_assert(RPW == 8 && UPM_COLS == 2 * WARPS && HC == 4 && LR / 8 - 32 == 8, "geometry");
+#endif
     __shared__ __align__(16) float lo[MAX_T][LR];
     __shared__ float g[MAX_T][HC][UPM_COLS];
     const int t = threadIdx.x, lane = t & 31, warp = t >> 5;
@@ -804,7 +815,11 @@ __global__ void __launch_bounds__(THREADS) gr_up_v3_kernel(GrMulti m, const floa
 //    accumulates its chunks lane + 32 q in ascending order, as in the plain read with either tile.  Before sm_80
 //    (and on HIP) the staging is a plain copy: the same bits, only not asynchronous.
 constexpr int kHcPlain = 1, kHcSplit = 2, kHcStaged = 3;
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+constexpr int H_TILE = 1024;                          // staged tile: half a stream = 128 chunks of 8, 4 per lane
+#else
 constexpr int H_TILE = 1280;                          // staged tile: half a stream = 160 chunks of 8, 5 per lane
+#endif
 constexpr int HQ = H_TILE / 8 / 32;
 constexpr int N_HTILES = D / H_TILE;                  // 8
 static_assert(N % H_TILE == 0, "a staged tile never straddles two streams");
@@ -1063,7 +1078,11 @@ int down_chunk(bool staged, int* tile_out) {
     int dev = 0;
     cudaGetDevice(&dev);
     if (dev < 0 || dev >= 64) {
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+        *tile_out = 2048;
+#else
         *tile_out = 2560;
+#endif
         return kFusedGrMaxT;
     }
     if (!attr[dev]) {
@@ -1088,7 +1107,11 @@ int down_chunk(bool staged, int* tile_out) {
         cudaDeviceGetAttribute(&cc_min, cudaDevAttrComputeCapabilityMinor, dev);
         const bool small_tile = strata::cc_major_of(cc_maj) * 10 + strata::cc_minor_of(cc_min) == 75;
 #endif
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+        const int tv = small_tile ? 1024 : 2048;
+#else
         const int tv = small_tile ? 1280 : 2560;
+#endif
         tile[dev] = tv;
         int want = (int) (kFusedGrMaxT * tv * sizeof(float));
         if (optin > 0 && want > optin) want = optin;
@@ -1458,7 +1481,11 @@ __global__ void __launch_bounds__(THREADS) gr_up_fast_kernel(GrMulti m) {
     const int t = threadIdx.x, j = t & 7, grp = t >> 3;
     const int T = m.T;
     const int d0 = blockIdx.x * UPM_COLS;
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+    static_assert(LR == 32 * 8 && HC * UPM_COLS == 64 && THREADS == 256, "geometry");
+#else
     static_assert(LR == 40 * 8 && HC * UPM_COLS == 64 && THREADS == 256, "geometry");
+#endif
     uint4 w[2][5];
     float rv[2] = {0.0f, 0.0f}, wn[2] = {0.0f, 0.0f}, rsc[2] = {0.0f, 0.0f}, bo[2] = {0.0f, 0.0f}, ip[2] = {0.0f, 0.0f};
     const bool apply = j < T && m.a[j < T ? j : 0].apply;
@@ -2611,7 +2638,11 @@ namespace hcp {
 // LDS) and (2) one launch with two grid barriers instead of three launches and the gaps between them.  Prefetching the
 // up weights (into registers or by touching them into L2 / Infinity Cache) and the epilogue inputs measured no gain on
 // gfx1030 and is gone: the 13 MB are read once from VRAM whichever way.
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+constexpr int NB = 64, SL = D / NB, SPS = N / SL, UPC = N / NB, NR = LR + HC;   // NB = N / 32: 32 up rows a block
+#else
 constexpr int NB = 80, SL = D / NB, SPS = N / SL, UPC = N / NB, NR = LR + HC;
+#endif
 static_assert(UPC * HC * 2 == THREADS, "a thread pair per up row");
 struct PArgs {
     FusedGrArgs a[kFusedGrMaxT];
