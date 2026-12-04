@@ -224,47 +224,116 @@ def is_expert(name: str) -> bool:
 
 
 HC_FUSED = re.compile(r"^blk\.(\d+)\.hc_(attn|ffn)_down_inject\.weight$")
+QKV_GATE_FUSED = re.compile(r"^blk\.(\d+)\.attn_qkv_gate\.weight$")
+BETA_ALPHA_FUSED = re.compile(r"^blk\.(\d+)\.ssm_beta_alpha\.weight$")
+DT_BIAS = re.compile(r"^blk\.(\d+)\.ssm_dt\.bias$")
 
 
-def split_hc_fused(metadata, name, g, t, mm, p):
-    """A fused down+inject tensor as the two engine tensors: down first, then inject.
+def _shared_ne1(model: Model, suffix: str, dimension: int = 1, exact: bool = False):
+    """A tensor suffix's one shared output width, or a refusal naming the conflict."""
+    def has_suffix(name: str) -> bool:
+        if exact:
+            return name == suffix or name.endswith("." + suffix)
+        return name.endswith(suffix)
 
-    GGUF stores [ne0, ne1] with ne0 fastest.  The source stores [hc_dim, hc_lr + hc]; splitting along
-    ne1 therefore preserves each row and puts the low-rank down matrix before the inject matrix.  Both
-    segment lengths are whole quantization blocks, checked before the pack is rewritten.
+    values = {int(t.shape[dimension]) for _, t, _, _ in model.where.values()
+              if has_suffix(t.name) and len(t.shape) == dimension + 1}
+    if not values:
+        return None, None, f"cannot derive the split: no {suffix} tensor"
+    if len(values) != 1:
+        return None, None, f"cannot derive the split: {suffix} has conflicting widths {sorted(values)}"
+    return values.pop(), None, None
+
+
+def split_fused(model: Model, name, g, t, mm, p):
+    """Fused or renamed Qwen4 tensors in the Flash-Next names the engine reads.
+
+    GGUF stores [ne0, ne1] with ne0 fastest, so splitting along ne1 preserves each row and puts the
+    first engine tensor before the second.  Segment lengths are whole quantization blocks, checked
+    before the pack is rewritten.
     """
+    dt_match = DT_BIAS.match(name)
+    if dt_match is not None:
+        # `ssm_dt.bias` is the engine's own name (src/core/layer.cpp reads "ssm_dt.bias"), and the
+        # Flash-Next pack stores it under that name too, so it passes through untouched.
+        return [(name, g, t, mm, p, t.shape[0],
+                 t.shape[1] if len(t.shape) > 1 else 0, None)], None
+
+    split = None
     match = HC_FUSED.match(name)
-    if match is None:
-        return [(name, g, t, mm, p, t.shape[0], t.shape[1] if len(t.shape) > 1 else 0, None)], None
-    if len(t.shape) != 2:
-        return [], f"{name} has {len(t.shape)} dimensions; the fused hyper-connection tensor has two"
-    rank = metadata.get("qwen4exp.hyper_connection.low_rank")
-    hc = metadata.get("qwen4exp.hyper_connection.count")
-    if not isinstance(rank, int) or not isinstance(hc, int):
-        return [], f"{name}: missing hyper_connection.low_rank / hyper_connection.count"
-    ne0, ne1 = int(t.shape[0]), int(t.shape[1])
-    if ne1 != rank + hc:
-        return [], f"{name} is [{ne0}, {ne1}], but low_rank {rank} + count {hc} is {rank + hc}"
+    ne0, ne1 = int(t.shape[0]), int(t.shape[1]) if len(t.shape) > 1 else 0
+
+    if match is not None:
+        rank = model.files[0].metadata.get("qwen4exp.hyper_connection.low_rank")
+        hc = model.files[0].metadata.get("qwen4exp.hyper_connection.count")
+        if not isinstance(rank, int) or not isinstance(hc, int):
+            return [], f"{name}: missing hyper_connection.low_rank / hyper_connection.count"
+        if ne1 != rank + hc:
+            return [], f"{name} is [{ne0}, {ne1}], but low_rank {rank} + count {hc} is {rank + hc}"
+        split = (rank, hc)
+
+    qkv_match = QKV_GATE_FUSED.match(name)
+    beta_match = BETA_ALPHA_FUSED.match(name)
+    if (match is not None or qkv_match is not None or beta_match is not None) and len(t.shape) != 2:
+        return [], f"{name} has {len(t.shape)} dimensions; a fused split tensor has two"
+
+    if qkv_match is not None:
+        qkv_dim, _, error = _shared_ne1(model, ".attn_q.weight")
+        if error is not None:
+            return [], error
+        for suffix in (".attn_k.weight", ".attn_v.weight"):
+            width, _, error = _shared_ne1(model, suffix)
+            if error is not None:
+                return [], error
+            qkv_dim += width
+        if ne1 < qkv_dim:
+            return [], f"{name} has {ne1} columns, fewer than Q/K/V's {qkv_dim}"
+        split = (qkv_dim, ne1 - qkv_dim)
+
+    if beta_match is not None:
+        beta_dim, _, error = _shared_ne1(model, "ssm_a", 0, True)
+        if error is not None:
+            return [], error
+        if ne1 != 2 * beta_dim:
+            return [], f"{name} is [{ne0}, {ne1}], but two beta widths are {2 * beta_dim}"
+        split = (beta_dim, beta_dim)
+
+    if split is None:
+        return [(name, g, t, mm, p, ne0, ne1, None)], None
+
+    first_dim, second_dim = split
+    if match is not None:
+        first_name = f"blk.{match.group(1)}.hc_{match.group(2)}_down.weight"
+        second_name = f"blk.{match.group(1)}.hc_{match.group(2)}_inject.weight"
+    elif qkv_match is not None:
+        first_name = f"blk.{qkv_match.group(1)}.attn_qkv.weight"
+        second_name = f"blk.{qkv_match.group(1)}.attn_gate.weight"
+    else:
+        first_name = f"blk.{beta_match.group(1)}.ssm_beta.weight"
+        second_name = f"blk.{beta_match.group(1)}.ssm_alpha.weight"
     geometry = G.BLOCK_GEOMETRY.get(t.type_name)
     if geometry is None:
         return [], f"{name}: unsupported encoding {t.type_name}"
     block_elems, block_bytes = geometry
-    down_elements, inject_elements = ne0 * rank, ne0 * hc
-    if down_elements % block_elems or inject_elements % block_elems:
-        return [], f"{name}: the {rank}/{hc} split does not align with {t.type_name}'s {block_elems}-element blocks"
-    down_bytes = down_elements // block_elems * block_bytes
+    first_elements, second_elements = ne0 * first_dim, ne0 * second_dim
+    if first_elements % block_elems or second_elements % block_elems:
+        return [], (f"{name}: the {first_dim}/{second_dim} split does not align with "
+                    f"{t.type_name}'s {block_elems}-element blocks")
+    first_bytes = first_elements // block_elems * block_bytes
     raw = tensor_bytes(mm, g, t)
-    branch = match.group(2)
     return [
-        (f"blk.{match.group(1)}.hc_{branch}_down.weight", g, t, mm, p, ne0, rank, raw[:down_bytes]),
-        (f"blk.{match.group(1)}.hc_{branch}_inject.weight", g, t, mm, p, ne0, hc, raw[down_bytes:]),
+        (first_name, g, t, mm, p, ne0, first_dim, raw[:first_bytes]),
+        (second_name, g, t, mm, p, ne0, second_dim, raw[first_bytes:]),
     ], None
 
 
-def convert(name: str, type_name: str, raw: np.ndarray, compat_bf16: bool):
+def convert(name: str, type_name: str, raw: np.ndarray, compat_bf16: bool,
+            force_bf16: bool = False):
     """The pack form of one tensor the engine reads from dense.bin: (kind, stored bytes, destination bytes,
     record or None), or an error string.  `record` describes a conversion for conversions.json."""
     form = form_of(name)
+    if form is None and force_bf16:
+        form = "BF16"
     if form is None or form == type_name:
         return KIND[type_name], raw.tobytes(), raw.nbytes, None
     values = dequantize(raw, type_name)
@@ -321,7 +390,7 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
             return 1
         # quantized: served from the GGUF unless the engine reads it from the pack (FORM), which takes
         # --compat-bf16 to dequantize - except the native PLE key encodings
-        entries, error = split_hc_fused(model.files[0].metadata, name, g, t, mm, p)
+        entries, error = split_fused(model, name, g, t, mm, p)
         if error is not None:
             problems.append(error)
             continue
@@ -331,6 +400,9 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
                 entry_name == "blk.1.ple_key.weight" and t.type_name in NATIVE_PLE_KEY))
             if raw is None and t.type_name not in FLOAT and not native and not compat_bf16:
                 problems.append(f"{entry_name} is {t.type_name}, but the engine requires {form}; use --compat-bf16")
+            if raw is not None and t.type_name not in FLOAT and form_of(entry_name) is None and not compat_bf16:
+                problems.append(f"{entry_name} is {t.type_name}, but a split output must be packed as BF16; "
+                                "use --compat-bf16")
             todo.append((entry_name, g, t, mm, p, native, ne0, ne1, raw))
     # refused before anything is written: the previous pack stays as it was
     if problems:
@@ -350,7 +422,8 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
                 continue
             raw = tensor_bytes(mm, g, t) if raw_override is None else raw_override
             try:
-                got = convert(name, t.type_name, raw, compat_bf16)
+                forced_bf16 = raw_override is not None and t.type_name not in FLOAT and form_of(name) is None
+                got = convert(name, t.type_name, raw, compat_bf16, forced_bf16)
             except ValueError as e:
                 got = str(e)
             if isinstance(got, str):

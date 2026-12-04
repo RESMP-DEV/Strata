@@ -321,6 +321,64 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(rc, 0, log)
             self.assertEqual(set(rows), {name for name, _, _ in separate})
 
+    def test_fused_qkv_gate_and_beta_alpha_split_and_dt_passes_through(self):
+        values = np.linspace(-1, 1, 4 * 128, dtype=np.float32).reshape(4, 128)
+        fused = [
+            ("blk.0.attn_qkv_gate.weight", np.ascontiguousarray(values.T), Q.BF16),
+            ("blk.3.attn_q.weight", np.ascontiguousarray(values[:, :32].T), Q.BF16),
+            ("blk.3.attn_k.weight", np.ascontiguousarray(values[:, 32:64].T), Q.BF16),
+            ("blk.3.attn_v.weight", np.ascontiguousarray(values[:, 64:96].T), Q.BF16),
+            ("blk.0.ssm_beta_alpha.weight", np.ascontiguousarray(values[:, :64].T), Q.BF16),
+            ("blk.0.ssm_a", np.arange(32, dtype=np.float32), Q.F32),
+            ("blk.0.ssm_dt.bias", np.arange(1, dtype=np.float32), Q.F32),
+        ]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rc, log, rows, dense, conv = pack_one(Path(tmp), fused, True)
+            self.assertEqual(rc, 0, log)
+            for source_name in ["blk.0.attn_qkv_gate.weight", "blk.0.ssm_beta_alpha.weight"]:
+                self.assertNotIn(source_name, rows)
+            qkv_gate = np.ascontiguousarray(values.T)
+            beta_alpha = np.ascontiguousarray(values[:, :64].T)
+            expected = [
+                ("blk.0.attn_qkv.weight", qkv_gate[:96], "96"),
+                ("blk.0.attn_gate.weight", qkv_gate[96:], "32"),
+                ("blk.0.ssm_beta.weight", beta_alpha[:32], "32"),
+                ("blk.0.ssm_alpha.weight", beta_alpha[32:], "32"),
+            ]
+            for name, wanted, expected_dim in expected:
+                row = rows[name]
+                expected_bytes = wanted.size * 2
+                self.assertEqual((row[2], row[4], row[7], row[8]),
+                                 ("4", str(expected_bytes), "4", expected_dim))
+                want = np.frombuffer(iq_pack.bf16_bytes(wanted.ravel().view(np.uint8), "F32"), dtype="<u2")
+                np.testing.assert_array_equal(stored(rows, dense, name, "<u2"), want)
+            # `ssm_dt.bias` is already the engine's name, so it passes through unchanged.
+            dt = rows["blk.0.ssm_dt.bias"]
+            self.assertEqual((dt[2], dt[7], dt[8]), ("2", "1", "0"))
+            np.testing.assert_array_equal(stored(rows, dense, "blk.0.ssm_dt.bias", "<f4"),
+                                          np.arange(1, dtype=np.float32))
+            self.assertEqual(conv["tensors"], [])
+
+        separate = [("blk.0.attn_qkv.weight", np.ascontiguousarray(values[:, :96].T), Q.BF16),
+                    ("blk.0.attn_gate.weight", np.ascontiguousarray(values[:, 96:128].T), Q.BF16),
+                    ("blk.0.ssm_beta.weight", np.ascontiguousarray(values[:, :32].T), Q.BF16),
+                    ("blk.0.ssm_alpha.weight", np.ascontiguousarray(values[:, 32:64].T), Q.BF16),
+                    ("blk.0.ssm_dt", np.arange(1, dtype=np.float32), Q.F32)]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rc, log, rows, *_ = pack_one(Path(tmp), separate, True)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual(set(rows), {name for name, _, _ in separate})
+
+        flash_next = [("blk.0.attn_qkv.weight", np.ascontiguousarray(values[:, :96].T), Q.BF16),
+                      ("blk.0.attn_gate.weight", np.ascontiguousarray(values[:, 96:128].T), Q.BF16),
+                      ("blk.0.ssm_beta.weight", np.ascontiguousarray(values[:, :32].T), Q.BF16),
+                      ("blk.0.ssm_alpha.weight", np.ascontiguousarray(values[:, 32:64].T), Q.BF16),
+                      ("blk.0.ssm_dt.bias", np.arange(1, dtype=np.float32), Q.F32)]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rc, log, rows, *_ = pack_one(Path(tmp), flash_next, True)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual(set(rows), {name for name, _, _ in flash_next})
+
     def test_non_finite_is_refused(self):
         for bad in (0x7FC00000, 0x7F800000, 0xFF800000):          # NaN and +-Inf: their low 16 bits are zero too
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
