@@ -422,10 +422,7 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
                 continue
             raw = tensor_bytes(mm, g, t) if raw_override is None else raw_override
             try:
-                # A split output is a byte-exact slice of whole quantization blocks, so it keeps the source
-                # type. Forcing BF16 here makes it unreadable by the native MMVQ path, which is what the
-                # verify window uses for these projections (Flash-Next's attn_qkv is Q8_0 in its pack).
-                forced_bf16 = False
+                forced_bf16 = raw_override is not None and t.type_name not in FLOAT and form_of(name) is None
                 got = convert(name, t.type_name, raw, compat_bf16, forced_bf16)
             except ValueError as e:
                 got = str(e)
