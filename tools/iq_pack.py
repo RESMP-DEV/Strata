@@ -436,11 +436,15 @@ def expert_layout(model: Model, src: pathlib.Path):
     if not exps:
         return "the model has no expert tensors (blk.N.ffn_{gate,up,down}_exps.weight)"
     n_layers = 1 + max(int(n.split(".")[1]) for n in exps)
+    # An in-file MTP block (qwen4exp with nextn_predict_layers > 0) is not a decoder layer: its experts belong
+    # to the drafter, so the native expert table must stop at the trunk or the engine refuses layer n_layers.
+    mtp_blocks = {int(n.split(".")[1]) for n in T if n.startswith("blk.") and ".nextn." in n}
+    trunk = [l for l in range(n_layers) if l not in mtp_blocks]
     n_expert = int(T["blk.0.ffn_gate_inp.weight"].shape[1])   # router rows = experts kept (pruned models ship < 512)
-    if any(int(T["blk.%d.ffn_gate_inp.weight" % l].shape[1]) != n_expert for l in range(n_layers)):
+    if any(int(T["blk.%d.ffn_gate_inp.weight" % l].shape[1]) != n_expert for l in trunk):
         return "the routers disagree on the expert count; a per-layer pruned model cannot be packed"
     layout, lines, offset, n_split = [], [], 0, 0
-    for l in range(n_layers):
+    for l in trunk:
         names = ["blk.%d.ffn_%s_exps.weight" % (l, r) for r in ROLES]
         if any(n not in T for n in names):
             return "layer %d: missing %s" % (l, ", ".join(n for n in names if n not in T))
