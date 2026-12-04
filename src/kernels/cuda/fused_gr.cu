@@ -2575,6 +2575,18 @@ void fused_gr_check() {
     int dev = 0;
     cudaGetDevice(&dev);
     if (dev < 0 || dev >= 64 || g_variant[dev].load() > 0) return;
+    // The split and staged variants are validated for Flash-Next's shape only. At another geometry their
+    // tiling is unproven, and a failed probe leaves an illegal-memory-access error sticky in the context,
+    // which makes every later cudaHostAlloc fail. Fall back to the plain read instead of probing.
+    {
+        const strata::core::ModelGeometry flash_next;
+        const strata::core::ModelGeometry& compiled = strata::core::kCompiledGeometry;
+        if (compiled.n_embd != flash_next.n_embd || compiled.hc != flash_next.hc ||
+            compiled.hc_lr != flash_next.hc_lr) {
+            g_variant[dev].store(kHcPlain);
+            return;
+        }
+    }
     const int want = env_variant();
     if (want == kHcPlain) {
         g_variant[dev].store(kHcPlain);
