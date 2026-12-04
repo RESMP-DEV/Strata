@@ -33,11 +33,17 @@ constexpr int HV = (int) strata::core::kCompiledGeometry.ssm_v_heads;       // 3
 constexpr int C = (int) strata::core::kCompiledGeometry.ssm_conv_channels;  // 8192
 constexpr int FF = (int) strata::core::kCompiledGeometry.n_ff;              // 512
 constexpr int KT = (int) strata::core::kCompiledGeometry.n_expert_used;     // 8
+constexpr int NH = (int) strata::core::kCompiledGeometry.n_head;            // 16
+constexpr int NKV = (int) strata::core::kCompiledGeometry.n_head_kv;        // 2
+constexpr int HDIM = (int) strata::core::kCompiledGeometry.head_dim;        // 256
 #else
 constexpr int N = 2560, HC = 4, D = N * HC, LR = 320;
 constexpr int S = 128, HK = 16, HV = 48, C = 10240;
 constexpr int FF = 640;   // n_ff: the expert's intermediate width
 constexpr int KT = 10;    // n_expert_used: the router's top-k
+constexpr int NH = 24;    // n_head: the query heads
+constexpr int NKV = 2;    // n_head_kv: the key/value heads
+constexpr int HDIM = 256; // head_dim
 #endif
 static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core::kCompiledGeometry.hc &&
                   LR == strata::core::kCompiledGeometry.hc_lr &&
@@ -46,7 +52,10 @@ static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core:
                   HV == strata::core::kCompiledGeometry.ssm_v_heads &&
                   C == strata::core::kCompiledGeometry.ssm_conv_channels &&
                   FF == strata::core::kCompiledGeometry.n_ff &&
-                  KT == strata::core::kCompiledGeometry.n_expert_used,
+                  KT == strata::core::kCompiledGeometry.n_expert_used &&
+                  NH == strata::core::kCompiledGeometry.n_head &&
+                  NKV == strata::core::kCompiledGeometry.n_head_kv &&
+                  HDIM == strata::core::kCompiledGeometry.head_dim,
               "prefill kernels are compiled for core/geometry.hpp");
 static_assert(D == HC * N && C == S * (2 * HK + HV), "the derived widths follow from the compiled geometry");
 
@@ -1958,7 +1967,7 @@ __global__ void __launch_bounds__(GW_NW * 32) gdn_wmma_scan_kernel(float* __rest
         for (int v = 0; v < 8; ++v) state[(size_t) (16 * j + 2 * v + hi) * rs + (size_t) vh * S + col] = s[j][v];
 }
 // The opt-in chunked recurrence on gfx11 (STRATA_GDN_CHUNKED=1): false (nothing launched) on another part.  y, the
-// FP32 scratch of the other kernels (T x 6144 floats), holds T and P (1 KB per chunk and value head: T x 3 KB).
+// FP32 scratch of the other kernels (T x ssm_value_dim floats), holds T and P (1 KB per chunk and value head: T x 3 KB).
 bool gdn_rec_wmma(float* state, const float* h, const float* gate, const float* beta, const float* z, const float* gamma,
                   float eps, float* y, uint16_t* y16, int64_t T, cudaStream_t s, int64_t ld16) {
     if (T < kGdnWmmaMin || ld16 % 8 != 0) return false;   // the rows are stored 16 bytes at a time
@@ -2188,16 +2197,17 @@ __global__ void rope_kernel(float* __restrict__ x, int64_t heads, int64_t dim, i
 }
 __global__ void split_q_kernel(const float* __restrict__ qf, float* __restrict__ q, int64_t T) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= T * 24 * 256) return;
-    const int64_t t = i / (24 * 256), h = (i / 256) % 24, d = i % 256;
-    q[i] = qf[t * 24 * 512 + h * 512 + d];
+    if (i >= T * NH * HDIM) return;
+    const int64_t t = i / (NH * HDIM), h = (i / HDIM) % NH, d = i % HDIM;
+    q[i] = qf[t * NH * 2 * HDIM + h * 2 * HDIM + d];
 }
 __global__ void gate_attn_kernel(const float* __restrict__ a, const float* __restrict__ qf, uint16_t* __restrict__ o16,
                                  int64_t T, int64_t ld16) {
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= T * 24 * 256) return;
-    const int64_t t = i / (24 * 256), h = (i / 256) % 24, d = i % 256;
-    o16[t * ld16 + h * 256 + d] = hf(a[i] * (1.0f / (1.0f + expf(-qf[t * 24 * 512 + h * 512 + 256 + d]))));
+    if (i >= T * NH * HDIM) return;
+    const int64_t t = i / (NH * HDIM), h = (i / HDIM) % NH, d = i % HDIM;
+    o16[t * ld16 + h * HDIM + d] =
+        hf(a[i] * (1.0f / (1.0f + expf(-qf[t * NH * 2 * HDIM + h * 2 * HDIM + HDIM + d]))));
 }
 
 // one block per (token, kv head, 64-value group); 64 threads. KV streaming: the pool page only if the block is
@@ -2210,16 +2220,16 @@ __global__ void kv_append_kernel(const float* __restrict__ K, const float* __res
     const int kvh = blockIdx.y, g = blockIdx.z >> 1;
     const bool is_v = (blockIdx.z & 1) != 0;
     const int d = g * 64 + threadIdx.x;
-    const float x = (is_v ? V : K)[t * 512 + kvh * 256 + d];
+    const float x = (is_v ? V : K)[t * NKV * HDIM + kvh * HDIM + d];
     const int64_t pos = pos0 + t;
     const int64_t page = table[pos / page_size];
     const int64_t row = (page * 2 + kvh) * page_size + pos % page_size;
     const int64_t row_id = ((pos / page_size) * 2 + kvh) * page_size + pos % page_size;
     if (k_pool != nullptr) {
         const uint16_t h = hf(x);
-        if (page >= 0) (is_v ? v_pool : k_pool)[row * 256 + d] = h;
-        if (host.k_pool != nullptr) (is_v ? host.v_pool : host.k_pool)[row_id * 256 + d] = h;
-        if (stage.k_pool != nullptr) (is_v ? stage.v_pool : stage.k_pool)[row_id * 256 + d] = h;
+        if (page >= 0) (is_v ? v_pool : k_pool)[row * HDIM + d] = h;
+        if (host.k_pool != nullptr) (is_v ? host.v_pool : host.k_pool)[row_id * HDIM + d] = h;
+        if (stage.k_pool != nullptr) (is_v ? stage.v_pool : stage.k_pool)[row_id * HDIM + d] = h;
         return;
     }
     float a = fabsf(x);
@@ -2233,15 +2243,15 @@ __global__ void kv_append_kernel(const float* __restrict__ K, const float* __res
     int q = 0;
     if (sf > 0.0f) { q = __float2int_rn(x / sf); q = q < -127 ? -127 : (q > 127 ? 127 : q); }
     if (page >= 0) {
-        (is_v ? v_q : k_q)[row * 256 + d] = (int8_t) q;
+        (is_v ? v_q : k_q)[row * HDIM + d] = (int8_t) q;
         if (threadIdx.x == 0) (is_v ? v_scale : k_scale)[row * 4 + g] = sb;
     }
     if (host.k_q != nullptr) {
-        (is_v ? host.v_q : host.k_q)[row_id * 256 + d] = (int8_t) q;
+        (is_v ? host.v_q : host.k_q)[row_id * HDIM + d] = (int8_t) q;
         if (threadIdx.x == 0) (is_v ? host.v_scale : host.k_scale)[row_id * 4 + g] = sb;
     }
     if (stage.k_q != nullptr) {
-        (is_v ? stage.v_q : stage.k_q)[row_id * 256 + d] = (int8_t) q;
+        (is_v ? stage.v_q : stage.k_q)[row_id * HDIM + d] = (int8_t) q;
         if (threadIdx.x == 0) (is_v ? stage.v_scale : stage.k_scale)[row_id * 4 + g] = sb;
     }
 }
@@ -2972,12 +2982,12 @@ void rope(float* x, int64_t T, int64_t heads, int64_t dim, int64_t ld, int64_t p
     check("rope");
 }
 void split_q(const float* q_full, float* q, int64_t T, void* stream) {
-    split_q_kernel<<<blocks_for(T * 24 * 256), 256, 0, (cudaStream_t) stream>>>(q_full, q, T);
+    split_q_kernel<<<blocks_for(T * NH * HDIM), 256, 0, (cudaStream_t) stream>>>(q_full, q, T);
     check("split_q");
 }
 void gate_attn(const float* attn, const float* q_full, uint16_t* out16, int64_t T, void* stream, int64_t ld16) {
-    gate_attn_kernel<<<blocks_for(T * 24 * 256), 256, 0, (cudaStream_t) stream>>>(attn, q_full, out16, T,
-                                                                                ld16 > 0 ? ld16 : 24 * 256);
+    gate_attn_kernel<<<blocks_for(T * NH * HDIM), 256, 0, (cudaStream_t) stream>>>(attn, q_full, out16, T,
+                                                                                   ld16 > 0 ? ld16 : NH * HDIM);
     check("gate_attn");
 }
 
