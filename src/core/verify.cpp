@@ -401,7 +401,11 @@ bool mapped(size_t bytes, void** h, void** d) {
         return cudaHostGetDevicePointer(d, *h, 0) == cudaSuccess;
     }
 #endif
-    if (cudaHostAlloc(h, bytes, cudaHostAllocMapped | (peer_portable() ? cudaHostAllocPortable : 0)) != cudaSuccess) return false;   // multi-GPU: portable only with a peer - the peer card writes its rows into them
+    if (cudaHostAlloc(h, bytes, cudaHostAllocMapped | (peer_portable() ? cudaHostAllocPortable : 0)) != cudaSuccess) {
+        std::fprintf(stderr, "mapped diag: bytes=%zu portable=%d err=%s\n", bytes, (int) peer_portable(),
+                     cudaGetErrorString(cudaGetLastError()));
+        return false;   // multi-GPU: portable only with a peer - the peer card writes its rows into them
+    }
     std::memset(*h, 0, bytes);
     return cudaHostGetDevicePointer(d, *h, 0) == cudaSuccess;
 }
@@ -730,6 +734,11 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const uint64_t HS = (uint64_t) strata::kernels::NG_HIST * strata::kernels::NG_HC_DIM;
     const uint64_t TS = (uint64_t) (s.idx_block - 1) * ID;
     const int max_in = (int) std::max<uint64_t>(std::max<uint64_t>(N, ZV), NH * HD);
+    std::fprintf(stderr, "staging diag: T=%llu N=%llu K=%llu HC=%llu C=%llu ZV=%llu NH=%llu HD=%llu NKV=%llu IQ=%llu ID=%llu nG=%llu nQ=%llu\n",
+                 (unsigned long long) T, (unsigned long long) N, (unsigned long long) K, (unsigned long long) HC,
+                 (unsigned long long) C, (unsigned long long) ZV, (unsigned long long) NH, (unsigned long long) HD,
+                 (unsigned long long) NKV, (unsigned long long) IQ, (unsigned long long) ID,
+                 (unsigned long long) nG, (unsigned long long) nQ);
 
     // ---- mapped staging
     bool ok = mapped(T * 4, (void**) &h_tok_, (void**) &m_tok_) &&
