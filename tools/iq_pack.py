@@ -475,6 +475,10 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
 
 
 def write_index(out, rows, src, served, n_extra, publish=True):
+    # An in-file MTP block's `nextn.*` tensors belong to the drafter, which the engine only reads with
+    # --mtp. They are shape-only in a native pack, so the loader refuses them; drop them here and let
+    # a future MTP-enabled pack re-add them.
+    rows = [r for r in rows if ".nextn." not in r[0]]
     at = 0
     for r in rows:
         r[5] = str(at)
