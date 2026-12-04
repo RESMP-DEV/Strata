@@ -19,7 +19,7 @@ from gguf import GGUFWriter, GGMLQuantizationType as Q, quants
 import iq_pack
 
 
-def write_gguf(path, tensors, split=None, arch=True):
+def write_gguf(path, tensors, split=None, arch=True, metadata=None):
     """`split` = (no, count, tensors): llama.cpp's gguf-split keys (0-based split.no)."""
     writer = GGUFWriter(path, "qwen4exp")
     if not arch:                                   # a later shard of a split: no model metadata
@@ -28,6 +28,8 @@ def write_gguf(path, tensors, split=None, arch=True):
         writer.add_uint16("split.no", split[0])
         writer.add_uint16("split.count", split[1])
         writer.add_int32("split.tensors.count", split[2])
+    for key, value in (metadata or {}).items():
+        writer.add_uint32(key, value)
     for name, values, kind in tensors:
         writer.add_tensor(name, quants.quantize(values, kind), raw_dtype=kind)
     writer.write_header_to_file()
@@ -230,10 +232,10 @@ def bits(u32):
     return np.array(u32, dtype=np.uint32).view(np.float32)
 
 
-def pack_one(root, tensors, *flags):
+def pack_one(root, tensors, *flags, metadata=None):
     """A one-file model of `tensors` packed into `root` (index only): (rc, printed, rows, dense, conversions)."""
     source = root / "model.gguf"
-    write_gguf(source, tensors)
+    write_gguf(source, tensors, metadata=metadata)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = iq_pack.index_standalone(source, root, iq_pack.Model(source), *flags)
@@ -291,6 +293,33 @@ class ConversionTests(unittest.TestCase):
             self.assertAlmostEqual(r["max_abs_err"], float(np.max(np.abs(back - x.ravel()))))
             self.assertLessEqual(r["max_abs_err"], 2.0 ** -8)
             self.assertIn("--compat-bf16", r["method"])
+
+    def test_fused_hc_down_inject_splits_before_inject(self):
+        values = np.linspace(-1, 1, 96, dtype=np.float32).reshape(3, 32)
+        metadata = {"qwen4exp.hyper_connection.low_rank": 2,
+                    "qwen4exp.hyper_connection.count": 1}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rc, log, rows, dense, conv = pack_one(
+                Path(tmp), [("blk.0.hc_attn_down_inject.weight", values, Q.BF16)], True,
+                metadata=metadata,
+            )
+            self.assertEqual(rc, 0, log)
+            self.assertNotIn("blk.0.hc_attn_down_inject.weight", rows)
+            for name, expected, expected_dim in [
+                ("blk.0.hc_attn_down.weight", values[:2], "2"),
+                ("blk.0.hc_attn_inject.weight", values[2:], "1"),
+            ]:
+                row = rows[name]
+                self.assertEqual((row[2], row[7], row[8]), ("4", "32", expected_dim))
+                want = np.frombuffer(iq_pack.bf16_bytes(expected.ravel().view(np.uint8), "F32"), dtype="<u2")
+                np.testing.assert_array_equal(stored(rows, dense, name, "<u2"), want)
+            self.assertEqual(conv["tensors"], [])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            separate = [("blk.0.hc_attn_down.weight", values[:, :2], Q.BF16),
+                        ("blk.0.hc_attn_inject.weight", values[:, 2:], Q.BF16)]
+            rc, log, rows, *_ = pack_one(Path(tmp), separate, True, metadata=metadata)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual(set(rows), {name for name, _, _ in separate})
 
     def test_non_finite_is_refused(self):
         for bad in (0x7FC00000, 0x7F800000, 0xFF800000):          # NaN and +-Inf: their low 16 bits are zero too

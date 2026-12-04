@@ -12,6 +12,8 @@
 
 #include "strata/prefill/mmq_kq_abi.hpp"
 
+#include "strata/core/geometry.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -48,6 +50,20 @@ void ck(cudaError_t e, const char* what) {
 }
 
 int64_t pad512(int64_t n) { return (n + 511) / 512 * 512; }
+
+// The compiled Q2_0 expert shape shared by gather_strata_q2 and the fused blob offsets.
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+constexpr int Q2_FF = (int) strata::core::kCompiledGeometry.n_ff;
+constexpr int Q2_NEMBD = (int) strata::core::kCompiledGeometry.n_embd;
+#else
+constexpr int Q2_FF = 640;
+constexpr int Q2_NEMBD = 2560;
+#endif
+static_assert(Q2_FF == strata::core::kCompiledGeometry.n_ff && Q2_NEMBD == strata::core::kCompiledGeometry.n_embd,
+              "the Q2_0 MMQ gather is compiled for core/geometry.hpp");
+static_assert(Q2_FF % 64 == 0 && Q2_NEMBD % 64 == 0, "Q2_0 blocking requires 64-weight rows");
+constexpr int Q2_GU_ROWS = 2 * Q2_FF, Q2_D_ROWS = Q2_FF, Q2_GU_KB = Q2_NEMBD / 64, Q2_D_KB = Q2_FF / 64;
+constexpr int64_t Q2_GU_BLOCKS = (int64_t) Q2_GU_ROWS * Q2_GU_KB, Q2_D_BLOCKS = (int64_t) Q2_D_ROWS * Q2_D_KB;
 
 // ... plus, in the same launch, the expert's 16-byte NVFP4 tail (tail -> tail_dst) and the zeroed MMQ tails after
 // the group's last slot (nz uint4 after ab_dst's and c_dst's copies): one launch per expert instead of a kernel,
@@ -93,26 +109,27 @@ __global__ void copy1_kernel(const uint8_t* __restrict__ a, int64_t na, const ui
     else if (i < na + nb + nc) c_dst[i - na - nb] = c[i - na - nb];
 }
 
-// Strata blob: gate/up codes [1280][640 B], down codes [2560][160 B], gate/up scales [1280][40] f16, down scales
-// [2560][10] f16 (the layout of prefill/kernels.cu's blob_dequant_kernel).  A GGUF Q2_0 block is {f16 d; 16 code
-// bytes} with the same 2-bit codes in the same order, so a block is a scale and a 16-byte run of codes.
+// Strata blob: gate/up codes and scales for 2 * n_ff interleaved rows, then down codes and scales for n_ff rows
+// (the layout of prefill/kernels.cu's blob_dequant_kernel).  A GGUF Q2_0 block is {f16 d; 16 code bytes} with the
+// same 2-bit codes in the same order, so a block is a scale and a 16-byte run of codes.
 __global__ void strata_q2_kernel(const uint8_t* __restrict__ blob, uint16_t* __restrict__ gu, uint16_t* __restrict__ dn) {
-    constexpr size_t O_D_CODES = (size_t) 1280 * 640, O_GU_SC = O_D_CODES + (size_t) 2560 * 160,
-                     O_D_SC = O_GU_SC + (size_t) 1280 * 40 * 2;
+    constexpr size_t O_D_CODES = (size_t) Q2_GU_ROWS * (Q2_NEMBD / 4),
+                     O_GU_SC = O_D_CODES + (size_t) Q2_D_ROWS * (Q2_FF / 4),
+                     O_D_SC = O_GU_SC + (size_t) Q2_GU_ROWS * Q2_GU_KB * 2;
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;   // one GGUF block
-    const int64_t n_gu = 1280LL * 40, n_d = 2560LL * 10;
+    const int64_t n_gu = Q2_GU_BLOCKS, n_d = Q2_D_BLOCKS;
     const uint8_t* codes;
     const uint16_t* scale;
     uint16_t* out;
     if (i < n_gu) {
-        const int64_t row = i / 40, b = i % 40;
-        codes = blob + row * 640 + b * 16;
-        scale = (const uint16_t*) (blob + O_GU_SC) + row * 40 + b;
+        const int64_t row = i / Q2_GU_KB, b = i % Q2_GU_KB;
+        codes = blob + row * (Q2_NEMBD / 4) + b * 16;
+        scale = (const uint16_t*) (blob + O_GU_SC) + row * Q2_GU_KB + b;
         out = gu + i * 9;
     } else if (i < n_gu + n_d) {
-        const int64_t j = i - n_gu, row = j / 10, b = j % 10;
-        codes = blob + O_D_CODES + row * 160 + b * 16;
-        scale = (const uint16_t*) (blob + O_D_SC) + row * 10 + b;
+        const int64_t j = i - n_gu, row = j / Q2_D_KB, b = j % Q2_D_KB;
+        codes = blob + O_D_CODES + row * (Q2_FF / 4) + b * 16;
+        scale = (const uint16_t*) (blob + O_D_SC) + row * Q2_D_KB + b;
         out = dn + j * 9;
     } else {
         return;
@@ -624,7 +641,7 @@ bool gather_native_group(const GatherGroup& g, size_t up_off, size_t gu_half_byt
 }
 
 void gather_strata_q2(const uint8_t* blob, void* gu_dst, void* d_dst, void* stream) {
-    strata_q2_kernel<<<blocks(1280LL * 40 + 2560LL * 10), 256, 0, (cudaStream_t) stream>>>(blob, (uint16_t*) gu_dst,
+    strata_q2_kernel<<<blocks(Q2_GU_BLOCKS + Q2_D_BLOCKS), 256, 0, (cudaStream_t) stream>>>(blob, (uint16_t*) gu_dst,
                                                                                          (uint16_t*) d_dst);
     ck(cudaGetLastError(), "gather_strata_q2");
 }

@@ -223,6 +223,44 @@ def is_expert(name: str) -> bool:
     return name.startswith("blk.") and name.endswith(("_exps.weight",))
 
 
+HC_FUSED = re.compile(r"^blk\.(\d+)\.hc_(attn|ffn)_down_inject\.weight$")
+
+
+def split_hc_fused(metadata, name, g, t, mm, p):
+    """A fused down+inject tensor as the two engine tensors: down first, then inject.
+
+    GGUF stores [ne0, ne1] with ne0 fastest.  The source stores [hc_dim, hc_lr + hc]; splitting along
+    ne1 therefore preserves each row and puts the low-rank down matrix before the inject matrix.  Both
+    segment lengths are whole quantization blocks, checked before the pack is rewritten.
+    """
+    match = HC_FUSED.match(name)
+    if match is None:
+        return [(name, g, t, mm, p, t.shape[0], t.shape[1] if len(t.shape) > 1 else 0, None)], None
+    if len(t.shape) != 2:
+        return [], f"{name} has {len(t.shape)} dimensions; the fused hyper-connection tensor has two"
+    rank = metadata.get("qwen4exp.hyper_connection.low_rank")
+    hc = metadata.get("qwen4exp.hyper_connection.count")
+    if not isinstance(rank, int) or not isinstance(hc, int):
+        return [], f"{name}: missing hyper_connection.low_rank / hyper_connection.count"
+    ne0, ne1 = int(t.shape[0]), int(t.shape[1])
+    if ne1 != rank + hc:
+        return [], f"{name} is [{ne0}, {ne1}], but low_rank {rank} + count {hc} is {rank + hc}"
+    geometry = G.BLOCK_GEOMETRY.get(t.type_name)
+    if geometry is None:
+        return [], f"{name}: unsupported encoding {t.type_name}"
+    block_elems, block_bytes = geometry
+    down_elements, inject_elements = ne0 * rank, ne0 * hc
+    if down_elements % block_elems or inject_elements % block_elems:
+        return [], f"{name}: the {rank}/{hc} split does not align with {t.type_name}'s {block_elems}-element blocks"
+    down_bytes = down_elements // block_elems * block_bytes
+    raw = tensor_bytes(mm, g, t)
+    branch = match.group(2)
+    return [
+        (f"blk.{match.group(1)}.hc_{branch}_down.weight", g, t, mm, p, ne0, rank, raw[:down_bytes]),
+        (f"blk.{match.group(1)}.hc_{branch}_inject.weight", g, t, mm, p, ne0, hc, raw[down_bytes:]),
+    ], None
+
+
 def convert(name: str, type_name: str, raw: np.ndarray, compat_bf16: bool):
     """The pack form of one tensor the engine reads from dense.bin: (kind, stored bytes, destination bytes,
     record or None), or an error string.  `record` describes a conversion for conversions.json."""
@@ -283,12 +321,17 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
             return 1
         # quantized: served from the GGUF unless the engine reads it from the pack (FORM), which takes
         # --compat-bf16 to dequantize - except the native PLE key encodings
-        form = form_of(name)
-        native = t.type_name not in FLOAT and (form is None or (
-            name == "blk.1.ple_key.weight" and t.type_name in NATIVE_PLE_KEY))
-        if t.type_name not in FLOAT and not native and not compat_bf16:
-            problems.append(f"{name} is {t.type_name}, but the engine requires {form}; use --compat-bf16")
-        todo.append((name, g, t, mm, p, native))
+        entries, error = split_hc_fused(model.files[0].metadata, name, g, t, mm, p)
+        if error is not None:
+            problems.append(error)
+            continue
+        for entry_name, _, _, _, _, ne0, ne1, raw in entries:
+            form = form_of(entry_name)
+            native = raw is None and t.type_name not in FLOAT and (form is None or (
+                entry_name == "blk.1.ple_key.weight" and t.type_name in NATIVE_PLE_KEY))
+            if raw is None and t.type_name not in FLOAT and not native and not compat_bf16:
+                problems.append(f"{entry_name} is {t.type_name}, but the engine requires {form}; use --compat-bf16")
+            todo.append((entry_name, g, t, mm, p, native, ne0, ne1, raw))
     # refused before anything is written: the previous pack stays as it was
     if problems:
         for m in problems[:8]:
@@ -300,14 +343,12 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
     served = 0
     converted, records = [], []
     with open(out / "dense.bin.tmp", "wb") as fo:
-        for name, g, t, mm, p, native in todo:
-            ne0 = int(t.shape[0])
-            ne1 = int(t.shape[1]) if len(t.shape) > 1 else 0
+        for name, g, t, mm, p, native, ne0, ne1, raw_override in todo:
             if native:
                 served += 1
-                rows.append([t.name, "0", "0", "0", "0", "0", "0", str(ne0), str(ne1), "8", "0", "32"] + ["0"] * 7)
+                rows.append([name, "0", "0", "0", "0", "0", "0", str(ne0), str(ne1), "8", "0", "32"] + ["0"] * 7)
                 continue
-            raw = tensor_bytes(mm, g, t)
+            raw = tensor_bytes(mm, g, t) if raw_override is None else raw_override
             try:
                 got = convert(name, t.type_name, raw, compat_bf16)
             except ValueError as e:
@@ -324,7 +365,7 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False) -> int:
                 records.append(rec)
                 if "--compat-bf16" in rec["method"]:          # the rounding the flag allowed
                     converted.append({"name": name, "source_type": t.type_name, "bytes": len(data)})
-            rows.append([t.name, "0", kind, str(at), str(len(data)), "0", str(dst_bytes), str(ne0), str(ne1),
+            rows.append([name, "0", kind, str(at), str(len(data)), "0", str(dst_bytes), str(ne0), str(ne1),
                          "0", "0", "1"] + ["0"] * 7)
             fo.write(data)
             pad = (-len(data)) % ALIGN
