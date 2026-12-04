@@ -99,6 +99,19 @@ class Main(unittest.TestCase):
             self.run_main([str(trace), "--base", str(base), "--n-expert", str(NE), "--out", str(out)])
             self.assertEqual(MP.read_profile(str(out), NE), full_base())
 
+    def test_qwen4_35b_round_trip_and_default_layout(self):
+        with tempfile.TemporaryDirectory() as d:
+            qwen_profile = Path(d) / "qwen4-35b.bin"
+            ranked = [(layer, expert) for expert in range(256) for layer in range(40)]
+            MP.write_profile(str(qwen_profile), ranked, 256, 40)
+            self.assertEqual(MP.read_profile(str(qwen_profile), 256, 40), ranked)
+
+            default_profile = Path(d) / "default.bin"
+            default_ranked = MP.rank_profile([], defaultdict(int), 512)[0]
+            MP.write_profile(str(default_profile), default_ranked, 512)
+            self.assertEqual(MP.read_profile(str(default_profile), 512), default_ranked)
+            self.assertEqual(default_ranked[:2], [(0, 0), (1, 0)])
+
 
 if __name__ == "__main__":
     unittest.main()

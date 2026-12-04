@@ -696,6 +696,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         err = "verify: " + why + " (the verify window reproduces the default native decode path)";
         return false;
     }
+    std::fprintf(stderr, "verify diag: n_embd=%lld hc=%lld hc_lr=%lld ss.k=%lld ssm_state=%lld d_conv=%lld fused_gr_supported=%d\n",
+                 (long long) g.n_embd, (long long) g.hc, (long long) g.hc_lr, (long long) ss.k,
+                 (long long) g.ssm_state_size, (long long) g.ssm_d_conv,
+                 (int) strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr));
     if (!strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != 10 || g.ssm_state_size != 128 ||
         g.ssm_d_conv != 4) {
         err = "verify: geometry differs from the artifact's";
