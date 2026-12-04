@@ -1,4 +1,5 @@
 // src/prefill/prefill.cpp - see include/strata/prefill/prefill.hpp.
+#include "strata/core/geometry.hpp"
 #include "strata/kernels/fused_gr.hpp"
 #include "strata/prefill/prefill.hpp"
 #include <atomic>
@@ -126,8 +127,33 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr float EPS = 1e-6f;
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+// Qwen4-35B-A3B: read the compiled shape from core/geometry.hpp rather than restating it, so a third geometry is
+// one struct there and not a second set of literals here.
+constexpr int64_t N = strata::core::kCompiledGeometry.n_embd;             // 2048
+constexpr int64_t HC = strata::core::kCompiledGeometry.hc;                // 4
+constexpr int64_t D = N * HC;                                             // 8192
+constexpr int64_t LR = strata::core::kCompiledGeometry.hc_lr;             // 256
+constexpr int64_t K = strata::core::kCompiledGeometry.n_expert_used;      // 8
+constexpr int64_t NE = strata::core::kCompiledGeometry.n_expert;          // 256
+constexpr int64_t C = strata::core::kCompiledGeometry.ssm_conv_channels;  // 8192
+constexpr int64_t ZV = strata::core::kCompiledGeometry.ssm_value_dim;     // 4096
+constexpr int64_t HV = strata::core::kCompiledGeometry.ssm_v_heads;       // 32
+constexpr int64_t FF = strata::core::kCompiledGeometry.n_ff;              // 512
+#else
 constexpr int64_t N = 2560, HC = 4, D = N * HC, LR = 320, K = 10, NE = 512;
 constexpr int64_t C = 10240, ZV = 6144, HV = 48;
+constexpr int64_t FF = 640;   // n_ff: the expert's intermediate width
+#endif
+static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core::kCompiledGeometry.hc &&
+                  LR == strata::core::kCompiledGeometry.hc_lr && K == strata::core::kCompiledGeometry.n_expert_used &&
+                  NE == strata::core::kCompiledGeometry.n_expert &&
+                  C == strata::core::kCompiledGeometry.ssm_conv_channels &&
+                  ZV == strata::core::kCompiledGeometry.ssm_value_dim &&
+                  HV == strata::core::kCompiledGeometry.ssm_v_heads && FF == strata::core::kCompiledGeometry.n_ff,
+              "prefill is compiled for core/geometry.hpp");
+static_assert(D == HC * N && ZV == HV * strata::core::kCompiledGeometry.ssm_state_size,
+              "prefill's derived widths follow from the compiled geometry");
 // plan v0.3 P6: staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) strata::kernels::cpu::expert_layout().max_blob; }
 constexpr int STAGE = 8;           // host->device expert staging ring (chunks below stream_all_min())
@@ -1509,7 +1535,7 @@ bool Prefill::carve(size_t T, void* alloc) {
         }
         if (base == nullptr) ok = false;
     }
-    for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(1280 * 2560, ok); m.dq_d[i] = o.take<uint16_t>(2560 * 640, ok); }
+    for (int i = 0; i < DQ; ++i) { m.dq_gu[i] = o.take<uint16_t>(2 * FF * N, ok); m.dq_d[i] = o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         m.ids_identity = o.take<int32_t>(T * K, ok);
@@ -2216,7 +2242,7 @@ uint64_t Prefill::bytes_needed_impl(const core::ModelGeometry& g, const core::Se
     const int64_t max_blocks = ss.qsa_states[ss.qsa_primary()].max_cells / s.idx_block + 2;
     o.take<uint8_t>((size_t) std::max({gdn_set_bytes(T), qsa_set_bytes(T, cap, max_blocks, 256, 32, s),
                                        moe_set_bytes(T, g.n_expert, fused_layout(T, src))}), ok);
-    for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(1280 * 2560, ok); o.take<uint16_t>(2560 * 640, ok); }
+    for (int i = 0; i < DQ; ++i) { o.take<uint16_t>(2 * FF * N, ok); o.take<uint16_t>(N * FF, ok); }
     if (mmq_plan().any) {
         const MmqPlan& mp = mmq_plan();
         o.take<int32_t>(T * K, ok);

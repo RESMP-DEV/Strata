@@ -33,6 +33,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include "strata/core/geometry.hpp"
 #include "strata/prefill/moe_fused.hpp"
 
 #if defined(__HIPCC__) && (defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || \
@@ -47,8 +48,17 @@ namespace strata::prefill::fused::f16 {
 constexpr int AB = 80;           // activation / H bytes per 64 values: 64 codes, {d0, d1}, {sum0, sum1}
 constexpr int THREADS = 256;
 constexpr int ROWS = 128;        // weight rows per work item
-constexpr int GU_NFB = 640 / 64, D_NFB = 2560 / ROWS;   // work items per tile: 64 features, 128 output rows
-constexpr int GU_ACT_LD = 2560 / 64 * AB, H_LD = 640 / 64 * AB;   // bytes per activation / H row
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+constexpr int NFF = (int) strata::core::kCompiledGeometry.n_ff;      // 512: the expert's intermediate width
+constexpr int NEMBD = (int) strata::core::kCompiledGeometry.n_embd;  // 2048
+#else
+constexpr int NFF = 640;
+constexpr int NEMBD = 2560;
+#endif
+static_assert(NFF == strata::core::kCompiledGeometry.n_ff && NEMBD == strata::core::kCompiledGeometry.n_embd,
+              "the F16 fused expert kernels are compiled for core/geometry.hpp");
+constexpr int GU_NFB = NFF / 64, D_NFB = NEMBD / ROWS;   // work items per tile: 64 features, 128 output rows
+constexpr int GU_ACT_LD = NEMBD / 64 * AB, H_LD = NFF / 64 * AB;   // bytes per activation / H row
 
 /// STRATA_PF_F16=1 (on top of STRATA_PF_FUSED=1): the covered formats take the F16 kernels on gfx11.
 inline bool requested() {
@@ -225,7 +235,7 @@ __device__ __forceinline__ void gu_epilogue(const v8f (&acc)[BN / 16], uint8_t* 
 }
 
 /// Down epilogue (`lds` at least D_EPI_BYTES, free): each wave's 16 x 16 tile through LDS ([token][row]), then 16
-/// consecutive FP32 rows per routed row into dm [routed row][2560].
+/// consecutive FP32 rows per routed row into dm [routed row][n_embd].
 template <int BN>
 __device__ __forceinline__ void down_epilogue(const v8f (&acc)[BN / 16], uint8_t* lds, int tid, int live_tiles, int nrows, int row0,
                                               int fb, float* __restrict__ dm) {
@@ -241,7 +251,7 @@ __device__ __forceinline__ void down_epilogue(const v8f (&acc)[BN / 16], uint8_t
 #pragma unroll
         for (int q = 0; q < 8; ++q) {
             const int flat = q * 32 + lane, t = j * 16 + (flat >> 4);
-            if (t < nrows) dm[(size_t) (row0 + t) * 2560 + r0 + (flat & 15)] = tile[flat];
+            if (t < nrows) dm[(size_t) (row0 + t) * NEMBD + r0 + (flat & 15)] = tile[flat];
         }
         __builtin_amdgcn_wave_barrier();
     }

@@ -1,5 +1,6 @@
 // src/core/verify.cpp - see include/strata/core/verify.hpp.
 #include "strata/core/batch_rows.hpp"
+#include "strata/core/geometry.hpp"
 #include "strata/core/sm75_series.hpp"
 #include "strata/core/sm120_series.hpp"
 #include "strata/kernels/gfx_arch.hpp"
@@ -1861,6 +1862,26 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // move into the combine, gate + up share one launch (all bitwise; resident combine path, 2-8 rows only)
         const WeightRef* w_sgi = lfuse_on(n) && g_lfuse_gate() ? v.get("ffn_gate_inp_shexp.weight") : nullptr;
         bool sg_ready = false;
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+        // Qwen4-35B-A3B routes 256 x 8: `native_router_topk` takes (experts, k) and dispatches to `route_topk<256, 8>`,
+        // whereas `native_router_top10_multi` is pinned to 512 x 10 buffers.  The window's two projections are
+        // unchanged; only the top-k launch follows the compiled geometry.
+        static_assert((strata::core::kCompiledGeometry.n_expert == 512 && strata::core::kCompiledGeometry.n_expert_used == 10) ||
+                          (strata::core::kCompiledGeometry.n_expert == 256 && strata::core::kCompiledGeometry.n_expert_used == 8),
+                      "the native router covers 512 x 10 and 256 x 8 only");
+        if (dec_batch && n > 1 && w_router != nullptr && native_router_enabled() &&
+            native_router_topk_supported((int) NE, (int) K)) {
+            try {
+                if (w_sgi != nullptr)
+                    sg_ready = bf16_gemv_fp32_mmvf_multi_aux(mixed_ + tb * N, N, (const uint16_t*) w_router->data,
+                                                             logits_ + tb * NE, NE, N, NE, n,
+                                                             (const uint16_t*) w_sgi->data, sh_g_ + tb, 1, cs);
+                if (!sg_ready)
+                bf16_gemv_fp32_mmvf_multi(mixed_ + tb * N, N, (const uint16_t*) w_router->data, logits_ + tb * NE, NE, N,
+                                          NE, n, cs);
+                native_router_topk(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, (int) NE, (int) K, n, cs);
+            } catch (const std::exception& e) { err = "verify router: " + std::string(e.what()); return false; }
+#else
         if (dec_batch && n > 1 && w_router != nullptr && native_router_enabled() && NE == 512 && K == 10) {
             try {
                 if (w_sgi != nullptr)
@@ -1872,6 +1893,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                           NE, n, cs);
                 native_router_top10_multi(logits_ + tb * NE, ids_ + tb * K, w_ + tb * K, n, cs);
             } catch (const std::exception& e) { err = "verify router: " + std::string(e.what()); return false; }
+#endif
 #if defined(STRATA_HIP_GFX906)
         } else if (dec_batch) {
             // gfx906: the Coder's 256-expert router (the native router is 512 x 10 only) for the whole window in one
