@@ -685,7 +685,11 @@ inline std::string read_geometry(const GgufFile& f, core::ModelGeometry& g) {
 #if defined(STRATA_GEOMETRY_QWEN4_35B)
     // Qwen4-35B-A3B counts its in-file MTP block in block_count (41), so the trunk is 40 layers and the block is
     // n_mtp_layers.  Flash-Next's block_count is the trunk alone, which is why the subtraction is guarded.
-    if (!read_int("nextn_predict_layers", g.n_mtp_layers, false)) return err;
+    // A local, not g.n_mtp_layers: read_int with required=false leaves the destination untouched when the key is
+    // absent, so a trunk-view file would inherit the compiled value and read as 39 layers. Upstream uses a local.
+    int64_t n_mtp = 0;
+    if (!read_int("nextn_predict_layers", n_mtp, false)) return err;
+    g.n_mtp_layers = n_mtp;
     if (g.n_mtp_layers > 0) {
         if (g.n_mtp_layers >= g.n_layers)
             return p + "nextn_predict_layers = " + std::to_string(g.n_mtp_layers) +
