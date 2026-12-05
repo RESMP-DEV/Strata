@@ -479,10 +479,11 @@ __global__ void __launch_bounds__(THREADS, 4) gr_up75_kernel(GrMulti m) {
             const int r = 4 * bt + i, c = r >> 1, dd = warp + WARPS * (r & 1), row = c * N + d0 + dd;
             wa[i] = __ldg(reinterpret_cast<const uint4*>(m.a[0].w_up + (size_t) row * LR) + lane);
         }
-        {
+        if constexpr (LR / 8 > 32) {
             const int r = 4 * bt + ti, c = r >> 1, dd = warp + WARPS * (r & 1), row = c * N + d0 + dd;
             wt = __ldg(reinterpret_cast<const uint4*>(m.a[0].w_up + (size_t) row * LR) + 32 + tj);
-        }
+        } else
+            wt = make_uint4(0, 0, 0, 0);
         if (bt == 0) {
             for (int i = t; i < T * LR; i += THREADS) lo[i / LR][i % LR] = m.a[i / LR].lo[i % LR];
             __syncthreads();
@@ -490,8 +491,11 @@ __global__ void __launch_bounds__(THREADS, 4) gr_up75_kernel(GrMulti m) {
 #pragma unroll 1
         for (int k = 0; k < T; ++k) {
             const float4* la = reinterpret_cast<const float4*>(lo[k] + lane * 8);
-            const float4* lb = reinterpret_cast<const float4*>(lo[k] + (32 + tj) * 8);
-            const float tb = dot8u(unpack8(wt), lb[0], lb[1]);
+            float tb = 0.0f;
+            if constexpr (LR / 8 > 32) {
+                const float4* lb = reinterpret_cast<const float4*>(lo[k] + (32 + tj) * 8);
+                tb = dot8u(unpack8(wt), lb[0], lb[1]);
+            }
             const float4 x0 = la[0], x1 = la[1];
             float p[4];
 #pragma unroll
@@ -1504,7 +1508,8 @@ __global__ void __launch_bounds__(THREADS) gr_up_fast_kernel(GrMulti m) {
         const uint4* w4 = reinterpret_cast<const uint4*>(m.a[0].w_up + (size_t) i * LR);
 #pragma unroll
         for (int q = 0; q < 4; ++q) w[p][q] = __ldg(w4 + j + 8 * q);
-        w[p][4] = __ldg(w4 + 32 + j);
+        if constexpr (LR / 8 > 32) w[p][4] = __ldg(w4 + 32 + j);
+        else w[p][4] = make_uint4(0, 0, 0, 0);
         if (j < T) {
             const FusedGrArgs& a = m.a[j];
             rv[p] = a.R[i];
@@ -1523,7 +1528,8 @@ __global__ void __launch_bounds__(THREADS) gr_up_fast_kernel(GrMulti m) {
         for (int k = 0; k < kFusedGrMaxT; ++k) {
             if (k >= T) break;
             const float* l = lo[k];
-            const float p0 = dot8(w[p][0], l + j * 8) + dot8(w[p][4], l + (32 + j) * 8);   // old lane j
+            float p0 = dot8(w[p][0], l + j * 8);   // old lane j
+            if constexpr (LR / 8 > 32) p0 += dot8(w[p][4], l + (32 + j) * 8);
             const float p1 = dot8(w[p][1], l + (j + 8) * 8);                               // old lane j + 8
             const float p2 = dot8(w[p][2], l + (j + 16) * 8);                              // old lane j + 16
             const float p3 = dot8(w[p][3], l + (j + 24) * 8);                              // old lane j + 24
