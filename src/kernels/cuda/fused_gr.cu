@@ -2234,6 +2234,8 @@ void fused_gr_set_fast(int on) { g_gr_fast = on; }
 
 bool fused_gr_read_multi(const FusedGrArgs* a, int n_tok, float* xn_scratch, void* stream, unsigned long long* stamp_buf,
                          int stamp_i0) {
+    if (n_tok >= 6 && std::getenv("STRATA_DEBUG_GR_N") != nullptr)
+        std::fprintf(stderr, "fused_gr_read_multi: n_tok=%d\n", n_tok);
     if (n_tok < 1 || n_tok > kFusedGrMaxT || xn_scratch == nullptr) {
         std::fprintf(stderr, "fused_gr_read_multi: invalid arguments\n");
         std::exit(1);
