@@ -1332,6 +1332,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             wi[h] = need(v, (std::string(pfx[h]) + "inject.weight").c_str(), err);
             if (!wn[h] || !wd[h] || !wu[h] || !wi[h]) return false;
         }
+        if (l < 6 && std::getenv("STRATA_DEBUG_W") != nullptr) {
+            const float* np = (const float*) wn[1]->data;
+            const uint16_t* up = (const uint16_t*) wu[1]->data;
+            std::fprintf(stderr,
+                         "hcw l=%lld norm0=%.6g norm_last=%.6g up0=%04x up_last=%04x ne0=%lld ne1=%lld\n",
+                         (long long) l, (double) np[0], (double) np[8191], (unsigned) up[0],
+                         (unsigned) up[(size_t) wu[1]->ne0 * (size_t) wu[1]->ne1 - 1], (long long) wu[1]->ne0,
+                         (long long) wu[1]->ne1);
+        }
         // the previous layer's FFN write, folded into this layer's first read (a control vector after it has
         // already applied it)
         bool pending = l > 0 && !cvec().covers(l - 1);
