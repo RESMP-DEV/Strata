@@ -1455,14 +1455,6 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             if (l == 4 && std::getenv("STRATA_DEBUG_GR_N") != nullptr)
                 std::fprintf(stderr, "gr_read_group: l=%lld half=%d T=%d tb=%d te=%d n=%d\n", (long long) l, half, T,
                              tb, te, n);
-            // T >= 6: the multi-token read's up kernel produces a non-finite mixed_ at this geometry while every
-            // input and workspace is finite; the per-token read computes the same values, so use it until the
-            // six-token up kernel is fixed.  QFUSE and the Q8-weight reads keep the multi-token path.
-            if (n >= 6 && qcnt_ == nullptr && fa[0].q8_down == nullptr && fa[0].q8_up == nullptr &&
-                std::getenv("STRATA_GR_NO_FALLBACK") == nullptr) {
-                for (int t = 0; t < n; ++t) strata::kernels::fused_gr_read(fa[t], cs);
-                return false;
-            }
             if (strata::kernels::fused_gr_read_persist(fa, n, cs)) return false;   // STRATA_HC_PERSIST=1; q8_mixed is never set there
             return fused_gr_read_multi(fa, n, xn_ + (size_t) tb * HC * N, cs, (prof_on_ && grp == 0) ? prof_ : nullptr,
                                 (int) (l * kProfPer + (half == 0 ? 27 : 30)));
