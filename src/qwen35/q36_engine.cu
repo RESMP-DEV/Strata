@@ -17,6 +17,7 @@
 // Modes: --serve (serve/server.py's engine protocol: READY / GEN / T / DONE / STOP / PP), --tokens IDS [--n N]
 // [--force IDS] [--dump-full-logits F] (tools/qwen35/kl.py's reference interface), --bench-pp N / --bench-tg N.
 #include "strata/artifact/gguf_reader.hpp"
+#include "strata/core/entropy.hpp"
 #include "strata/core/family_layout.hpp"
 #include "strata/kernels/fused_gdn.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -3052,6 +3053,27 @@ int sample(std::vector<float>& lg, const Sampling& s, const std::vector<int32_t>
     return idx[keep - 1];
 }
 
+/// STRATA_ENTROPY=<file>: one line per token the host sampler produced, with the model's own uncertainty at that
+/// token: the Shannon entropy of the raw logits row in bits, its normalized form (H / log2(V), V the row's length),
+/// the effective branching factor 2^H and the probability of the most likely token.  The row is the one the sampler
+/// sees before the penalties, the temperature and the top-k / top-p / min-p cut, so the numbers measure the model's
+/// distribution and not the sampling policy's.  The line is
+///     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
+/// with the position the context cell of the token the row produced.  Off unless the environment names a file.
+void entropy_trace(int64_t pos, const std::vector<float>& lg) {
+    static std::FILE* out = [] {
+        const char* p = std::getenv("STRATA_ENTROPY");
+        if (p == nullptr) return (std::FILE*) nullptr;
+        std::FILE* f = std::fopen(p, "ab");
+        if (f == nullptr) std::fprintf(stderr, "strata-q36: cannot open the entropy trace %s\n", p);
+        return f;
+    }();
+    if (out == nullptr) return;
+    const strata::core::EntropyStats s = strata::core::entropy_stats(lg.data(), lg.size());
+    std::fprintf(out, "%lld\t%.6f\t%.6f\t%.6f\t%.9f\n", (long long) pos, s.h_bits, s.h_norm, s.branching, s.p_top1);
+    std::fflush(out);
+}
+
 std::vector<int32_t> parse_ids(const char* s) {
     std::vector<int32_t> v;
     while (*s) {
@@ -3270,6 +3292,7 @@ struct Serve {
             int y0 = E.rows_pick[r0];
             if (sl.smp.needs_logits()) {
                 E.host_logits_row(r0, lg);
+                entropy_trace(ss.pos + 1, lg);   // the row's own distribution, before the penalties and the temperature
                 y0 = sample(lg, sl.smp, sl.hist, sl.rng);
             }
             bool two = n == 2 && y0 == sl.draft && !is_eos(y0) && !sl.stop && sl.produced + 2 <= sl.max_new &&
@@ -3376,6 +3399,7 @@ struct Serve {
             int y;
             if (sl.smp.needs_logits()) {
                 E.host_logits_row((int) r, lg);
+                entropy_trace(ss.pos, lg);   // the row's own distribution, before the penalties and the temperature
                 y = sample(lg, sl.smp, sl.hist, sl.rng);
             } else {
                 y = E.rows_pick[r];
@@ -3588,6 +3612,7 @@ struct Serve {
         if (adm) {
             if (smp.needs_logits()) {
                 E.host_logits(lg);
+                entropy_trace(E.pos, lg);   // the last row's own distribution, before the penalties and the temperature
                 nx = sample(lg, smp, hist, rng);
             }
             std::printf("T %d\n", nx);
@@ -3622,6 +3647,7 @@ struct Serve {
         for (;;) {
             if (smp.needs_logits()) {
                 E.host_logits(lg);
+                entropy_trace(E.pos, lg);   // the last row's own distribution, before the penalties and the temperature
                 nx = sample(lg, smp, hist, rng);
             }
             auto emit = [&](int t) {   // false: the answer ends here
