@@ -1321,10 +1321,29 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // the prompt path reads it (prefill's native_proj) and the way this file reads the canonical head
         // below: the resident BF16 bytes through the BF16 GEMV, not a quantized-block MMVQ.  A weight served
         // natively never reaches this arm - its blocks are what the MMVQ kernels read.
+        //
+        // THE GEMV READS w[o*n_in + i] FOR o < n_out, SO ITS n_out IS THE WEIGHT'S ROW COUNT AND ITS n_in IS
+        // THE WEIGHT'S CONTIGUOUS LENGTH (bf16_gemv.hpp: "shape [n_in, n_out] with ne0 = n_in CONTIGUOUS ...
+        // it is what WeightRef::ne0/ne1 already report").  The prompt path sizes its BF16 GEMM the same way
+        // (prefill.cpp's bf16_proj: n_out = w->ne1, n_in = w->ne0).  So the widths here are the WEIGHT's:
+        // reading a weight narrower than the expectation at the expectation's width runs past the tensor.
+        // The 35B pack's attn_gate holds 3072 columns where the GDN gate needs 4096, and that 4 MiB overread
+        // is the illegal memory access the window died on.  A weight that cannot supply the columns the
+        // caller asked for is refused by name, never read past.
         auto mm_bf16 = [&](const WeightRef* w, float* out, int n_in, int n_out, const float* x, int64_t ldx,
                            cudaStream_t ns) -> bool {
             if (w->kind != core::WeightKind::Bf16InF32 || w->data == nullptr) {
                 err = "verify: a projection has neither native GGUF blocks nor a resident BF16 tensor";
+                return false;
+            }
+            if (w->ne0 != (int64_t) n_in) {
+                err = "verify: the BF16 projection reads " + std::to_string(w->ne0) + " columns, not " +
+                      std::to_string(n_in);
+                return false;
+            }
+            if (w->ne1 < (int64_t) n_out) {
+                err = "verify: the BF16 projection holds " + std::to_string(w->ne1) + " columns, not " +
+                      std::to_string(n_out);
                 return false;
             }
             bf16_gemv_fp32_mmvf_multi(x, ldx, (const uint16_t*) w->data, out, n_out, n_in, n_out, n, ns);
@@ -1358,6 +1377,31 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!native_of(wqkv, v.name("attn_qkv.weight"), err) || !native_of(wg, v.name("attn_gate.weight"), err) ||
                     !native_of(wout, v.name("ssm_out.weight"), err))
                     return false;
+                // THE GDN GATE, ZV columns, from the pack's attn_gate slice.  A pack that splits the fused
+                // attn_qkv_gate LATER than this layer's own qkv width leaves the gate's FIRST columns in the
+                // tail of the attn_qkv slice: the fused tensor is [qkv(C) | gate(ZV)] and the two pack slices
+                // tile it, so the gate is the qkv slice's tail followed by attn_gate's rows.  The 35B pack
+                // splits at the ATTENTION layers' Q/K/V widths (8192 + 512 + 512 = 9216) where this layer's
+                // conv channels are C = 8192, so its attn_gate holds 3072 of the gate's 4096 columns and the
+                // first 1024 sit in attn_qkv.  The tiling is checked, so slices that do not tile the fused
+                // tensor are refused by name instead of read as a gate.
+                auto gdn_gate = [&](float* out, cudaStream_t ns) -> bool {
+                    const int64_t head = (int64_t) wqkv->ne1 - (int64_t) C;   // the gate columns the qkv slice holds
+                    if (head < 0 || head > (int64_t) ZV || wqkv->ne1 + wg->ne1 != (int64_t) C + (int64_t) ZV) {
+                        err = "verify: the pack's attn_qkv (" + std::to_string(wqkv->ne1) + ") and attn_gate (" +
+                              std::to_string(wg->ne1) + ") columns do not tile the fused attn_qkv_gate (" +
+                              std::to_string((int64_t) C + (int64_t) ZV) + ")";
+                        return false;
+                    }
+                    if (head == 0) return mm_bf16(wg, out, (int) N, (int) ZV, xm, N, ns);
+                    // the gate's head: the qkv slice's rows [C, C + head)
+                    bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wqkv->data + (size_t) C * (size_t) N, out,
+                                              (int64_t) ZV, (int64_t) N, head, n, ns);
+                    // the gate's tail: attn_gate's rows [0, ZV - head)
+                    bf16_gemv_fp32_mmvf_multi(xm, N, (const uint16_t*) wg->data, out + head, (int64_t) ZV, (int64_t) N,
+                                              (int64_t) ZV - head, n, ns);
+                    return true;
+                };
                 const int64_t gi = gdn_idx[(size_t) l];
                 float* state = ss.gdn_state + (size_t) (gi - ss.gdn_ord0) * gdn_floats;
                 float* conv = state + (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size;
@@ -1388,7 +1432,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                                               (int) N, (int) ZV, n, side2_);
                     else if (wg->native_data != nullptr)
                         native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
-                    else if (!mm_bf16(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N, side2_)) return false;
+                    else if (!gdn_gate(z_ + (size_t) tb * ZV, side2_)) return false;
                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the gate projection's branch could not join"; return false; }
                 }
                 if (br) {   // STRATA_DF_BRANCH: a/b and z beside q/k/v and the conv; all of them read only this layer's input
@@ -1400,7 +1444,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                     if (wg->native_data != nullptr)
                         native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n,
                                     df_side_[1]);
-                    else if (!mm_bf16(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N, df_side_[1])) return false;
+                    else if (!gdn_gate(z_ + (size_t) tb * ZV, df_side_[1])) return false;
                 }
                 const bool fuse_ab = fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;   // the side mixer computes the gates on its branch
                 if (!side_proj && !mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, xm, N)) return false;   // with side_proj: above, first
@@ -1436,7 +1480,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N, (int) HV,
                              n, cs);
                 stamp(l, 4, grp);
-                if (!side_proj && !mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N)) return false;
+                if (!side_proj && !(wg->native_data != nullptr
+                                       ? mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N)
+                                       : gdn_gate(z_ + (size_t) tb * ZV, cs)))
+                    return false;
                 stamp(l, 5, grp);
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
