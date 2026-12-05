@@ -1,4 +1,5 @@
 #include "strata/core/logit_bias.hpp"
+#include "strata/core/entropy.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
 // THE DRIVER, and the first program in this project that answers a question.  Everything below it is a
@@ -171,6 +172,27 @@ std::string vram_free_note() {
     std::snprintf(buf, sizeof buf, " (%llu MiB of %llu MiB VRAM free on this GPU)", (unsigned long long) (free_b >> 20),
                   (unsigned long long) (total_b >> 20));
     return buf;
+}
+
+// STRATA_ENTROPY=<file>: the model's own per-token distribution, H = -sum p log2 p over the unmodified logits row,
+// before penalties, temperature or top-k.  Inert when unset; no copy, no file and no scan on the default path.
+bool entropy_trace_enabled() {
+    const char* e = std::getenv("STRATA_ENTROPY");
+    return e != nullptr && e[0] != '\0';
+}
+std::FILE* entropy_trace_file() {
+    static std::FILE* f = [] {
+        const char* e = std::getenv("STRATA_ENTROPY");
+        return e != nullptr && e[0] != '\0' ? std::fopen(e, "w") : nullptr;
+    }();
+    return f;
+}
+void entropy_trace(long long pos, const float* logits, int64_t n) {
+    std::FILE* f = entropy_trace_file();
+    if (f == nullptr || logits == nullptr || n <= 0) return;
+    const strata::core::EntropyStats s = strata::core::entropy_stats(logits, (std::size_t) n);
+    std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", pos, s.h_bits, s.h_norm, s.branching, s.p_top1);
+    std::fflush(f);
 }
 
 // STRATA_PIPE_BYIELD_NODRAIN=1 (read once; off by default): with the pipelined groups, a BYIELD that reaches the main
@@ -15513,7 +15535,7 @@ int main(int argc, char** argv) {
         }
         const bool emit_logits = dump != nullptr &&
             strata::program::logits_selection::selected(pos, dump_positions, o.logits_stride);
-        const bool read_logits = !o.stream_token || o.check_logits || emit_logits;
+        const bool read_logits = !o.stream_token || o.check_logits || emit_logits || entropy_trace_enabled();
         if (read_logits && (cudaMemcpyAsync(logits.data(), d_logits, (size_t) n_vocab * 4,
                                            cudaMemcpyDeviceToHost, (cudaStream_t) token_stream) != cudaSuccess ||
                             cudaStreamSynchronize((cudaStream_t) token_stream) != cudaSuccess)) {
@@ -15527,6 +15549,7 @@ int main(int argc, char** argv) {
                          (long long) n_vocab, (long long) pos);
             return 1;
         }
+        if (entropy_trace_enabled()) entropy_trace((long long) pos + 1, logits.data(), n_vocab);
         // the header with the first row (see `hdr`): a run that dumps nothing leaves an empty file
         if (emit_logits && !hdr_written && std::fwrite(hdr, sizeof hdr, 1, dump) != 1) {
             std::fprintf(stderr, "strata generate: cannot write logits header\n");
