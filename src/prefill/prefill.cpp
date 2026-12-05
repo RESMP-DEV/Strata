@@ -1006,6 +1006,7 @@ struct Prefill::Impl {
     int used_of[RING_MAX] = {};
     // PLE
     float* ple_emb = nullptr;
+    void* ple_emb_owned = nullptr;   // the PLE DMA target kept out of the borrowed expert-cache region
     std::vector<float> ple_pageable[2];      // the fallback when no more RAM can be pinned
     float* ple_emb_host[2] = {};             // pinned, double-buffered: the next chunk's rows are read while this
     cudaEvent_t ple_copied[2] = {};          // one runs; the event marks that buffer's upload done
@@ -1589,6 +1590,19 @@ bool Prefill::carve(size_t T, void* alloc) {
         }
     }
     m.ple_emb = o.take<float>(T * N, ok);
+    if (ok && o.base != nullptr) {
+        // The PLE rows are the one large DMA into this layout: a borrowed expert-cache slot can be reclaimed while
+        // the chunk is still running, so the target lives in its own owned allocation sized for the max chunk.
+        if (m.ple_emb_owned == nullptr) {
+            if (cudaMalloc(&m.ple_emb_owned, (size_t) m.T_max * N * 4) != cudaSuccess) {
+                (void) cudaGetLastError();
+                ok = false;
+            } else {
+                m.owned.push_back(m.ple_emb_owned);
+            }
+        }
+        if (ok) m.ple_emb = (float*) m.ple_emb_owned;
+    }
     m.ple_norm = o.take<float>((size_t) strata::kernels::NG_HC_DIM, ok);
     take_stage(o, ss, s, m.stage, ok);
     m.T = (int64_t) T;
