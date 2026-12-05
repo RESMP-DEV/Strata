@@ -2404,7 +2404,7 @@ const char* const kPfNames[kPfCount] = {"embed+steps", "hc read", "gdn", "qsa pr
                                         "gemm gate/up", "gemm down", "combine", "ple", "kv stage", "gdn conv+gates",
                                         "gdn recurrence", "gdn out proj"};
 struct PfTimer {
-    bool on = std::getenv("STRATA_PREFILL_TIMING") != nullptr;
+    bool on = std::getenv("STRATA_PREFILL_TIMING") != nullptr || std::getenv("STRATA_DEBUG_PLE") != nullptr;
     std::vector<cudaEvent_t> ev;
     std::vector<int> ph;
     size_t used = 0;
@@ -2420,6 +2420,14 @@ struct PfTimer {
         ph[used] = phase;
         cudaEventRecord(ev[used], s);
         ++used;
+        if (std::getenv("STRATA_DEBUG_PLE") != nullptr) {
+            const cudaError_t e = cudaStreamSynchronize(s);
+            if (e != cudaSuccess) {
+                std::fprintf(stderr, "prefill stage %s failed: %s\n", kPfNames[phase], cudaGetErrorString(e));
+                std::fflush(stderr);
+                std::exit(1);
+            }
+        }
     }
     // every recorded mark has completed (the stream was synchronized): charge the gaps, keep the last mark
     void fold() {
