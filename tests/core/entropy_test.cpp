@@ -38,6 +38,57 @@ void near_rel(double got, double want, double tol, const char* what) {
 
 constexpr std::size_t kVocab = 248320;   // the 35B family's vocabulary
 constexpr double kLog2V = 17.92184093707449;
+
+/// The GPU kernel's arithmetic (logits_entropy_rows, src/kernels/cuda/verify_kernels.cu), serially: the largest
+/// FINITE entry as the softmax's shift (the largest one even when it is negative - the shift moves every
+/// probability, so a clamped shift would move p_top1), the sum of exp(x - shift) over the finite entries, and the
+/// entropy's terms as log2 p_i = (x_i - shift - log S) / ln 2.  The kernel is a transcription of the host's
+/// entropy_stats, so the two must agree: this is the contract the device kernel is held to.
+strata::core::EntropyStats kernel_entropy_stats(const float* logits, std::size_t n) {
+    strata::core::EntropyStats s;
+    if (logits == nullptr || n == 0) return s;
+    double mx = 0.0;
+    bool any = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = (double) logits[i];
+        if (!std::isfinite(x)) continue;
+        if (!any || x > mx) { mx = x; any = true; }
+    }
+    if (!any) return s;   // no finite entry: no distribution (the host's defaults)
+    double sum = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = (double) logits[i];
+        if (!std::isfinite(x)) continue;
+        sum += std::exp(x - mx);
+    }
+    if (!(sum > 0.0)) return s;
+    const double ln2 = 0.69314718055994530942;
+    const double log_sum = std::log(sum);
+    const double inv = 1.0 / sum;
+    double h = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = (double) logits[i];
+        if (!std::isfinite(x)) continue;
+        const double p = std::exp(x - mx) * inv;
+        if (!(p > 0.0)) continue;
+        h -= p * ((x - mx) - log_sum) / ln2;
+    }
+    s.h_bits = h > 0.0 ? h : 0.0;
+    s.h_norm = n > 1 ? s.h_bits / (std::log((double) n) / ln2) : 0.0;
+    s.branching = std::exp2(s.h_bits);
+    s.p_top1 = inv;
+    return s;
+}
+
+/// The host and the kernel's form agree on the four numbers.
+void same_as_kernel(const float* logits, std::size_t n, const char* what) {
+    const strata::core::EntropyStats h = strata::core::entropy_stats(logits, n);
+    const strata::core::EntropyStats k = kernel_entropy_stats(logits, n);
+    near_rel(h.h_bits, k.h_bits, 1e-12, what);
+    near_rel(h.h_norm, k.h_norm, 1e-12, what);
+    near_rel(h.branching, k.branching, 1e-12, what);
+    near_rel(h.p_top1, k.p_top1, 1e-12, what);
+}
 }  // namespace
 
 int main() {
@@ -112,10 +163,28 @@ int main() {
     near(entropy_stats(all_banned.data(), all_banned.size()).h_bits, 0.0, 0.0, "a row without a finite entry has H = 0");
     near(entropy_stats(all_banned.data(), all_banned.size()).p_top1, 0.0, 0.0, "a row without a finite entry has p_top1 = 0");
 
+    // 8. the device kernel's arithmetic (the one the serve path's trace writes) agrees with the host's, row for row
+    same_as_kernel(uniform.data(), uniform.size(), "the kernel's form agrees on the uniform row");
+    same_as_kernel(onehot.data(), onehot.size(), "the kernel's form agrees on the point mass");
+    same_as_kernel(two.data(), two.size(), "the kernel's form agrees on the two-outcome row");
+    same_as_kernel(skew.data(), skew.size(), "the kernel's form agrees on the skewed row");
+    same_as_kernel(two_banned.data(), two_banned.size(), "the kernel's form agrees on the banned row");
+    same_as_kernel(all_banned.data(), all_banned.size(), "the kernel's form agrees on the row without a finite entry");
+    // 9. a NaN carries no mass, like a banned token (-inf): the kernel's test is on the bits, so a NaN is skipped
+    const std::vector<float> two_nan = {0.0f, (float) std::log(3.0), NAN};
+    near_rel(entropy_stats(two_nan.data(), two_nan.size()).h_bits, 0.8112781244591328, 1e-7, "a NaN adds no mass");
+    same_as_kernel(two_nan.data(), two_nan.size(), "the kernel's form agrees on the NaN row");
+    // 10. the shift is the largest FINITE entry even when it is negative: the row {-1, -2} is the skewed row moved
+    // by -1, so its entropy is the same and its p_top1 is the skewed row's (a clamped shift would move p_top1)
+    const std::vector<float> negative = {-1.0f, -2.0f};
+    near_rel(entropy_stats(negative.data(), negative.size()).h_bits, 0.8399415379831693, 1e-12, "a negative row's H");
+    near_rel(entropy_stats(negative.data(), negative.size()).p_top1, 0.7310585786300049, 1e-12, "a negative row's p_top1");
+    same_as_kernel(negative.data(), negative.size(), "the kernel's form agrees on the negative row");
+
     if (failures != 0) {
         std::fprintf(stderr, "entropy_test: %d check(s) failed\n", failures);
         return 1;
     }
-    std::puts("entropy_test: passed (uniform, point mass, two-outcome, skewed, banned tokens, edges)");
+    std::puts("entropy_test: passed (uniform, point mass, two-outcome, skewed, banned tokens, edges, the kernel's form)");
     return 0;
 }

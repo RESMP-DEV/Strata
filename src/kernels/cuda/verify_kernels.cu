@@ -971,6 +971,90 @@ void logits_maxabs_rows(const float* logits, int n_rows, int n, float* maxabs, v
     check("logits_maxabs_rows");
 }
 
+namespace {
+/* One block a row: the row's entropy in the four forms the trace writes (H_bits, H_norm, branching, p_top1).  The
+   math is the host's entropy_stats (include/strata/core/entropy.hpp), in doubles: the softmax at temperature 1
+   over the row's FINITE entries (a banned token, -inf, carries no mass), the entropy in bits per token, H /
+   log2(n), 2^H and the probability of the row's most likely token.  Three passes over the row (the shift, the
+   softmax denominator, the entropy's terms), so this is an instrument's cost and not a decode's: the trace is
+   opt-in (STRATA_ENTROPY) and off the default path. */
+__global__ void logits_entropy_kernel(const float* __restrict__ logits, int n, float* __restrict__ out) {
+    const int row = (int) blockIdx.y;
+    const float* l = logits + (size_t) row * n;
+    const int tid = (int) threadIdx.x;
+    const int nt = (int) blockDim.x;
+    __shared__ double red[256];
+    // 1. the largest finite entry: the softmax's shift.  The test is on the bits (the exponent all ones), so
+    // --use_fast_math cannot fold it away.
+    double mx = -INFINITY;
+    for (int v = tid; v < n; v += nt) {
+        if ((__float_as_uint(l[v]) & 0x7f800000u) == 0x7f800000u) continue;   // a NaN or an infinity: no mass
+        mx = fmax(mx, (double) l[v]);
+    }
+    red[tid] = mx;
+    __syncthreads();
+    for (int s = nt >> 1; s > 0; s >>= 1) {
+        if (tid < s) red[tid] = fmax(red[tid], red[tid + s]);
+        __syncthreads();
+    }
+    const double shift = red[0];   // -inf when the row has no finite entry
+    __syncthreads();               // everyone has read red[0] before the next reduction rewrites it
+    // 2. the softmax denominator: the sum of exp(x - shift) over the finite entries
+    double sum = 0.0;
+    if (shift > -INFINITY) {
+        for (int v = tid; v < n; v += nt) {
+            if ((__float_as_uint(l[v]) & 0x7f800000u) == 0x7f800000u) continue;
+            sum += exp((double) l[v] - shift);
+        }
+    }
+    red[tid] = sum;
+    __syncthreads();
+    for (int s = nt >> 1; s > 0; s >>= 1) {
+        if (tid < s) red[tid] += red[tid + s];
+        __syncthreads();
+    }
+    const double S = red[0];
+    __syncthreads();               // everyone has read red[0] before the next reduction rewrites it
+    // 3. the entropy: H = -sum_i p_i log2 p_i, with log2 p_i = (x_i - shift - log S) / ln 2, so no term is ever
+    // formed from a rounded probability (the host's form, term for term)
+    double h = 0.0;
+    if (S > 0.0) {
+        const double inv = 1.0 / S;
+        const double log_sum = log(S);
+        for (int v = tid; v < n; v += nt) {
+            if ((__float_as_uint(l[v]) & 0x7f800000u) == 0x7f800000u) continue;
+            const double x = (double) l[v];
+            const double p = exp(x - shift) * inv;
+            if (!(p > 0.0)) continue;
+            h -= p * ((x - shift) - log_sum) / 0.69314718055994530942;   // log2 p_i
+        }
+    }
+    red[tid] = h;
+    __syncthreads();
+    for (int s = nt >> 1; s > 0; s >>= 1) {
+        if (tid < s) red[tid] += red[tid + s];
+        __syncthreads();
+    }
+    const double H = red[0];
+    // the four numbers, as the host's entropy_stats has them: a row without a distribution (no finite entry) keeps
+    // the host's defaults (0, 0, 1, 0)
+    const double h_bits = H > 0.0 ? H : 0.0;
+    const double h_norm = n > 1 ? h_bits / (log((double) n) / 0.69314718055994530942) : 0.0;
+    if (tid == 0) {
+        out[row * 4 + 0] = (float) h_bits;
+        out[row * 4 + 1] = (float) h_norm;
+        out[row * 4 + 2] = (float) exp2(h_bits);
+        out[row * 4 + 3] = (float) (S > 0.0 ? 1.0 / S : 0.0);
+    }
+}
+}  // namespace
+
+void logits_entropy_rows(const float* logits, int n_rows, int n, float* out, void* stream) {
+    if (n_rows <= 0 || n <= 0) return;
+    logits_entropy_kernel<<<dim3(1, (unsigned) n_rows), 256, 0, (cudaStream_t) stream>>>(logits, n, out);
+    check("logits_entropy_rows");
+}
+
 bool multi_block_head_ops() {
 #if defined(__HIPCC__)
     return false;

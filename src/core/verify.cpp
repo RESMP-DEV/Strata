@@ -291,6 +291,33 @@ uint32_t* g_finite_d = nullptr;   ///< the device alias the GPU writes
 float* g_maxabs_h = nullptr;      ///< the same stages' max |x| per row (the finite trace's magnitude half)
 float* g_maxabs_d = nullptr;      ///< the device alias the GPU writes
 
+// ---- STRATA_ENTROPY=<file>: THE ENTROPY TRACE (the model's own uncertainty, per token, on the serve path).
+//
+// The window's head logits are scanned on the DEVICE beside the #879 guard's own scan (logits_entropy_rows): one
+// block a row, four floats a row (H_bits, H_norm, branching, p_top1), written into a mapped pinned buffer the
+// host reads after the window's own sync.  The guard's own pattern, so the trace costs no extra sync and no
+// extra copy of the logits: the window's graph stays a graph.
+//
+// The buffers are per VERIFIER (a layer split runs a verifier per card, and a mapped host allocation has a device
+// pointer per card; two verifiers can share a card, each with a window in flight) and per KIND: the plain window's
+// rows and the batch window's rows have their own, so a batch window in flight cannot overwrite the plain window's
+// rows before the host has read them.
+//
+// The line is the plain loop's (generate.cpp's entropy_trace):
+//     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
+// with the position the cell of the token the row PRODUCED: a row at cell C holds the logits of the token at C,
+// which predict the token at C + 1.  The file is truncated when the process opens it, so the trace holds one run.
+const bool g_entropy_trace = env_on("STRATA_ENTROPY");
+struct EntropyBufs {
+    const Verifier* owner = nullptr;    ///< the verifier the buffers belong to (null: the slot is free)
+    int device = -1;
+    float* h[2] = {nullptr, nullptr};   ///< [0] the plain window's rows, [1] the batch window's rows (mapped host)
+    float* d[2] = {nullptr, nullptr};   ///< the device aliases the GPU writes
+};
+constexpr int kEntropyVerifiersMax = 16;
+EntropyBufs g_entropy_buf[kEntropyVerifiersMax];
+int g_entropy_buf_n = 0;
+
 /// The first stage whose output was not finite, read after the window's sync.  `what` says why the dump happened.
 void dump_finite_trace(const char* what, int T) {
     if (!g_finite_trace || g_finite_h == nullptr) return;
@@ -513,6 +540,77 @@ bool mapped(size_t bytes, void** h, void** d) {
     }
     std::memset(*h, 0, bytes);
     return cudaHostGetDevicePointer(d, *h, 0) == cudaSuccess;
+}
+
+// The entropy trace's buffers of `owner`: a plain window's rows and a batch window's rows apart.  `create`
+// allocates them (the caller holds the device current); the launch and the read never allocate, because a mapped
+// allocation inside a graph capture is not allowed.
+EntropyBufs* entropy_bufs(const Verifier* owner, int device, bool create) {
+    for (int i = 0; i < g_entropy_buf_n; ++i)
+        if (g_entropy_buf[i].owner == owner) return &g_entropy_buf[i];
+    if (!create) return nullptr;
+    int slot = -1;
+    for (int i = 0; i < g_entropy_buf_n; ++i)
+        if (g_entropy_buf[i].owner == nullptr) { slot = i; break; }
+    if (slot < 0) {
+        if (g_entropy_buf_n >= kEntropyVerifiersMax) return nullptr;
+        slot = g_entropy_buf_n++;
+    }
+    EntropyBufs& b = g_entropy_buf[slot];
+    b.owner = owner;
+    b.device = device;
+    const size_t bytes = (size_t) strata::kernels::kVerifyMaxT * 4 * sizeof(float);
+    for (int k = 0; k < 2; ++k)
+        if (!mapped(bytes, (void**) &b.h[k], (void**) &b.d[k])) {
+            (void) cudaGetLastError();
+            b.h[k] = b.d[k] = nullptr;
+        }
+    return &b;
+}
+
+// The entropy trace's buffers of a verifier that is going away.
+void entropy_bufs_free(const Verifier* owner) {
+    for (int i = 0; i < g_entropy_buf_n; ++i) {
+        if (g_entropy_buf[i].owner != owner) continue;
+        for (int k = 0; k < 2; ++k) {
+            if (g_entropy_buf[i].h[k]) cudaFreeHost(g_entropy_buf[i].h[k]);
+            g_entropy_buf[i].h[k] = g_entropy_buf[i].d[k] = nullptr;
+        }
+        g_entropy_buf[i].owner = nullptr;
+        g_entropy_buf[i].device = -1;
+        return;
+    }
+}
+
+// The entropy trace's file: opened once, truncated, so the trace holds exactly one run.
+std::FILE* entropy_trace_file() {
+    static std::FILE* f = [] {
+        const char* e = std::getenv("STRATA_ENTROPY");
+        if (e == nullptr || e[0] == '\0' || e[0] == '0') return (std::FILE*) nullptr;
+        std::FILE* h = std::fopen(e, "w");
+        if (h == nullptr) std::fprintf(stderr, "strata verify: cannot open the entropy trace %s\n", e);
+        return h;
+    }();
+    return f;
+}
+
+// The entropy trace's lines for a window's rows, appended after the window's own sync.  `pos_b` holds the rows'
+// own positions (the batch window's per-row positions); null: the plain window's, `pos0 + t`.  The position
+// reported is the cell of the token the row PRODUCED (the row's own cell + 1): the row at cell C holds the
+// logits of the token at C, which predict the token at C + 1.
+void append_entropy_rows(const Verifier* owner, bool batch, int T, const int64_t* pos_b, int64_t pos0) {
+    if (!g_entropy_trace || T <= 0) return;
+    EntropyBufs* b = entropy_bufs(owner, -1, false);
+    if (b == nullptr) return;
+    const volatile float* rows = b->h[batch ? 1 : 0];   // volatile: the device wrote it (the sync is behind us)
+    std::FILE* f = entropy_trace_file();
+    if (rows == nullptr || f == nullptr) return;
+    for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t) {
+        const int64_t row_cell = pos_b != nullptr ? pos_b[t] : pos0 + t;
+        std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", (long long) (row_cell + 1), (double) rows[t * 4 + 0],
+                     (double) rows[t * 4 + 1], (double) rows[t * 4 + 2], (double) rows[t * 4 + 3]);
+    }
+    std::fflush(f);
 }
 
 strata::kernels::QsaShapes shapes_of(const ModelGeometry& g) { return qsa_shapes(g); }
@@ -742,6 +840,7 @@ Verifier::~Verifier() {
                      h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
     for (void* h : hosts)
         if (h) cudaFreeHost(h);
+    entropy_bufs_free(this);   // the entropy trace's own mapped buffers (STRATA_ENTROPY)
 }
 
 bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) {
@@ -1134,6 +1233,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             (void) cudaGetLastError();
             g_maxabs_h = g_maxabs_d = nullptr;
         }
+    }
+    if (g_entropy_trace) {
+        // the entropy trace's own mapped buffers, on this device: the GPU writes the window's rows, the host reads
+        // them after the window's sync.  Allocated here, before any capture (a mapped allocation inside a capture
+        // is not allowed), and only when the trace is on.
+        const OnDevice on_device(device_);
+        (void) entropy_bufs(this, device_, true);
     }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
@@ -2569,6 +2675,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)
         if (nan_guard_on()) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
+        // STRATA_ENTROPY: the same rows' entropy, on the device, beside the guard's own scan (one block a row, four
+        // floats a row).  The host reads it after the window's own sync: no extra sync, no copy of the logits.
+        if (g_entropy_trace) {
+            EntropyBufs* eb = entropy_bufs(this, device_, false);
+            if (eb != nullptr && eb->d[batch_rec_ ? 1 : 0] != nullptr)
+                strata::kernels::logits_entropy_rows(head_logits_, T, (int) n_vocab_, eb->d[batch_rec_ ? 1 : 0], cs);
+        }
     }
     stamp(g.n_layers, 1, 0);
     return true;
@@ -4376,6 +4489,11 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     nf_mask_ = 0;
     // STRATA_VERIFY_FINITE_TRACE=1: the first stage whose output was not finite (the window's own sync is behind us)
     if (g_finite_trace) dump_finite_trace("the window's stages", T);
+    // STRATA_ENTROPY: the window's rows' entropy, read from the mapped buffer the device wrote (the window's own
+    // sync is behind us) and appended to the trace.  Here, with the guard's own read, because every window ends
+    // here: run (the plain window), run_slot_rows and batch_poll (the batch window) and pl_finish (the pipelined
+    // plain window).
+    if (g_entropy_trace && last_stage()) append_entropy_rows(this, last_batch_, T, pos_b, last_pos0_);
     if (!nan_guard_on() || h_nf_ == nullptr || !last_stage()) return;   // (a stage without the head checks nothing)
     const volatile uint32_t* f = h_nf_;
     for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t)

@@ -176,22 +176,33 @@ std::string vram_free_note() {
 
 // STRATA_ENTROPY=<file>: the model's own per-token distribution, H = -sum p log2 p over the unmodified logits row,
 // before penalties, temperature or top-k.  Inert when unset; no copy, no file and no scan on the default path.
+//
+// THE POSITION CONVENTION (the same in the serve path, verify.cpp, and in the qwen3.6 engine, q36_engine.cu): the
+// trace's position is the context cell of the token the row PRODUCED.  A row at cell C holds the logits of the
+// token at C, and those logits predict the token at C + 1, so the row at C produced the token at C + 1.  Every
+// entropy_trace site passes the row's OWN cell, and the cell of the token it produced is that cell + 1.
+//
+// The file is truncated when the process opens it: one run, one file.
 bool entropy_trace_enabled() {
     const char* e = std::getenv("STRATA_ENTROPY");
-    return e != nullptr && e[0] != '\0';
+    return e != nullptr && e[0] != '\0' && e[0] != '0';
 }
 std::FILE* entropy_trace_file() {
     static std::FILE* f = [] {
         const char* e = std::getenv("STRATA_ENTROPY");
-        return e != nullptr && e[0] != '\0' ? std::fopen(e, "w") : nullptr;
+        return e != nullptr && e[0] != '\0' && e[0] != '0' ? std::fopen(e, "w") : nullptr;
     }();
     return f;
 }
-void entropy_trace(long long pos, const float* logits, int64_t n) {
+/// The cell the trace reports for a row: the cell of the token the row produced (the row's own cell + 1).
+inline long long entropy_trace_cell(long long row_cell) { return row_cell + 1; }
+/// One line of the trace: the row's own cell, the row's distribution.
+void entropy_trace(long long row_cell, const float* logits, int64_t n) {
     std::FILE* f = entropy_trace_file();
     if (f == nullptr || logits == nullptr || n <= 0) return;
     const strata::core::EntropyStats s = strata::core::entropy_stats(logits, (std::size_t) n);
-    std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", pos, s.h_bits, s.h_norm, s.branching, s.p_top1);
+    std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", entropy_trace_cell(row_cell), s.h_bits, s.h_norm, s.branching,
+                 s.p_top1);
     std::fflush(f);
 }
 
@@ -15572,7 +15583,8 @@ int main(int argc, char** argv) {
                          (long long) n_vocab, (long long) pos);
             return 1;
         }
-        if (entropy_trace_enabled()) entropy_trace((long long) pos + 1, logits.data(), n_vocab);
+        // the row's own cell (pos): the trace reports the cell of the token it produced (pos + 1)
+        if (entropy_trace_enabled()) entropy_trace((long long) pos, logits.data(), n_vocab);
         // the header with the first row (see `hdr`): a run that dumps nothing leaves an empty file
         if (emit_logits && !hdr_written && std::fwrite(hdr, sizeof hdr, 1, dump) != 1) {
             std::fprintf(stderr, "strata generate: cannot write logits header\n");

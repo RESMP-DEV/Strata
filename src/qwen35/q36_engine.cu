@@ -3060,17 +3060,25 @@ int sample(std::vector<float>& lg, const Sampling& s, const std::vector<int32_t>
 /// distribution and not the sampling policy's.  The line is
 ///     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
 /// with the position the context cell of the token the row produced.  Off unless the environment names a file.
-void entropy_trace(int64_t pos, const std::vector<float>& lg) {
+///
+/// THE POSITION CONVENTION (the same in the plain loop, generate.cpp, and in the serve path, verify.cpp): the trace's
+/// position is the context cell of the token the row PRODUCED.  A row at cell C holds the logits of the token at C,
+/// and those logits predict the token at C + 1, so the row at C produced the token at C + 1.  Every entropy_trace
+/// site passes the row's OWN cell, and the cell of the token it produced is that cell + 1.
+///
+/// The file is truncated when the process opens it: one run, one file (the plain loop's own mode).
+void entropy_trace(int64_t row_cell, const std::vector<float>& lg) {
     static std::FILE* out = [] {
         const char* p = std::getenv("STRATA_ENTROPY");
-        if (p == nullptr) return (std::FILE*) nullptr;
-        std::FILE* f = std::fopen(p, "ab");
+        if (p == nullptr || p[0] == '\0' || p[0] == '0') return (std::FILE*) nullptr;
+        std::FILE* f = std::fopen(p, "w");
         if (f == nullptr) std::fprintf(stderr, "strata-q36: cannot open the entropy trace %s\n", p);
         return f;
     }();
     if (out == nullptr) return;
     const strata::core::EntropyStats s = strata::core::entropy_stats(lg.data(), lg.size());
-    std::fprintf(out, "%lld\t%.6f\t%.6f\t%.6f\t%.9f\n", (long long) pos, s.h_bits, s.h_norm, s.branching, s.p_top1);
+    std::fprintf(out, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", (long long) (row_cell + 1), s.h_bits, s.h_norm, s.branching,
+                 s.p_top1);
     std::fflush(out);
 }
 
@@ -3292,7 +3300,8 @@ struct Serve {
             int y0 = E.rows_pick[r0];
             if (sl.smp.needs_logits()) {
                 E.host_logits_row(r0, lg);
-                entropy_trace(ss.pos + 1, lg);   // the row's own distribution, before the penalties and the temperature
+                // the row's own cell (ss.pos): the trace reports the cell of the token it produced (ss.pos + 1)
+                entropy_trace(ss.pos, lg);   // the row's own distribution, before the penalties and the temperature
                 y0 = sample(lg, sl.smp, sl.hist, sl.rng);
             }
             bool two = n == 2 && y0 == sl.draft && !is_eos(y0) && !sl.stop && sl.produced + 2 <= sl.max_new &&
@@ -3383,8 +3392,12 @@ struct Serve {
     /// One token of every active slot, no proposals.
     void window_plain() {
         std::vector<Engine::Row> rows;
+        std::vector<int64_t> cell;   // the rows' own cells: the step below moves the sessions' positions
         for (int b = 0; b < E.n_sess; ++b)
-            if (slots[(size_t) b].active) rows.push_back({b, slots[(size_t) b].x});
+            if (slots[(size_t) b].active) {
+                cell.push_back(E.sess[(size_t) b].pos);
+                rows.push_back({b, slots[(size_t) b].x});
+            }
         if (rows.empty()) return;
         E.step_rows(rows.data(), (int) rows.size());
         const size_t Nb = (size_t) E.m->g.n_embd * 4;
@@ -3399,7 +3412,9 @@ struct Serve {
             int y;
             if (sl.smp.needs_logits()) {
                 E.host_logits_row((int) r, lg);
-                entropy_trace(ss.pos, lg);   // the row's own distribution, before the penalties and the temperature
+                // the row's own cell (the one the step took before it moved the position): the trace reports the
+                // cell of the token the row produced (that cell + 1)
+                entropy_trace(cell[r], lg);   // the row's own distribution, before the penalties and the temperature
                 y = sample(lg, sl.smp, sl.hist, sl.rng);
             } else {
                 y = E.rows_pick[r];
@@ -3612,7 +3627,9 @@ struct Serve {
         if (adm) {
             if (smp.needs_logits()) {
                 E.host_logits(lg);
-                entropy_trace(E.pos, lg);   // the last row's own distribution, before the penalties and the temperature
+                // the last processed row's own cell (E.pos - 1): the trace reports the cell of the token it
+                // produced (E.pos)
+                if (E.pos > 0) entropy_trace(E.pos - 1, lg);   // the last row's own distribution, before the penalties and the temperature
                 nx = sample(lg, smp, hist, rng);
             }
             std::printf("T %d\n", nx);
@@ -3647,7 +3664,9 @@ struct Serve {
         for (;;) {
             if (smp.needs_logits()) {
                 E.host_logits(lg);
-                entropy_trace(E.pos, lg);   // the last row's own distribution, before the penalties and the temperature
+                // the last processed row's own cell (E.pos - 1): the trace reports the cell of the token it
+                // produced (E.pos)
+                if (E.pos > 0) entropy_trace(E.pos - 1, lg);   // the last row's own distribution, before the penalties and the temperature
                 nx = sample(lg, smp, hist, rng);
             }
             auto emit = [&](int t) {   // false: the answer ends here
