@@ -262,6 +262,54 @@ void dump_stage_trace(const char* what) {
                          (double) (*(const volatile unsigned long long*) (g_stage_h + i) - t0) / 1000.0);
     std::fflush(stderr);
 }
+// ---- STRATA_VERIFY_FINITE_TRACE=1: THE FINITE TRACE (the instrument that finds WHERE a value stops being finite).
+//
+// The stage trace above says which stage the GPU REACHED; this one says which stage's OUTPUT first holds a NaN or
+// an infinity.  Each stage's output is scanned ON THE DEVICE with the #879 guard's own kernel
+// (logits_nonfinite_rows: one word per row slice, every word written on every launch, so the buffer can be mapped
+// host memory) into that stage's own slice of a mapped buffer; after the window's sync the host ORs each stage's
+// words, and the FIRST stage with a non-zero word is the one that produced the non-finite value - the stage before
+// it was finite, so the fault is inside that stage.  The scan is a kernel, never a host read: the window's graph
+// stays a graph, and the window's own sync is still the only synchronisation.
+//
+// One region per window size (T), so a prompt window and a decode window cannot overwrite each other's flags.
+// Off unless the variable is set; nothing else changes.
+const bool g_finite_trace = env_on("STRATA_VERIFY_FINITE_TRACE");
+constexpr int kFiniteTraceMax = 2048;                                    // stages one window size records
+constexpr int kFiniteTraceWords = strata::kernels::kNonfiniteBlocks;      // flags one stage's scan writes
+struct FiniteTraceRec {
+    const char* name;
+    int64_t layer;
+    const char* what;   ///< the buffer the stage wrote
+};
+FiniteTraceRec g_finite_rec[strata::kernels::kVerifyMaxT + 1][kFiniteTraceMax];
+int g_finite_n[strata::kernels::kVerifyMaxT + 1] = {0};
+uint32_t* g_finite_h = nullptr;   ///< the mapped host copy (read after the window's sync)
+uint32_t* g_finite_d = nullptr;   ///< the device alias the GPU writes
+
+/// The first stage whose output was not finite, read after the window's sync.  `what` says why the dump happened.
+void dump_finite_trace(const char* what, int T) {
+    if (!g_finite_trace || g_finite_h == nullptr) return;
+    if (T < 0 || T > strata::kernels::kVerifyMaxT) return;
+    const int cnt = g_finite_n[T];
+    if (cnt <= 0) return;
+    const uint32_t* base = g_finite_h + (size_t) T * kFiniteTraceMax * kFiniteTraceWords;
+    for (int i = 0; i < cnt; ++i) {
+        const uint32_t* f = base + (size_t) i * kFiniteTraceWords;
+        uint32_t any = 0;
+        for (int b = 0; b < kFiniteTraceWords; ++b) any |= f[b];
+        if (any == 0) continue;
+        std::fprintf(stderr,
+                     "strata verify finite trace: %s; the first stage whose output is not finite is stage %d of %d: "
+                     "%s (layer %lld), buffer %s\n",
+                     what, i, cnt, g_finite_rec[T][i].name, (long long) g_finite_rec[T][i].layer,
+                     g_finite_rec[T][i].what ? g_finite_rec[T][i].what : "-");
+        std::fflush(stderr);
+        return;
+    }
+    std::fprintf(stderr, "strata verify finite trace: %s; every stage's output was finite (%d stages)\n", what, cnt);
+    std::fflush(stderr);
+}
 #if defined(STRATA_USE_HIP)
 const bool g_coherent = env_on("STRATA_VERIFY_COHERENT");
 const bool g_doorbell_store = env_on("STRATA_DOORBELL_STORE");
@@ -1053,6 +1101,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             g_stage_h = g_stage_d = nullptr;
         }
     }
+    if (g_finite_trace && g_finite_h == nullptr) {
+        // the finite trace's own mapped buffer: the GPU writes the stage flags, the host reads them after the sync
+        const size_t bytes = (size_t) (strata::kernels::kVerifyMaxT + 1) * kFiniteTraceMax * kFiniteTraceWords *
+                             sizeof(uint32_t);
+        if (!mapped(bytes, (void**) &g_finite_h, (void**) &g_finite_d)) {
+            (void) cudaGetLastError();
+            g_finite_h = g_finite_d = nullptr;
+        }
+    }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
                  all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : "");
@@ -1156,6 +1213,28 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         gpu_stamp(g_stage_d, slot, cs);
     };
 
+    // STRATA_VERIFY_FINITE_TRACE=1: scan a stage's output for a NaN or an infinity.  The scan is the #879 guard's
+    // own kernel (logits_nonfinite_rows): one word per row slice, written on every launch, into this stage's own
+    // slice of this window size's region.  The host reads the words after the window's sync.
+    if (g_finite_trace && T >= 1 && T <= strata::kernels::kVerifyMaxT) {
+        g_finite_n[T] = 0;
+        if (g_finite_h != nullptr)
+            std::memset(g_finite_h + (size_t) T * kFiniteTraceMax * kFiniteTraceWords, 0,
+                        (size_t) kFiniteTraceMax * kFiniteTraceWords * sizeof(uint32_t));
+    }
+    auto finite_stage = [&](const char* name, int64_t layer, const char* what, const float* data, int rows, int cols) {
+        if (!g_finite_trace || g_finite_d == nullptr) return;
+        if (T < 1 || T > strata::kernels::kVerifyMaxT) return;
+        if (data == nullptr || rows <= 0 || cols <= 0) return;
+        int& cnt = g_finite_n[T];
+        if (cnt >= kFiniteTraceMax) return;
+        const int slot = cnt++;
+        g_finite_rec[T][slot] = FiniteTraceRec{name, layer, what};
+        strata::kernels::logits_nonfinite_rows(
+            data, rows, cols,
+            g_finite_d + ((size_t) T * kFiniteTraceMax + (size_t) slot) * kFiniteTraceWords, cs);
+    };
+
     // ---- the window's inputs, from mapped staging.  With branches the steps and positions (first read by the first
     // layer's mixer) cross PCIe on side 1 beside the embedding and the first hyper-connection read.
     copy_i32_from_mapped(tok_, m_tok_, T, cs);
@@ -1200,6 +1279,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              row_codes, row_groups, emb_, cs);
         broadcast_streams(emb_, R_, N, (int) HC, T, cs);
     }
+    if (lb_ == 0) finite_stage("embed", 0, "emb_", emb_, T, (int) N);   // the embedding the first layer reads
 
     // per-layer state indices (GDN and QSA layers are numbered separately)
     std::vector<int64_t> gdn_idx((size_t) g.n_layers, -1), qsa_idx((size_t) g.n_layers, -1);
@@ -1351,6 +1431,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         };
         stage("hc-read-attn", l);
         const bool q8_attn = gr_read_group(0, pending, inj2_, inj_);   // true: xq_ holds mixed's q8_1 (STRATA_QFUSE)
+        finite_stage("hc-read-attn", l, "mixed_", mixed_, T, (int) N);   // the attention half's mixer input
         {   // measurement only: STRATA_DUMMY_NODES=k adds k empty kernel nodes per layer (what one node costs in a window)
             static const int dummy = [] { const char* e = std::getenv("STRATA_DUMMY_NODES"); return e != nullptr ? std::atoi(e) : 0; }();
             for (int d = 0; d < dummy; ++d) gpu_noop(cs);
@@ -1596,6 +1677,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
                 if (!mm(wout, bo_ + tb * N, (int) ZV, (int) N, y_ + (size_t) tb * ZV, ZV)) return false;
+                finite_stage("gdn-recurrence", l, "y_", y_ + (size_t) tb * ZV, n, (int) ZV);
+                finite_stage("gdn-mixer", l, "bo_", bo_ + (size_t) tb * N, n, (int) N);
             } else {
                 // ======================= QSA =======================
                 const int64_t qi = qsa_idx[(size_t) l];
@@ -1981,6 +2064,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 stamp(l, 14, grp);
                 quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
                 if (!mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N, attn32_ + tb * NH * HD, NH * HD)) return false;
+                finite_stage("qsa-mixer", l, "bo_", bo_ + (size_t) tb * N, n, (int) N);
             }
         } catch (const std::exception& e) {
             err = "verify layer " + std::to_string(l) + ": " + e.what();
@@ -1989,6 +2073,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         stamp(l, 16, grp);
         stage("hc-read-ffn", l);
         const bool q8_ffn = gr_read_group(1, true, inj_, inj2_);   // true: nat_xq_ holds the MoE input's q8_1 (STRATA_QFUSE)
+        finite_stage("hc-read-ffn", l, "mixed_", mixed_, T, (int) N);   // the FFN half's mixer input
         stamp(l, 32, grp);   // the profile only: the FFN-side read ends here, the router starts
         // with CPU experts in the window the shared expert forks off once the doorbell is published (it no longer
         // competes with it for the GPU's first microseconds); STRATA_SH_FORK_LATE=0 forks at the top as before
@@ -2058,6 +2143,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             mb.logits = logits_ + t * NE; mb.ids = ids_ + t * K; mb.weights = w_ + t * K;
             if (!moe_route(wt, g, l, K, mb, mixed_ + t * N, cs, err, nullptr)) return false;
         }
+        finite_stage("router", l, "logits_", logits_ + (size_t) tb * NE, n, (int) NE);   // the router's own logits
         // STRATA_ROUTE_PRIOR=lambda (opt-in, changes the output): the top-10 picked again with a logit bonus for the
         // resident experts; the weights stay the router's (route_prior.cu)
         static const float route_prior = [] { const char* v = std::getenv("STRATA_ROUTE_PRIOR"); return v ? (float) std::atof(v) : 0.0f; }();
@@ -2261,6 +2347,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
+        finite_stage("shared", l, "shared_", shared_ + (size_t) tb * N, n, (int) N);   // the shared expert's rows
+        finite_stage("experts", l, "parts_", parts_out, (int) (n * K), (int) N);   // the routed experts' rows, before the combine
         stage("combine", l);
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
@@ -2285,6 +2373,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         if (remote_opt_) remote_opt_->combine(bo_ + tb * N, y_dummy_ + tb * N, tb, n,
                               device_plan_ ? skip_ + grp : nullptr, ring, cs);
+        // the helper-GPU combine wrote bo_ over PCIe, not on this stream: the scan would race it
+        if (!remote_opt_) finite_stage("combine", l, "bo_", bo_ + (size_t) tb * N, n, (int) N);
         stamp(l, 24, grp);
         if (l == g.n_layers - 1) {
             if (!fuse_head_gr) {
@@ -2391,6 +2481,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
             }
         }
+        finite_stage("head-mix", g.n_layers, "head_mixed_", head_mixed_, T, (int) N);   // the head's mixer output
         if (head_ != nullptr && head_->loaded()) {
             try {
                 native_quantize_q8_1(head_mixed_, xq_, (int) N, T, cs);
@@ -4170,6 +4261,8 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     nf_row_ = -1;
     nf_pos_ = -1;
     nf_mask_ = 0;
+    // STRATA_VERIFY_FINITE_TRACE=1: the first stage whose output was not finite (the window's own sync is behind us)
+    if (g_finite_trace) dump_finite_trace("the window's stages", T);
     if (!nan_guard_on() || h_nf_ == nullptr || !last_stage()) return;   // (a stage without the head checks nothing)
     const volatile uint32_t* f = h_nf_;
     for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t)
