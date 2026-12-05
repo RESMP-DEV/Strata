@@ -77,11 +77,14 @@ void fused_gr_set_fast(int on);
 /// read's: plain (0.1.31's default: the norm one block per token, the down projection on 41 blocks), split (the norm
 /// one block per token and stream, then the plain down projection) and staged (split's norm, and the down
 /// projection's activations staged ahead by cp.async, two half-stream tiles in flight, bank-conflict-free).
-/// `fused_gr_check` runs all of them and the single-token read on the current card with random weights and inputs
+/// `fused_gr_check` runs all of them and the single-token reads on the current card with random weights and inputs
 /// (1..8 tokens, with and without the pending write) and from then on uses there the newest one that agrees with the
 /// plain read bit for bit; STRATA_HC_SPLIT=0 keeps the plain read, =1 stops at split.  It runs once per card
 /// (Verifier::init calls it) and prints which one runs.  On a card it has not checked, `fused_gr_variant` is the
 /// plain read unless STRATA_HC_SPLIT=1 or 2 names a variant.
+/// The plain read is compared with the single-token reads at EVERY T (1..8), not only at T 1: the contract above
+/// holds for every T.  That comparison runs at every geometry; the split and staged probes run only where their
+/// shape is proven (Flash-Next's), so at another geometry the plain read is used.
 void fused_gr_check();
 int fused_gr_variant();
 
