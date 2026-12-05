@@ -37,13 +37,8 @@ constexpr int NH = (int) strata::core::kCompiledGeometry.n_head;            // 1
 constexpr int NKV = (int) strata::core::kCompiledGeometry.n_head_kv;        // 2
 constexpr int HDIM = (int) strata::core::kCompiledGeometry.head_dim;        // 256
 #else
-#if defined(STRATA_GEOMETRY_QWEN4_35B)
-constexpr int N = 2048, HC = 4, D = N * HC, LR = 256;
-constexpr int S = 128, HK = 16, HV = 32, C = 8192;
-#else
 constexpr int N = 2560, HC = 4, D = N * HC, LR = 320;
 constexpr int S = 128, HK = 16, HV = 48, C = 10240;
-#endif
 static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core::kCompiledGeometry.hc &&
                   LR == strata::core::kCompiledGeometry.hc_lr && HV == strata::core::kCompiledGeometry.ssm_v_heads &&
                   C == strata::core::kCompiledGeometry.ssm_conv_channels,

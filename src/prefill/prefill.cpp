@@ -144,13 +144,8 @@ constexpr int64_t NH = strata::core::kCompiledGeometry.n_head;            // 16
 constexpr int64_t NKV = strata::core::kCompiledGeometry.n_head_kv;        // 2
 constexpr int64_t HDIM = strata::core::kCompiledGeometry.head_dim;        // 256
 #else
-#if defined(STRATA_GEOMETRY_QWEN4_35B)
-constexpr int64_t N = 2048, HC = 4, D = N * HC, LR = 256, K = 8, NE = 256;
-constexpr int64_t C = 8192, ZV = 4096, HV = 32;
-#else
 constexpr int64_t N = 2560, HC = 4, D = N * HC, LR = 320, K = 10, NE = 512;
 constexpr int64_t C = 10240, ZV = 6144, HV = 48;
-#endif
 static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core::kCompiledGeometry.hc &&
                   LR == strata::core::kCompiledGeometry.hc_lr && K == strata::core::kCompiledGeometry.n_expert_used &&
                   NE == strata::core::kCompiledGeometry.n_expert && C == strata::core::kCompiledGeometry.ssm_conv_channels &&
@@ -174,6 +169,13 @@ static_assert(NH == strata::core::kCompiledGeometry.n_head &&
               "prefill's attention heads follow from the compiled geometry");
 static_assert(D == HC * N && ZV == HV * strata::core::kCompiledGeometry.ssm_state_size,
               "prefill's derived widths follow from the compiled geometry");
+// m.q is sized T*ZV floats (one row per token), but the prompt path uses it as T rows of NH heads x HDIM with row
+// stride ZV: rms_rows walks it packed (rows = T*NH, ld = HDIM) while rope and the QSA calls walk it with ld = ZV.
+// Those two views only address the same memory when NH*HDIM == ZV, so a geometry that breaks the identity would
+// silently corrupt the query rows instead of failing the build.
+static_assert(strata::core::kCompiledGeometry.ssm_value_dim ==
+                  strata::core::kCompiledGeometry.n_head * strata::core::kCompiledGeometry.head_dim,
+              "m.q's row width (ssm_value_dim) must equal the query rows (n_head * head_dim)");
 // plan v0.3 P6: staging holds the largest blob of the pack (a native pack's blobs differ per layer)
 inline int64_t MAXBLOB() { return (int64_t) strata::kernels::cpu::expert_layout().max_blob; }
 constexpr int STAGE = 8;           // host->device expert staging ring (chunks below stream_all_min())
