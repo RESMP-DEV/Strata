@@ -2717,6 +2717,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         auto ple_land = [&]() -> bool {
             if (!ple_pending) return true;
             ple_pending = false;
+            if (std::getenv("STRATA_DEBUG_PLE") != nullptr) {
+                const cudaError_t se = cudaStreamSynchronize(m.cs);
+                if (se != cudaSuccess) {
+                    err = std::string("prefill: the stream failed before the PLE upload: ") + cudaGetErrorString(se);
+                    return false;
+                }
+            }
             {
                 const cudaError_t sticky = cudaGetLastError();
                 if (sticky != cudaSuccess) {
