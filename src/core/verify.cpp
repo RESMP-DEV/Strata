@@ -221,6 +221,47 @@ bool env_on(const char* name) {
     const char* e = std::getenv(name);
     return e != nullptr && e[0] != 0 && e[0] != '0';
 }
+
+// ---- STRATA_VERIFY_STAGE_TRACE=1: THE STAGE TRACE (the instrument that pins an illegal memory access).
+//
+// Every stage the verify window enters records the GPU's clock into a MAPPED buffer; the stage's NAME is kept on
+// the host, in capture order.  After the window's sync - on the failure path too - the last stage with a
+// timestamp is the stage the GPU reached, and the stage that faulted is the one right after it (the faulting
+// kernel never wrote its own stamp).  So ONE run localizes the fault to one stage of one layer, with no
+// guessing and no rebuild per hypothesis.  Off unless the variable is set; nothing else changes.
+const bool g_stage_trace = env_on("STRATA_VERIFY_STAGE_TRACE");
+constexpr int kStageTraceMax = 8192;
+struct StageTraceRec {
+    const char* name;
+    int64_t layer;
+};
+StageTraceRec g_stage_rec[kStageTraceMax];
+int g_stage_n = 0;
+unsigned long long* g_stage_h = nullptr;   ///< the mapped host copy (read after the window's sync)
+unsigned long long* g_stage_d = nullptr;   ///< the device alias the GPU stamps
+
+/// The stages the GPU reached, newest last.  `what` says why the dump happened.
+void dump_stage_trace(const char* what) {
+    if (!g_stage_trace || g_stage_h == nullptr || g_stage_n <= 0) return;
+    int last = -1;
+    unsigned long long t0 = ~0ull;
+    for (int i = 0; i < g_stage_n; ++i) {
+        const unsigned long long t = *(const volatile unsigned long long*) (g_stage_h + i);
+        if (t != 0) {
+            last = i;
+            if (t < t0) t0 = t;
+        }
+    }
+    std::fprintf(stderr, "strata verify stage trace: %s; the GPU reached stage %d of %d: %s (layer %lld)\n", what, last,
+                 g_stage_n, last >= 0 ? g_stage_rec[last].name : "-",
+                 last >= 0 ? (long long) g_stage_rec[last].layer : -1LL);
+    for (int i = last - 3; i <= last; ++i)
+        if (i >= 0 && i < g_stage_n)
+            std::fprintf(stderr, "   %4d %-24s layer %3lld  t=%9.1f us\n", i, g_stage_rec[i].name,
+                         (long long) g_stage_rec[i].layer,
+                         (double) (*(const volatile unsigned long long*) (g_stage_h + i) - t0) / 1000.0);
+    std::fflush(stderr);
+}
 #if defined(STRATA_USE_HIP)
 const bool g_coherent = env_on("STRATA_VERIFY_COHERENT");
 const bool g_doorbell_store = env_on("STRATA_DOORBELL_STORE");
@@ -1005,6 +1046,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
         }
         if (!ok2) { cudaGetLastError(); all_resident_ = false; device_plan_ = false; }
     }
+    if (g_stage_trace && g_stage_h == nullptr) {
+        // the stage trace's own mapped buffer: the GPU stamps it, the host reads it after the window's sync
+        if (!mapped(kStageTraceMax * sizeof(unsigned long long), (void**) &g_stage_h, (void**) &g_stage_d)) {
+            (void) cudaGetLastError();
+            g_stage_h = g_stage_d = nullptr;
+        }
+    }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
                  all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : "");
@@ -1094,6 +1142,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     const int hrow0 = batch_rec_ ? row_base_ : 0;   // a slot group's own hand-off rows
     // STRATA_BATCH_SELF_COMMIT: the window keeps its rows (no commit graph, nothing to snapshot for one)
     const bool keep_rows = batch_rec_ && batch_self_commits(brow_, T);
+
+    // STRATA_VERIFY_STAGE_TRACE=1: name the stage the window is entering.  The GPU's stamp lands in the trace's
+    // mapped buffer at that point of the graph, so the last stamped stage is where the GPU stopped.
+    if (g_stage_trace) {
+        g_stage_n = 0;
+        if (g_stage_h != nullptr) std::memset(g_stage_h, 0, kStageTraceMax * sizeof(unsigned long long));
+    }
+    auto stage = [&](const char* name, int64_t layer) {
+        if (!g_stage_trace || g_stage_d == nullptr || g_stage_n >= kStageTraceMax) return;
+        const int slot = g_stage_n++;
+        g_stage_rec[slot] = StageTraceRec{name, layer};
+        gpu_stamp(g_stage_d, slot, cs);
+    };
 
     // ---- the window's inputs, from mapped staging.  With branches the steps and positions (first read by the first
     // layer's mixer) cross PCIe on side 1 beside the embedding and the first hyper-connection read.
@@ -1288,6 +1349,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return fused_gr_read_multi(fa, n, xn_ + (size_t) tb * HC * N, cs, (prof_on_ && grp == 0) ? prof_ : nullptr,
                                 (int) (l * kProfPer + (half == 0 ? 27 : 30)));
         };
+        stage("hc-read-attn", l);
         const bool q8_attn = gr_read_group(0, pending, inj2_, inj_);   // true: xq_ holds mixed's q8_1 (STRATA_QFUSE)
         {   // measurement only: STRATA_DUMMY_NODES=k adds k empty kernel nodes per layer (what one node costs in a window)
             static const int dummy = [] { const char* e = std::getenv("STRATA_DUMMY_NODES"); return e != nullptr ? std::atoi(e) : 0; }();
@@ -1365,6 +1427,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             return true;
         };
+        stage(is_qsa_layer(g, l) ? "qsa-mixer" : "gdn-mixer", l);
         try {
             if (!is_qsa_layer(g, l)) {
                 // ======================= GDN =======================
@@ -1924,6 +1987,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             return false;
         }
         stamp(l, 16, grp);
+        stage("hc-read-ffn", l);
         const bool q8_ffn = gr_read_group(1, true, inj_, inj2_);   // true: nat_xq_ holds the MoE input's q8_1 (STRATA_QFUSE)
         stamp(l, 32, grp);   // the profile only: the FFN-side read ends here, the router starts
         // with CPU experts in the window the shared expert forks off once the doorbell is published (it no longer
@@ -1941,6 +2005,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         // the window's rows routed in 2 launches (one router GEMV reading the weight once, one
         // top-10) instead of 2 per token; every row's arithmetic is the single-token call's (STRATA_DEC_BATCH=0: old)
+        stage("router", l);
         const WeightRef* w_router = v.get("ffn_gate_inp.weight");
         // S26 STRATA_LFUSE=1: the shared expert's gate row rides in the router GEMV launch, its sigmoid + row scale
         // move into the combine, gate + up share one launch (all bitwise; resident combine path, 2-8 rows only)
@@ -2040,6 +2105,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         stamp(l, 17, grp);
         bool qdedup = false;   // STRATA_VERIFY_QDEDUP took effect: the experts' q8_1 image of xm is already made
         {
+            stage("shared", l);
             const WeightRef *wgi = need(v, "ffn_gate_inp_shexp.weight", err), *wsg = need(v, "ffn_gate_shexp.weight", err),
                             *wsu = need(v, "ffn_up_shexp.weight", err), *wsd = need(v, "ffn_down_shexp.weight", err);
             if (!wgi || !wsg || !wsu || !wsd) return false;
@@ -2121,6 +2187,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                hit_xs_ + (size_t) tb * (N / 32), hit_scratch_, dst_buf, cs);
             }
         };
+        stage("experts", l);
         bool hits_in_combine = false;
         if (ar_on()) {
             stamp(l, 19, grp);
@@ -2194,6 +2261,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         if (sh_stream_on() && !prof_on_ && sh_cs_ != nullptr && ev_fork_ != nullptr && ev_join_ != nullptr) {
             cudaStreamWaitEvent(cs, ev_join_, 0);
         }
+        stage("combine", l);
         if (sg_gated_[grp]) {   // STRATA_LFUSE: the shared expert's gate was not applied: the combine applies it (all rows are hits)
             try {
                 native_moe_combine_multi_hits_gated(parts_out, w_ + tb * K, shared_ + tb * N, sh_g_ + tb, bo_ + tb * N, N, K, n, cs);
@@ -2253,6 +2321,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     // ---- the head, T columns, and the argmax of each
     stamp(g.n_layers, 0, 0);
     {
+        stage("head", g.n_layers);
         const WeightRef *hn = wt.find("output_hc_norm.weight"), *hd = wt.find("output_hc_down.weight"),
                         *hu = wt.find("output_hc_up.weight");
         if (!hn || !hd || !hu) { err = "verify: an output_hc_* weight is missing"; return false; }
@@ -2845,6 +2914,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     std::optional<HostGraphLaunch> launch_o;   // (not set when the previous stage launched this window already)
 #endif
     if (!pre) {
+        if (g_stage_trace && g_stage_h != nullptr) std::memset(g_stage_h, 0, kStageTraceMax * sizeof(unsigned long long));
         if (trace_h_ != nullptr) std::memset(trace_h_, 0, trace_n_ * 8);   // #649: this window's breadcrumbs only
         std::atomic_thread_fence(std::memory_order_seq_cst);
         trace_ev("WINDOW", -1, -1, pos0 * 16 + T);
@@ -2868,7 +2938,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         const cudaError_t le = cudaGraphLaunch(ar_off_ ? exec_nr_[T] : exec_[T], cs_);
 #endif
         trace_ev("LAUNCHED", -1, -1, (int64_t) le);
-        if (le != cudaSuccess) { err = std::string("verify: launch: ") + cudaGetErrorString(le); return false; }
+        if (le != cudaSuccess) {
+            dump_stage_trace("the launch failed");
+            err = std::string("verify: launch: ") + cudaGetErrorString(le);
+            return false;
+        }
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
         (void) launch_o->query();
 #else
@@ -3032,7 +3106,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
             copy_used_ = false;
         }
         if (!ok) return false;
-        if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
+        if (se != cudaSuccess) {
+            dump_stage_trace("the window faulted");
+            err = std::string("verify: ") + cudaGetErrorString(se);
+            return false;
+        }
         if (handoff_failed(err)) return false;   // a middle stage of three or more: its own hand-in
         if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871, as below
             *(volatile uint32_t*) h_plan_err_ = 0;
@@ -3052,6 +3130,7 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
     const cudaError_t launch_result = launch_o ? launch_o->finish() : cudaSuccess;
     if (launch_result != cudaSuccess) {
+        dump_stage_trace("the window faulted");
         err = std::string("verify: launch: ") + cudaGetErrorString(launch_result);
         return false;
     }
@@ -3059,7 +3138,12 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     trace_ev("SYNC", -1, -1, 0);
     const cudaError_t se = cudaStreamSynchronize(cs_);
     trace_ev("SYNCED", -1, -1, (int64_t) se);
-    if (se != cudaSuccess) { err = std::string("verify: ") + cudaGetErrorString(se); return false; }
+    if (se != cudaSuccess) {
+        dump_stage_trace("the window faulted");
+        err = std::string("verify: ") + cudaGetErrorString(se);
+        return false;
+    }
+    if (g_stage_trace) dump_stage_trace("the window finished");
     if (handoff_failed(err)) return false;   // a stale hand-off: nothing of this window is used
     if (ar_on() && h_plan_err_ != nullptr && *(volatile uint32_t*) h_plan_err_ != 0) {   // #871: refresh_ar saw the table whole
         *(volatile uint32_t*) h_plan_err_ = 0;
