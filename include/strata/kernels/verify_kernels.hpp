@@ -175,6 +175,9 @@ void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int3
 /// be mapped host memory read after the window's own sync.  Graph-capturable; CUDA and HIP.
 inline constexpr int kNonfiniteBlocks = 16;
 void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* flags, void* stream);
+/// The finite trace's magnitude half: maxabs[t] = max |x| over row t's n floats, for n_rows rows.  Like the
+/// guard above it writes every word on every launch, so `maxabs` can be mapped host memory read after the sync.
+void logits_maxabs_rows(const float* logits, int n_rows, int n, float* maxabs, void* stream);
 /// True where row_top_prob_split runs as its own kernel (CUDA; AMD keeps the one-block row_top_prob, so it calls
 /// that).  STRATA_MULTI_BLOCK_ARGMAX=0: off.
 bool multi_block_head_ops();

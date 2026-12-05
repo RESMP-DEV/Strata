@@ -286,6 +286,8 @@ FiniteTraceRec g_finite_rec[strata::kernels::kVerifyMaxT + 1][kFiniteTraceMax];
 int g_finite_n[strata::kernels::kVerifyMaxT + 1] = {0};
 uint32_t* g_finite_h = nullptr;   ///< the mapped host copy (read after the window's sync)
 uint32_t* g_finite_d = nullptr;   ///< the device alias the GPU writes
+float* g_maxabs_h = nullptr;      ///< the same stages' max |x| per row (the finite trace's magnitude half)
+float* g_maxabs_d = nullptr;      ///< the device alias the GPU writes
 
 /// The first stage whose output was not finite, read after the window's sync.  `what` says why the dump happened.
 void dump_finite_trace(const char* what, int T) {
@@ -304,6 +306,18 @@ void dump_finite_trace(const char* what, int T) {
                      "%s (layer %lld), buffer %s\n",
                      what, i, cnt, g_finite_rec[T][i].name, (long long) g_finite_rec[T][i].layer,
                      g_finite_rec[T][i].what ? g_finite_rec[T][i].what : "-");
+        if (g_maxabs_h != nullptr) {
+            const int from = i > 15 ? i - 15 : 0;
+            for (int j = from; j <= i; ++j) {
+                const float* rowmax =
+                    g_maxabs_h + ((size_t) T * kFiniteTraceMax + (size_t) j) * strata::kernels::kVerifyMaxT;
+                float mx = 0.0f;
+                for (int r = 0; r < T; ++r) mx = fmaxf(mx, rowmax[r]);
+                std::fprintf(stderr, "  finite trace magnitude: stage %d %s (layer %lld) %s: row0 %.4g max %.4g\n", j,
+                             g_finite_rec[T][j].name, (long long) g_finite_rec[T][j].layer,
+                             g_finite_rec[T][j].what ? g_finite_rec[T][j].what : "-", (double) rowmax[0], (double) mx);
+            }
+        }
         std::fflush(stderr);
         return;
     }
@@ -1110,6 +1124,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
             g_finite_h = g_finite_d = nullptr;
         }
     }
+    if (g_finite_trace && g_maxabs_h == nullptr) {
+        // the magnitude half: one max |x| per row per stage, so the dump can say how large the finite inputs were
+        const size_t bytes =
+            (size_t) (strata::kernels::kVerifyMaxT + 1) * kFiniteTraceMax * strata::kernels::kVerifyMaxT * sizeof(float);
+        if (!mapped(bytes, (void**) &g_maxabs_h, (void**) &g_maxabs_d)) {
+            (void) cudaGetLastError();
+            g_maxabs_h = g_maxabs_d = nullptr;
+        }
+    }
     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
                  (double) count.used / 1048576.0,
                  all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : "");
@@ -1233,6 +1256,10 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         strata::kernels::logits_nonfinite_rows(
             data, rows, cols,
             g_finite_d + ((size_t) T * kFiniteTraceMax + (size_t) slot) * kFiniteTraceWords, cs);
+        if (g_maxabs_d != nullptr)
+            strata::kernels::logits_maxabs_rows(
+                data, rows, cols,
+                g_maxabs_d + ((size_t) T * kFiniteTraceMax + (size_t) slot) * strata::kernels::kVerifyMaxT, cs);
     };
 
     // ---- the window's inputs, from mapped staging.  With branches the steps and positions (first read by the first

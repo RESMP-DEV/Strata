@@ -943,6 +943,34 @@ void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* fla
     check("logits_nonfinite_rows");
 }
 
+namespace {
+/* One block a row: the row's max |x|, so the finite trace reports a magnitude and not only NaN/Inf. */
+__global__ void logits_maxabs_kernel(const float* __restrict__ logits, int n, float* __restrict__ maxabs) {
+    const int row = (int) blockIdx.y;
+    const float* l = logits + (size_t) row * n;
+    float m = 0.0f;
+    for (int v = (int) threadIdx.x; v < n; v += (int) blockDim.x) m = fmaxf(m, fabsf(l[v]));
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
+    __shared__ float warp_max[32];
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    if (lane == 0) warp_max[warp] = m;
+    __syncthreads();
+    if (warp == 0) {
+        m = lane < (int) (blockDim.x >> 5) ? warp_max[lane] : 0.0f;
+#pragma unroll
+        for (int o = 4; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
+        if (lane == 0) maxabs[row] = m;
+    }
+}
+}  // namespace
+
+void logits_maxabs_rows(const float* logits, int n_rows, int n, float* maxabs, void* stream) {
+    if (n_rows <= 0 || n <= 0) return;
+    logits_maxabs_kernel<<<dim3(1, (unsigned) n_rows), 256, 0, (cudaStream_t) stream>>>(logits, n, maxabs);
+    check("logits_maxabs_rows");
+}
+
 bool multi_block_head_ops() {
 #if defined(__HIPCC__)
     return false;
