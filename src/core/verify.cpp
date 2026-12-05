@@ -2072,8 +2072,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         }
         stamp(l, 16, grp);
         stage("hc-read-ffn", l);
+        // The attention half's injection is consumed only by the FFN read, so a poisoned or unwritten inj_
+        // surfaces one stage later as a non-finite mixed_.  Scan it after the GDN/QSA block, before the read.
+        finite_stage("hc-inj-attn-post", l, "inj_", inj_, T, (int) HC);
         const bool q8_ffn = gr_read_group(1, true, inj_, inj2_);   // true: nat_xq_ holds the MoE input's q8_1 (STRATA_QFUSE)
         finite_stage("hc-read-ffn", l, "mixed_", mixed_, T, (int) N);   // the FFN half's mixer input
+        finite_stage("hc-inj-ffn", l, "inj2_", inj2_, T, (int) HC);
+        finite_stage("hc-lo-ffn", l, "lo_", lo_, T, (int) g.hc_lr);
         stamp(l, 32, grp);   // the profile only: the FFN-side read ends here, the router starts
         // with CPU experts in the window the shared expert forks off once the doorbell is published (it no longer
         // competes with it for the GPU's first microseconds); STRATA_SH_FORK_LATE=0 forks at the top as before
