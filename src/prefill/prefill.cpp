@@ -2682,6 +2682,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             }
         }
         if (hand_in_ == nullptr) gr_broadcast(m.emb, m.R, T, m.cs);
+        {
+            const cudaError_t ee = cudaGetLastError();
+            if (ee != cudaSuccess) {
+                err = std::string("prefill: the embedding broadcast failed: ") + cudaGetErrorString(ee);
+                return false;
+            }
+        }
         // ---- the PLE rows of the whole chunk, one batched SSD request on a thread (see ple_gather).  A later chunk's
         // were read ahead during the previous chunk; the first chunk's are read beside layer 0 - they are needed from
         // layer 1 on, and gathering them here first left the GPU idle for the whole read (~0.4 s of a 32K prompt)
@@ -2695,6 +2702,13 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         auto ple_land = [&]() -> bool {
             if (!ple_pending) return true;
             ple_pending = false;
+            {
+                const cudaError_t sticky = cudaGetLastError();
+                if (sticky != cudaSuccess) {
+                    err = std::string("prefill: a sticky error before the PLE upload: ") + cudaGetErrorString(sticky);
+                    return false;
+                }
+            }
             const auto tp = Clock::now();
             if (!ple_next.get()) {
                 err = ple_next_err;
