@@ -43,6 +43,8 @@
 #include "strata/kernels/native_qsa.hpp"
 #include "strata/kernels/native_qsa_indexer.hpp"
 #include "strata/kernels/native_rope.hpp"
+static float* g_dbg_win_bo = nullptr;   // STRATA_DBG_WIN_BO: the layer-0 attention output, capturable copy
+static float* g_dbg_win_mixed = nullptr;   // STRATA_DBG_WIN_MIXED: the layer-0 GR-mix output, capturable copy
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/pdl.hpp"
 #include "strata/kernels/ple.hpp"
@@ -1461,6 +1463,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         };
         stage("hc-read-attn", l);
         const bool q8_attn = gr_read_group(0, pending, inj2_, inj_);   // true: xq_ holds mixed's q8_1 (STRATA_QFUSE)
+        if (g_dbg_win_mixed != nullptr) {
+            static bool mixed_copied = false;
+            if (!mixed_copied) {
+                mixed_copied = true;
+                cudaMemcpyAsync(g_dbg_win_mixed, mixed_, (size_t) T * (size_t) N * sizeof(float),
+                                cudaMemcpyDeviceToDevice, cs_);
+            }
+        }
         finite_stage("hc-read-attn", l, "mixed_", mixed_, T, (int) N);   // the attention half's mixer input
         {   // measurement only: STRATA_DUMMY_NODES=k adds k empty kernel nodes per layer (what one node costs in a window)
             static const int dummy = [] { const char* e = std::getenv("STRATA_DUMMY_NODES"); return e != nullptr ? std::atoi(e) : 0; }();
@@ -1707,6 +1717,19 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
                 if (!mm(wout, bo_ + tb * N, (int) ZV, (int) N, y_ + (size_t) tb * ZV, ZV)) return false;
+                // STRATA_DBG_WIN_BO=<path>: the layer-0 attention output before the GR write, for the
+                // batched-prefill versus decode-window bisection.  The copy is capturable; the host reads it
+                // after the window.  Inert when unset.
+                if (l == lb_) {
+                    static const char* win_bo = std::getenv("STRATA_DBG_WIN_BO");
+                    static bool dbg_copied = false;
+                    if (win_bo != nullptr && !dbg_copied) {
+                        dbg_copied = true;
+                        if (g_dbg_win_bo != nullptr)
+                            cudaMemcpyAsync(g_dbg_win_bo, bo_, (size_t) T * (size_t) N * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, cs_);
+                    }
+                }
                 finite_stage("gdn-recurrence", l, "y_", y_ + (size_t) tb * ZV, n, (int) ZV);
                 finite_stage("gdn-mixer", l, "bo_", bo_ + (size_t) tb * N, n, (int) N);
             } else {
@@ -2606,6 +2629,10 @@ bool Verifier::capture(int T, std::string& err) {
         else
             (void) cudaGetLastError();
     }
+    if (std::getenv("STRATA_DBG_WIN_BO") != nullptr && g_dbg_win_bo == nullptr)
+        cudaMalloc(&g_dbg_win_bo, (size_t) strata::kernels::kVerifyMaxT * (size_t) g_->n_embd * sizeof(float));
+    if (std::getenv("STRATA_DBG_WIN_MIXED") != nullptr && g_dbg_win_mixed == nullptr)
+        cudaMalloc(&g_dbg_win_mixed, (size_t) strata::kernels::kVerifyMaxT * (size_t) g_->n_embd * sizeof(float));
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         err = "verify: begin capture failed";
         return false;
@@ -2999,6 +3026,8 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
                    std::string& err) {
 #if defined(STRATA_GPU_METAL)
     (void) pool;
+    if (std::getenv("STRATA_DBG_WIN_BO") != nullptr && g_dbg_win_bo == nullptr)
+        cudaMalloc(&g_dbg_win_bo, (size_t) kVerifyMaxT * (size_t) g.n_embd * sizeof(float));
     (void) user;
     return strata::metal_engine::window_run(metal_, T, tokens, pos0, head_sampling_, out, err);
 #endif
@@ -3122,6 +3151,23 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     } else
     for (int64_t k = 0; k < steps; ++k) {
         const int64_t l = lb_ + k / G;
+        // STRATA_DBG_WIN_R=<path>: the layer-0 input residual, for the batched-prefill versus decode-window
+        // bisection.  Inert when unset.
+        if (l == lb_) {
+            static const char* win_r = std::getenv("STRATA_DBG_WIN_R");
+            static bool win_r_done = false;
+            if (win_r != nullptr && !win_r_done) {
+                win_r_done = true;
+                if (std::FILE* f = std::fopen(win_r, "wb")) {
+                    const int32_t hd[4] = {0x57494E52, (int32_t) l, (int32_t) T, (int32_t) (g.hc * g.n_embd)};
+                    std::fwrite(hd, 4, 4, f);
+                    std::vector<float> r((size_t) T * (size_t) (g.hc * g.n_embd));
+                    cudaMemcpy(r.data(), R_, r.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                    std::fwrite(r.data(), 4, r.size(), f);
+                    std::fclose(f);
+                }
+            }
+        }
         const int grp = (int) (k % G);
         const uint32_t want = (uint32_t) (k + 1);
         const Clock::time_point a = Clock::now();
@@ -3328,6 +3374,36 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         }
     }
     for (int t = 0; t < T; ++t) out[t] = ((volatile int32_t*) h_out_)[t];
+    if (g_dbg_win_bo != nullptr) {
+        static const char* win_bo = std::getenv("STRATA_DBG_WIN_BO");
+        static bool wrote = false;
+        if (win_bo != nullptr && !wrote) {
+            wrote = true;
+            if (std::FILE* f = std::fopen(win_bo, "wb")) {
+                const int32_t hd[4] = {0x57494E42, 0, (int32_t) T, (int32_t) g.n_embd};
+                std::fwrite(hd, 4, 4, f);
+                std::vector<float> r((size_t) T * (size_t) g.n_embd);
+                cudaMemcpy(r.data(), g_dbg_win_bo, r.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                std::fwrite(r.data(), 4, r.size(), f);
+                std::fclose(f);
+            }
+        }
+    }
+    if (g_dbg_win_mixed != nullptr) {
+        static const char* win_mixed = std::getenv("STRATA_DBG_WIN_MIXED");
+        static bool wrote_mixed = false;
+        if (win_mixed != nullptr && !wrote_mixed) {
+            wrote_mixed = true;
+            if (std::FILE* f = std::fopen(win_mixed, "wb")) {
+                const int32_t hd[4] = {0x57494E4D, 0, (int32_t) T, (int32_t) g.n_embd};
+                std::fwrite(hd, 4, 4, f);
+                std::vector<float> r((size_t) T * (size_t) g.n_embd);
+                cudaMemcpy(r.data(), g_dbg_win_mixed, r.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                std::fwrite(r.data(), 4, r.size(), f);
+                std::fclose(f);
+            }
+        }
+    }
     note_nonfinite(T, nullptr);
     if (static const bool dbg = std::getenv("STRATA_DBG_NAN") != nullptr; dbg) {   // debug: the first non-finite head
         static bool reported = false;

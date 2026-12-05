@@ -3019,6 +3019,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             core::progress_beat();   // the serve watchdog: a prompt chunk of 8192 tokens is still moving
             if (l > LB) pf_step("reading the prompt (batched, step sync): the experts and the rest of layer", l - 1);
             core::progress_at("reading the prompt (batched): layer", l, p0);   // #251: a stall names layer and chunk
+            // STRATA_DBG_PF_R=<path>: the layer-0 input residual, for the batched-prefill versus decode-window
+            // bisection.  Inert when unset.
+            if (l == LB) {
+                static const char* pf_r = std::getenv("STRATA_DBG_PF_R");
+                static bool pf_r_done = false;
+                if (pf_r != nullptr && !pf_r_done) {
+                    pf_r_done = true;
+                    cudaStreamSynchronize(m.cs);
+                    if (std::FILE* f = std::fopen(pf_r, "wb")) {
+                        const int32_t hd[4] = {0x50465200, (int32_t) l, (int32_t) T, (int32_t) D};
+                        std::fwrite(hd, 4, 4, f);
+                        std::vector<float> r((size_t) T * (size_t) D);
+                        cudaMemcpy(r.data(), m.R, r.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                        std::fwrite(r.data(), 4, r.size(), f);
+                        std::fclose(f);
+                    }
+                }
+            }
             const core::LayerView v(*m.wt, l);
             if (l == std::max<int64_t>(LB, 1) && !ple_land()) return false;   // the PLE rows, read from layer 1 on
             // ---- the PLE block at layer 1, token by token (its conv reads the previous tokens' rows)
@@ -3172,6 +3190,26 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     float* conv = state + (uint64_t) g.ssm_state_size * g.ssm_v_heads * g.ssm_state_size;
                     if (!native_proj(m.gemm, wqkv, m.mixed_h, m.qkv, T, v.name("attn_qkv.weight"), err, 0, 0, m.mixed_bf)) return false;
                     if (!native_proj(m.gemm, wg, m.mixed_h, m.z, T, v.name("attn_gate.weight"), err, 0, 0, m.mixed_bf)) return false;
+                    // STRATA_DBG_PF_QKV=<path>: the layer-0 QKV/gate input and output, token 0, for the
+                    // batched-prefill native-projection bisection.  Inert when unset.
+                    if (l == LB) {
+                        static const char* pf_qkv = std::getenv("STRATA_DBG_PF_QKV");
+                        static bool pf_qkv_done = false;
+                        if (pf_qkv != nullptr && !pf_qkv_done) {
+                            pf_qkv_done = true;
+                            cudaStreamSynchronize(m.cs);
+                            if (std::FILE* f = std::fopen(pf_qkv, "wb")) {
+                                const int32_t hd[4] = {0x50465158, (int32_t) l, (int32_t) T, (int32_t) N};
+                                std::fwrite(hd, 4, 4, f);
+                                std::vector<float> r((size_t) N + (size_t) C + (size_t) ZV);
+                                cudaMemcpy(r.data(), m.mixed_h, (size_t) N * 4, cudaMemcpyDeviceToHost);
+                                cudaMemcpy(r.data() + N, m.qkv, (size_t) C * 4, cudaMemcpyDeviceToHost);
+                                cudaMemcpy(r.data() + N + C, m.z, (size_t) ZV * 4, cudaMemcpyDeviceToHost);
+                                std::fwrite(r.data(), 4, r.size(), f);
+                                std::fclose(f);
+                            }
+                        }
+                    }
                     if (!bf16_proj(m.gemm, wa, m.mixed_bf, m.ab, T, v.name("ssm_alpha.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
                     if (!bf16_proj(m.gemm, wb, m.mixed_bf, m.ab + HV, T, v.name("ssm_beta.weight"), err, 2 * HV, m.mixed_bf_lo)) return false;
                     pt.mark(kPfGdnConv, cs);   // "gdn" is the projections in; the rest on their own lines
@@ -3183,6 +3221,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                    ld_y);
                     pt.mark(kPfGdnOut, cs);
                     if (!native_proj(m.gemm, wo, m.y_h, m.bo, T, v.name("ssm_out.weight"), err, 0, ld_y)) return false;
+                    // STRATA_DBG_PF_BO=<path>: the layer-0 attention output before the GR write, for the
+                    // batched-prefill versus decode-window bisection.  Inert when unset.
+                    if (l == LB) {
+                        static const char* pf_bo = std::getenv("STRATA_DBG_PF_BO");
+                        static bool pf_bo_done = false;
+                        if (pf_bo != nullptr && !pf_bo_done) {
+                            pf_bo_done = true;
+                            cudaStreamSynchronize(m.cs);
+                            if (std::FILE* f = std::fopen(pf_bo, "wb")) {
+                                const int32_t hd[4] = {0x50464200, (int32_t) l, (int32_t) T, (int32_t) N};
+                                std::fwrite(hd, 4, 4, f);
+                                std::vector<float> r((size_t) T * (size_t) N);
+                                cudaMemcpy(r.data(), m.bo, r.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                                std::fwrite(r.data(), 4, r.size(), f);
+                                std::fclose(f);
+                            }
+                        }
+                    }
                     ++gdn_index;
                 } else if (half == 0) {
                     // ======================= QSA =======================

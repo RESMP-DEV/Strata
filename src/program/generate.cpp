@@ -1249,6 +1249,29 @@ void drive_pool_multi(void* user, const float* x_f, const int32_t* ids, int64_t 
                       int64_t layer) {
     Drive* t = (Drive*) user;
     t->d.layers = layer;
+    // STRATA_DBG_WIN_FEAT=<path>: the first window's layer-0 router input, for the batched-prefill versus
+    // decode-window bisection.  Inert when unset; the row width is the 35B geometry this debug aid is for.
+    if (layer == 0) {
+        static const char* win_feat = std::getenv("STRATA_DBG_WIN_FEAT");
+        static bool win_feat_done = false;
+        static bool win_feat_said = false;
+        if (win_feat != nullptr && !win_feat_said) {
+            win_feat_said = true;
+            std::fprintf(stderr, "winfeat: layer-0 call, n_tok=%lld, env=%s\n", (long long) n_tok, win_feat);
+        }
+        if (win_feat != nullptr && !win_feat_done) {
+            win_feat_done = true;
+            if (std::FILE* ff = std::fopen(win_feat, "wb")) {
+                constexpr int64_t kDbgEmbd = 2048;
+                const int32_t hd[4] = {0x57494E46, (int32_t) layer, (int32_t) n_tok, (int32_t) kDbgEmbd};
+                std::fwrite(hd, 4, 4, ff);
+                std::vector<float> x((size_t) n_tok * (size_t) kDbgEmbd);
+                cudaMemcpy(x.data(), x_f, x.size() * sizeof(float), cudaMemcpyDeviceToHost);
+                std::fwrite(x.data(), 4, x.size(), ff);
+                std::fclose(ff);
+            }
+        }
+    }
     const Clock::time_point a = Clock::now();
     strata::core::expert_pool_dispatch_multi(t->d, x_f, ids, n_tok, k, out);
     t->cpu_ms += std::chrono::duration<double, std::milli>(Clock::now() - a).count();
