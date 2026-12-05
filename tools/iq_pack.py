@@ -23,6 +23,11 @@ its GGUF form:
                        float here but quantized in the base pack (blk.1.ple_key).
   tokenizer/           exported from the GGUF (tools/strata_tokenizer.py), with the model's chat template.
 
+The fused attn_qkv_gate is split at the width of its own layer type: a GDN (recurrent) layer's is
+[qkv(C) | gate(ZV)] and a full-attention layer's is [qkv | gate], and the two layer types' fused tensors are the
+same width, so the layer type decides the split point.  The widths come from the model's geometry (its metadata
+and its own tensors), never from a number typed into this file.
+
 Split files: every shard of the model is read (<name>-0000N-of-0000M.gguf beside --gguf; a missing shard is an
 error), so the layers may be split anyhow (Swift 1.5's GGUFs put layers 13-47 in shard 2 and the PLE table in
 shard 1).  A layer whose experts are not in shard 1 names its shard in native_experts.txt (v3).  A shard boundary
@@ -166,6 +171,7 @@ class Model:
                 if t.name in self.where:
                     raise ValueError(f"{p.name}: duplicate tensor {t.name}")
                 self.where[t.name] = (g, t, mm, p)
+        self.geometry = Geometry(self)
 
     def bytes(self, name) -> np.ndarray:
         g, t, mm, _ = self.where[name]
@@ -229,6 +235,170 @@ BETA_ALPHA_FUSED = re.compile(r"^blk\.(\d+)\.ssm_beta_alpha\.weight$")
 DT_BIAS = re.compile(r"^blk\.(\d+)\.ssm_dt\.bias$")
 
 
+def _meta_int(metadata: dict, key: str):
+    """The model's own value for a metadata key, or None when it does not declare one."""
+    value = metadata.get("qwen4exp." + key)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _tensor_width(model: Model, suffix: str, dim: int, rank: int):
+    """The width the model's `suffix` tensors have along `dim`, or None when they disagree or are absent."""
+    widths = {int(t.shape[dim]) for _, t, _, _ in model.where.values()
+              if t.name.endswith("." + suffix) and len(t.shape) == rank}
+    return widths.pop() if len(widths) == 1 else None
+
+
+class Geometry:
+    """The model's geometry: the fields the engine's ModelGeometry holds that a fused split needs.
+
+    They are read from the model's own metadata - the keys stratas::read_geometry reads - and, where the file does
+    not declare a key, from the file's own tensors, which state the same widths.  The engine refuses a file whose
+    geometry differs from the compiled one, so for every file the engine accepts these ARE the compiled geometry's
+    numbers; the packer reads them instead of repeating them.
+    """
+
+    def __init__(self, model: Model):
+        md = model.files[0].metadata
+        self.qsa_interval, self.interval_error = self._interval(model, md)
+        self.ssm_value_dim, self.value_error = self._value_dim(model, md)
+        self.ssm_conv_channels, self.conv_error = self._conv_channels(model, md, self.ssm_value_dim)
+        self.attn_widths, self.attn_error = self._attn_widths(model, md)
+
+    # ---- the layer type: the engine's rule (strata::is_qsa_layer), every qsa_interval'th layer is full attention
+    @staticmethod
+    def _interval(model, md):
+        """full_attention_interval: the rule that says which layers are full attention."""
+        declared = _meta_int(md, "full_attention_interval")
+        if declared is not None:
+            if declared < 2:
+                return None, "qwen4exp.full_attention_interval is %d; it must be at least 2" % declared
+            return declared, None
+        # The file does not declare it: the layers that carry the attention projections say which they are.  The
+        # rule puts the first full-attention layer at qsa_interval - 1, so the interval follows from it.
+        layers = {}
+        for name, (_, t, _, _) in model.where.items():
+            m = re.match(r"^blk\.(\d+)\.", name)
+            if m:
+                layers.setdefault(int(m.group(1)), set()).add(t.name)
+        mtp = {l for l, names in layers.items() if any(".nextn." in n for n in names)}
+        trunk = sorted(l for l in layers if l not in mtp)
+        qsa = [l for l in trunk if any(n.endswith(".attn_q.weight") for n in layers[l])]
+        if not qsa:
+            return None, ("cannot derive the layer split: the model file declares no "
+                          "qwen4exp.full_attention_interval and no layer carries attn_q.weight")
+        interval = qsa[0] + 1
+        if [l for l in trunk if l % interval == interval - 1] != qsa:
+            return None, ("cannot derive the layer split: the model file declares no "
+                          "qwen4exp.full_attention_interval and its full-attention layers %s do not follow the "
+                          "interval rule" % qsa)
+        return interval, None
+
+    def is_qsa(self, layer: int) -> bool:
+        """The engine's rule: `layer % qsa_interval == qsa_interval - 1` is full attention."""
+        return layer % self.qsa_interval == self.qsa_interval - 1
+
+    # ---- the GDN widths: C = ssm_conv_channels, ZV = ssm_value_dim
+    @staticmethod
+    def _value_dim(model, md):
+        """ZV: the GDN gate's width."""
+        declared = _meta_int(md, "ssm.inner_size")
+        stored = _tensor_width(model, "ssm_out.weight", 0, 2)
+        if declared is not None and stored is not None and declared != stored:
+            return None, ("qwen4exp.ssm.inner_size is %d but ssm_out.weight is %d columns wide"
+                          % (declared, stored))
+        value = declared if declared is not None else stored
+        if value is None:
+            return None, ("cannot derive the split: the model file declares no qwen4exp.ssm.inner_size and has no "
+                          "ssm_out.weight")
+        return value, None
+
+    @staticmethod
+    def _conv_channels(model, md, value_dim):
+        """C: the GDN qkv width - 2 * ssm.state_size * ssm.group_count + ZV, the engine's derivation - or the
+        file's own ssm_conv1d.weight width."""
+        state = _meta_int(md, "ssm.state_size")
+        groups = _meta_int(md, "ssm.group_count")
+        stored = _tensor_width(model, "ssm_conv1d.weight", 1, 2)
+        derived = 2 * state * groups + value_dim if state and groups and value_dim else None
+        if derived is not None and stored is not None and derived != stored:
+            return None, ("the GDN conv channels disagree: 2 x ssm.state_size (%d) x ssm.group_count (%d) + ZV (%d) "
+                          "= %d, but ssm_conv1d.weight is %d columns wide"
+                          % (state, groups, value_dim, derived, stored))
+        channels = derived if derived is not None else stored
+        if channels is None:
+            return None, ("cannot derive the split: the model file declares neither ssm.state_size and "
+                          "ssm.group_count nor an ssm_conv1d.weight")
+        return channels, None
+
+    # ---- the QSA widths: q = 2 * head_count * head_dim (the gated query), k = v = head_count_kv * head_dim
+    @staticmethod
+    def _attn_widths(model, md):
+        """The attention widths of a full-attention layer."""
+        heads = _meta_int(md, "attention.head_count")
+        kv_heads = _meta_int(md, "attention.head_count_kv")
+        head_dim = _meta_int(md, "attention.key_length")
+        declared = (2 * heads * head_dim, kv_heads * head_dim, kv_heads * head_dim) if heads and kv_heads and head_dim \
+            else None
+        stored = tuple(_tensor_width(model, "attn_%s.weight" % r, 1, 2) for r in ("q", "k", "v"))
+        if declared is not None and all(s is not None for s in stored) and declared != stored:
+            return None, ("the attention widths disagree: head_count %d and head_count_kv %d with a head width of "
+                          "%d give %s, but the file's attn_q/attn_k/attn_v are %s"
+                          % (heads, kv_heads, head_dim, list(declared), list(stored)))
+        widths = declared if declared is not None else stored
+        if widths is None or any(w is None for w in widths):
+            return None, ("cannot derive the split: the model file declares neither the attention head counts nor "
+                          "attn_q/attn_k/attn_v widths")
+        return widths, None
+
+    def attn_qkv_width(self) -> int:
+        """The Q/K/V width of a full-attention layer: q + k + v."""
+        return sum(self.attn_widths)
+
+    def split_attn_qkv_gate(self, layer: int, ne1: int):
+        """The fused attn_qkv_gate's split for `layer`: (first, second) columns, or an error string.
+
+        A GDN layer's fused tensor is [qkv(C) | gate(ZV)] - the conv channels and the value gate.  A full-attention
+        layer's is [qkv | gate], where the qkv width is the attention widths.  Both compiled geometries give the two
+        layer types the same fused width, so the layer type is what says where the split is.
+        """
+        if self.interval_error is not None:
+            return None, self.interval_error
+        if self.is_qsa(layer):
+            if self.attn_error is not None:
+                return None, self.attn_error
+            qkv = self.attn_qkv_width()
+            if ne1 < qkv:
+                return None, ("layer %d: the fused attn_qkv_gate has %d columns, fewer than Q/K/V's %d"
+                              % (layer, ne1, qkv))
+            if ne1 == qkv:
+                return None, ("layer %d: the fused attn_qkv_gate has exactly the Q/K/V widths (%d) and no gate"
+                              % (layer, qkv))
+            return (qkv, ne1 - qkv), None
+        for error in (self.value_error, self.conv_error):
+            if error is not None:
+                return None, error
+        gdn = (self.ssm_conv_channels, self.ssm_value_dim)
+        if gdn[0] + gdn[1] != ne1:
+            return None, ("layer %d: the fused attn_qkv_gate has %d columns; %s"
+                          % (layer, ne1, self._candidates(ne1)))
+        return gdn, None
+
+    def _candidates(self, ne1: int) -> str:
+        """The two candidate splits, named in the refusal message."""
+        parts = []
+        if self.ssm_conv_channels is not None and self.ssm_value_dim is not None:
+            parts.append("a GDN layer\'s is C + ZV = %d + %d = %d columns"
+                         % (self.ssm_conv_channels, self.ssm_value_dim,
+                            self.ssm_conv_channels + self.ssm_value_dim))
+        if self.attn_widths is not None and all(self.attn_widths):
+            qkv = self.attn_qkv_width()
+            parts.append("a full-attention layer\'s is the attention widths %d + %d = %d columns"
+                         % (qkv, ne1 - qkv, ne1))
+        return " and ".join(parts) if parts else "neither split fits"
+
+
 def _shared_ne1(model: Model, suffix: str, dimension: int = 1, exact: bool = False):
     """A tensor suffix's one shared output width, or a refusal naming the conflict."""
     def has_suffix(name: str) -> bool:
@@ -251,6 +421,12 @@ def split_fused(model: Model, name, g, t, mm, p):
     GGUF stores [ne0, ne1] with ne0 fastest, so splitting along ne1 preserves each row and puts the
     first engine tensor before the second.  Segment lengths are whole quantization blocks, checked
     before the pack is rewritten.
+
+    The fused attn_qkv_gate is split at ITS layer type's widths, taken from the model's geometry
+    (Geometry): a GDN layer's is [qkv(C) | gate(ZV)] and a full-attention layer's is [qkv | gate].
+    The two layer types' fused tensors are the same width in both compiled geometries, so the layer
+    type - the engine's own rule, `layer % qsa_interval == qsa_interval - 1` - is what says where
+    the split is.
     """
     dt_match = DT_BIAS.match(name)
     if dt_match is not None:
@@ -278,17 +454,13 @@ def split_fused(model: Model, name, g, t, mm, p):
         return [], f"{name} has {len(t.shape)} dimensions; a fused split tensor has two"
 
     if qkv_match is not None:
-        qkv_dim, _, error = _shared_ne1(model, ".attn_q.weight")
+        # The fused attn_qkv_gate holds two different things, one per layer type: a GDN layer's is
+        # [qkv(C) | gate(ZV)] and a full-attention layer's is [qkv | gate].  The two layer types' fused tensors
+        # are the same width, so the LAYER TYPE is what says where the split is - and the split point comes from
+        # the geometry, not from a number typed here.
+        split, error = model.geometry.split_attn_qkv_gate(int(qkv_match.group(1)), ne1)
         if error is not None:
-            return [], error
-        for suffix in (".attn_k.weight", ".attn_v.weight"):
-            width, _, error = _shared_ne1(model, suffix)
-            if error is not None:
-                return [], error
-            qkv_dim += width
-        if ne1 < qkv_dim:
-            return [], f"{name} has {ne1} columns, fewer than Q/K/V's {qkv_dim}"
-        split = (qkv_dim, ne1 - qkv_dim)
+            return [], f"{name}: {error}"
 
     if beta_match is not None:
         beta_dim, _, error = _shared_ne1(model, "ssm_a", 0, True)

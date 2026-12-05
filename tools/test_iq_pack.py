@@ -323,6 +323,11 @@ class ConversionTests(unittest.TestCase):
 
     def test_fused_qkv_gate_and_beta_alpha_split_and_dt_passes_through(self):
         values = np.linspace(-1, 1, 4 * 128, dtype=np.float32).reshape(4, 128)
+        # blk.0 is a GDN layer (layer % qsa_interval != qsa_interval - 1), so its fused attn_qkv_gate is
+        # [qkv(C) | gate(ZV)]: C = 2 * ssm.state_size * ssm.group_count + ZV = 96 and ZV = 32.
+        geometry = {"qwen4exp.ssm.inner_size": 32,
+                    "qwen4exp.ssm.state_size": 8,
+                    "qwen4exp.ssm.group_count": 4}
         fused = [
             ("blk.0.attn_qkv_gate.weight", np.ascontiguousarray(values.T), Q.BF16),
             ("blk.3.attn_q.weight", np.ascontiguousarray(values[:, :32].T), Q.BF16),
@@ -333,7 +338,7 @@ class ConversionTests(unittest.TestCase):
             ("blk.0.ssm_dt.bias", np.arange(1, dtype=np.float32), Q.F32),
         ]
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            rc, log, rows, dense, conv = pack_one(Path(tmp), fused, True)
+            rc, log, rows, dense, conv = pack_one(Path(tmp), fused, True, metadata=geometry)
             self.assertEqual(rc, 0, log)
             for source_name in ["blk.0.attn_qkv_gate.weight", "blk.0.ssm_beta_alpha.weight"]:
                 self.assertNotIn(source_name, rows)
@@ -378,6 +383,59 @@ class ConversionTests(unittest.TestCase):
             rc, log, rows, *_ = pack_one(Path(tmp), flash_next, True)
             self.assertEqual(rc, 0, log)
             self.assertEqual(set(rows), {name for name, _, _ in flash_next})
+
+    def test_fused_qkv_gate_splits_at_its_own_layer_type(self):
+        """A fused attn_qkv_gate is split at its OWN layer type's widths: C + ZV on a GDN layer, the attention
+        widths on a full-attention layer.  Both layer types' fused tensors are the same width here, so only the
+        layer type says where the split is."""
+        geometry = {"qwen4exp.full_attention_interval": 4,
+                    "qwen4exp.ssm.inner_size": 32,              # ZV
+                    "qwen4exp.ssm.state_size": 8,
+                    "qwen4exp.ssm.group_count": 4,              # C = 2 * 8 * 4 + 32 = 96
+                    "qwen4exp.attention.head_count": 2,
+                    "qwen4exp.attention.head_count_kv": 1,
+                    "qwen4exp.attention.key_length": 8}         # q = 32, k = v = 8
+        values = np.linspace(-1, 1, 4 * 128, dtype=np.float32).reshape(4, 128)
+        fused = np.ascontiguousarray(values.T)
+        layers = (0, 1, 3, 7)                                  # 0 and 1 are GDN, 3 and 7 are full attention
+        tensors = [("blk.%d.attn_qkv_gate.weight" % l, fused, Q.BF16) for l in layers]
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            rc, log, rows, dense, conv = pack_one(Path(tmp), tensors, True, metadata=geometry)
+            self.assertEqual(rc, 0, log)
+            for layer in layers:
+                self.assertNotIn("blk.%d.attn_qkv_gate.weight" % layer, rows)
+            for layer, (qkv_columns, gate_columns) in {0: (96, 32), 1: (96, 32),
+                                                        3: (48, 80), 7: (48, 80)}.items():
+                qkv = rows["blk.%d.attn_qkv.weight" % layer]
+                gate = rows["blk.%d.attn_gate.weight" % layer]
+                self.assertEqual((qkv[7], qkv[8]), ("4", str(qkv_columns)))
+                self.assertEqual((gate[7], gate[8]), ("4", str(gate_columns)))
+                for name, part in (("blk.%d.attn_qkv.weight" % layer, fused[:qkv_columns]),
+                                   ("blk.%d.attn_gate.weight" % layer, fused[qkv_columns:])):
+                    want = np.frombuffer(iq_pack.bf16_bytes(part.ravel().view(np.uint8), "F32"), dtype="<u2")
+                    np.testing.assert_array_equal(stored(rows, dense, name, "<u2"), want)
+
+    def test_fused_qkv_gate_of_an_unknown_width_is_refused(self):
+        """A fused width that is neither type's sum is refused by name, with the two sums."""
+        geometry = {"qwen4exp.full_attention_interval": 4,
+                    "qwen4exp.ssm.inner_size": 32,
+                    "qwen4exp.ssm.state_size": 8,
+                    "qwen4exp.ssm.group_count": 4,
+                    "qwen4exp.attention.head_count": 2,
+                    "qwen4exp.attention.head_count_kv": 1,
+                    "qwen4exp.attention.key_length": 8}
+        values = np.linspace(-1, 1, 4 * 100, dtype=np.float32).reshape(4, 100)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            rc, log, rows, *_ = pack_one(root, [("blk.0.attn_qkv_gate.weight",
+                                                 np.ascontiguousarray(values.T), Q.BF16)],
+                                         True, metadata=geometry)
+            self.assertEqual(rc, 1)
+            self.assertIn("blk.0.attn_qkv_gate.weight", log)
+            self.assertIn("layer 0", log)
+            self.assertIn("C + ZV = 96 + 32 = 128", log)      # the GDN sum
+            self.assertIn("attention widths 48 + 52 = 100", log)   # the full-attention widths
+            self.assertFalse((root / "dense.bin").exists())   # refused before anything is written
 
     def test_non_finite_is_refused(self):
         for bad in (0x7FC00000, 0x7F800000, 0xFF800000):          # NaN and +-Inf: their low 16 bits are zero too
