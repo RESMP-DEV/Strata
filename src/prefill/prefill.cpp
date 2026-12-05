@@ -144,8 +144,18 @@ constexpr int64_t NH = strata::core::kCompiledGeometry.n_head;            // 16
 constexpr int64_t NKV = strata::core::kCompiledGeometry.n_head_kv;        // 2
 constexpr int64_t HDIM = strata::core::kCompiledGeometry.head_dim;        // 256
 #else
+#if defined(STRATA_GEOMETRY_QWEN4_35B)
+constexpr int64_t N = 2048, HC = 4, D = N * HC, LR = 256, K = 8, NE = 256;
+constexpr int64_t C = 8192, ZV = 4096, HV = 32;
+#else
 constexpr int64_t N = 2560, HC = 4, D = N * HC, LR = 320, K = 10, NE = 512;
 constexpr int64_t C = 10240, ZV = 6144, HV = 48;
+#endif
+static_assert(N == strata::core::kCompiledGeometry.n_embd && HC == strata::core::kCompiledGeometry.hc &&
+                  LR == strata::core::kCompiledGeometry.hc_lr && K == strata::core::kCompiledGeometry.n_expert_used &&
+                  NE == strata::core::kCompiledGeometry.n_expert && C == strata::core::kCompiledGeometry.ssm_conv_channels &&
+                  ZV == strata::core::kCompiledGeometry.ssm_value_dim && HV == strata::core::kCompiledGeometry.ssm_v_heads,
+              "prefill is compiled for core/geometry.hpp");
 constexpr int64_t FF = 640;   // n_ff: the expert's intermediate width
 constexpr int64_t NH = 24;    // n_head: the query heads
 constexpr int64_t NKV = 2;    // n_head_kv: the key/value heads
