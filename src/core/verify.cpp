@@ -705,9 +705,10 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
                  (long long) g.ssm_state_size, (long long) g.ssm_d_conv,
                  (int) strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr));
     // `ss.k` is the routed top-k, which is 10 for Flash-Next and 8 for the 35B; the native router covers
-    // 512x10 and 256x8 (see the guard below), so the check is against the geometry, not the literal.
-    if (!strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) || ss.k != g.n_expert_used ||
-        g.ssm_state_size != 128 || g.ssm_d_conv != 4) {
+    // 512x10 and 256x8 (see the guard below), so the check is against the COMPILED geometry: `g` carries the
+    // FILE's run-time value, and the file is what set `ss.k`, so comparing the two would always agree.
+    if (!strata::kernels::fused_gr_supported(g.n_embd, g.hc, g.hc_lr) ||
+        ss.k != strata::core::kCompiledGeometry.n_expert_used || g.ssm_state_size != 128 || g.ssm_d_conv != 4) {
         err = "verify: geometry differs from the artifact's";
         return false;
     }
@@ -1315,14 +1316,24 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             native_quantize_q8_1(x, xq_, n_in, n, cs);
             il_ready = false;
         };
-        auto mm = [&](const WeightRef* w, float* out, int n_in, int n_out, const float* x, int64_t ldx) {
+        // A projection the pack holds only as BF16: a SPLIT output, e.g. attn_qkv cut out of a fused
+        // attn_qkv_gate, which the native lookup finds no blocks for.  The pack's BF16 copy is read the way
+        // the prompt path reads it (prefill's native_proj) and the way this file reads the canonical head
+        // below: the resident BF16 bytes through the BF16 GEMV, not a quantized-block MMVQ.  A weight served
+        // natively never reaches this arm - its blocks are what the MMVQ kernels read.
+        auto mm_bf16 = [&](const WeightRef* w, float* out, int n_in, int n_out, const float* x, int64_t ldx,
+                           cudaStream_t ns) -> bool {
+            if (w->kind != core::WeightKind::Bf16InF32 || w->data == nullptr) {
+                err = "verify: a projection has neither native GGUF blocks nor a resident BF16 tensor";
+                return false;
+            }
+            bf16_gemv_fp32_mmvf_multi(x, ldx, (const uint16_t*) w->data, out, n_out, n_in, n_out, n, ns);
+            return true;
+        };
+        auto mm = [&](const WeightRef* w, float* out, int n_in, int n_out, const float* x, int64_t ldx) -> bool {
             if (w->native_data == nullptr) {
-                if (w->kind != core::WeightKind::Bf16InF32 || w->data == nullptr) {
-                    err = "verify: a projection has neither native GGUF blocks nor a resident BF16 tensor";
-                    return;
-                }
-                bf16_gemv_fp32_mmvf_multi(x, ldx, (const uint16_t*) w->data, out, n_out, n_in, n_out, n, cs);
-                return;
+                if (!mm_bf16(w, out, n_in, n_out, x, ldx, cs)) return false;
+                return true;
             }
             if (g_mmvq_il() && strata::kernels::native_mmvq_il_supported(w->native_type, n, n_out)) {
                 if (!il_ready && n >= 2) {   // one column reads the plain q8_1 blocks
@@ -1333,6 +1344,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             } else {
                 native_mmvq(w->native_type, w->native_data, xq_, out, n_in, n_out, n, cs);
             }
+            return true;
         };
         try {
             if (!is_qsa_layer(g, l)) {
@@ -1371,10 +1383,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                         il_ready = true;
                     }
                     if (!branch(pfork_, cs, side2_, "fork")) return false;
-                    mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, xm, N);
+                    if (!mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, xm, N)) return false;
                     if (g_il) strata::kernels::native_mmvq_il(wg->native_type, wg->native_data, xq_, xil_, z_ + (size_t) tb * ZV,
                                                               (int) N, (int) ZV, n, side2_);
-                    else native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
+                    else if (wg->native_data != nullptr)
+                        native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n, side2_);
+                    else if (!mm_bf16(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N, side2_)) return false;
                     if (cudaEventRecord(pjoin_, side2_) != cudaSuccess) { err = "verify: the gate projection's branch could not join"; return false; }
                 }
                 if (br) {   // STRATA_DF_BRANCH: a/b and z beside q/k/v and the conv; all of them read only this layer's input
@@ -1383,11 +1397,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                                  (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N,
                                  (int) HV, n, df_side_[0]);
                     fork(1);
-                    native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n,
-                                df_side_[1]);
+                    if (wg->native_data != nullptr)
+                        native_mmvq(wg->native_type, wg->native_data, xq_, z_ + (size_t) tb * ZV, (int) N, (int) ZV, n,
+                                    df_side_[1]);
+                    else if (!mm_bf16(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N, df_side_[1])) return false;
                 }
                 const bool fuse_ab = fuse_convab_on() && !br && !batch_rec_ && !prof_on_ && !sidem;   // the side mixer computes the gates on its branch
-                if (!side_proj) mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, xm, N);   // with side_proj: above, first
+                if (!side_proj && !mm(wqkv, qkv + (size_t) tb * C, (int) N, (int) C, xm, N)) return false;   // with side_proj: above, first
                 stamp(l, 2, grp);
                 if (batch_rec_) {   // contiguous rows may be proposals for the same slot
                     for (int t = tb; t < te;) {
@@ -1420,7 +1436,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                              (const float*) wsa->data, gate + (size_t) tb * HV, beta + (size_t) tb * HV, (int) N, (int) HV,
                              n, cs);
                 stamp(l, 4, grp);
-                if (!side_proj) mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N);
+                if (!side_proj && !mm(wg, z_ + (size_t) tb * ZV, (int) N, (int) ZV, xm, N)) return false;
                 stamp(l, 5, grp);
                 if (side_proj && cudaStreamWaitEvent(cs, pjoin_, 0) != cudaSuccess) {
                     err = "verify: the gate projection's branch could not join";
@@ -1469,7 +1485,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // destination (#1139: the out-projection read stale bytes), so that case quantizes here as without it
                 if (!g_qfuse() || batch_rec_) quant_in(y_ + (size_t) tb * ZV, (int) ZV);
                 else il_ready = false;
-                mm(wout, bo_ + tb * N, (int) ZV, (int) N, y_ + (size_t) tb * ZV, ZV);
+                if (!mm(wout, bo_ + tb * N, (int) ZV, (int) N, y_ + (size_t) tb * ZV, ZV)) return false;
             } else {
                 // ======================= QSA =======================
                 const int64_t qi = qsa_idx[(size_t) l];
@@ -1521,8 +1537,11 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool qbr = br && qb;
                 if (qbr) {
                     fork(0);
-                    native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
-                                (int) (NH * 2 * HD), n, df_side_[0]);
+                    if (wq->native_data != nullptr)
+                        native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
+                                    (int) (NH * 2 * HD), n, df_side_[0]);
+                    else if (!mm_bf16(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), xm, N, df_side_[0]))
+                        return false;
                     copy_rows_strided(qcur_ + tb * NH * HD, qfull_ + tb * NH * 2 * HD, (int64_t) n * NH, HD, 2 * HD,
                                       df_side_[0]);
                     norm_rope_on(qcur_ + tb * NH * HD, wqn, (int) (n * NH), (int) HD, pos_ + tb * NH, df_side_[0]);
@@ -1600,11 +1619,14 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 const bool q_il = side_proj && g_mmvq_il() &&
                                   strata::kernels::native_mmvq_il_supported(wq->native_type, n, (int) (NH * 2 * HD));
                 auto q_chain = [&](cudaStream_t ns) -> bool {
-                    if (ns == cs) mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), xm, N);
-                    else if (q_il) strata::kernels::native_mmvq_il(wq->native_type, wq->native_data, xq_, xil_,
+                    if (ns == cs) {
+                        if (!mm(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), xm, N)) return false;
+                    } else if (q_il) strata::kernels::native_mmvq_il(wq->native_type, wq->native_data, xq_, xil_,
                                                                    qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), n, ns);
-                    else native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
-                                     (int) (NH * 2 * HD), n, ns);
+                    else if (wq->native_data != nullptr)
+                        native_mmvq(wq->native_type, wq->native_data, xq_, qfull_ + tb * NH * 2 * HD, (int) N,
+                                    (int) (NH * 2 * HD), n, ns);
+                    else if (!mm_bf16(wq, qfull_ + tb * NH * 2 * HD, (int) N, (int) (NH * 2 * HD), xm, N, ns)) return false;
                     if (qb) {
                         if (fuse_nr) {   // the q/gate split reads q straight out of the q|gate rows (stride 2 * HD)
                             native_qsa_rms_norm_rope(qfull_ + tb * NH * 2 * HD, (int) (2 * HD), (const float*) wqn->data,
@@ -1653,8 +1675,8 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 if (!sidem) idx_key(cs);
                 stamp(l, 7, grp);
-                mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD), xm, N);
-                mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD), xm, N);
+                if (!mm(wk, kcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD), xm, N)) return false;
+                if (!mm(wv, vcur_ + tb * NKV * HD, (int) N, (int) (NKV * HD), xm, N)) return false;
                 if (qb) norm_rope(kcur_ + tb * NKV * HD, wkn, (int) (n * NKV), (int) HD, pos_k + tb * NKV);
                 else for (int t = tb; t < te; ++t) norm_rope(kcur_ + t * NKV * HD, wkn, (int) NKV, (int) HD, pos_ + t * NH);
                 if (st.kv_rot) {   // K and V rotated before they are stored (kv_q4.hpp)
@@ -1848,7 +1870,7 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 14, grp);
                 quant_in(attn32_ + tb * NH * HD, (int) (NH * HD));
-                mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N, attn32_ + tb * NH * HD, NH * HD);
+                if (!mm(wo, bo_ + tb * N, (int) (NH * HD), (int) N, attn32_ + tb * NH * HD, NH * HD)) return false;
             }
         } catch (const std::exception& e) {
             err = "verify layer " + std::to_string(l) + ": " + e.what();

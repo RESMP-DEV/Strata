@@ -61,8 +61,11 @@ inline bool geometry_from_gguf(const strata::GgufFile& meta, ModelGeometry& g, i
     num("full_attention_interval", g.qsa_interval);
     g.head_dim = key_length;
     // Both families may carry an in-file MTP block; it is not a decoder layer, so the trunk is what the
-    // interval and layer-count checks must see.
-    num("nextn_predict_layers", g.n_mtp_layers);
+    // interval and layer-count checks must see.  Flash-Next files do not carry the key, so n_mtp_layers stays
+    // 0 there.  Only a build whose compiled shape has an in-file MTP block (the 35B geometry) reads it for
+    // qwen4exp; every other shape keeps the code it had.
+    if (family == strata::ModelFamily::Qwen35Moe || kCompiledGeometry.n_mtp_layers > 0)
+        num("nextn_predict_layers", g.n_mtp_layers);
     if (family == strata::ModelFamily::Qwen35Moe) {
         g.hc = g.hc_lr = 0;                 // a plain pre-norm residual
         g.idx_q_heads = g.idx_key_dim = 0;  // dense attention, no sparse indexer
@@ -126,7 +129,6 @@ inline std::string compiled_geometry_mismatch(const ModelGeometry& g) {
         {"hyper_connection.low_rank", g.hc_lr, c.hc_lr},
         {"expert_feed_forward_length", g.n_ff, c.n_ff},
         {"expert_shared_feed_forward_length", g.n_ff_shexp, c.n_ff_shexp},
-        {"the in-file MTP layers", g.n_mtp_layers, c.n_mtp_layers},
     };
     for (const F& f : fields)
         if (f.got != f.want) {
@@ -135,6 +137,17 @@ inline std::string compiled_geometry_mismatch(const ModelGeometry& g) {
                           (long long) f.got, (long long) f.want);
             return buf;
         }
+    // n_mtp_layers is file layout, not a kernel shape, where the compiled shape has an in-file MTP block (the
+    // 35B geometry): a trunk view (no MTP block) and the published file (blk.40) are the same 40-layer model
+    // and both run there.  Every other shape still compares it, as before.
+    if constexpr (kCompiledGeometry.n_mtp_layers == 0) {
+        if (g.n_mtp_layers != c.n_mtp_layers) {
+            char buf[256];
+            std::snprintf(buf, sizeof buf, "%s is %lld, this engine's kernels are built for %lld", "the in-file MTP layers",
+                          (long long) g.n_mtp_layers, (long long) c.n_mtp_layers);
+            return buf;
+        }
+    }
     return {};
 }
 

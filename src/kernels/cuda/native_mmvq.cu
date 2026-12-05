@@ -2884,6 +2884,15 @@ void native_iq4_nl_f32(const void* weights, const float* x, void* scratch_q8_1,
     small_f32<IQ4NLBlock, 4>(weights, x, scratch_q8_1, y, n_in, n_out, ncols, stream);
 }
 
+// A NEGATIVE ggml type is not a GGML type at all: it is the "not served natively" marker the weight table
+// carries (WeightRef::native_type starts at -1 and stays there when the native lookup found no blocks for the
+// weight).  Reporting it as an unsupported GGML type pointed the diagnosis at the type table instead of at
+// the missing blocks, so the refusal now names what the caller has to do: read the pack's copy.
+static std::invalid_argument no_native_blocks(int ggml_type) {
+    return std::invalid_argument("native MMVQ: this weight has no native blocks (it is not served natively, type " +
+                                  std::to_string(ggml_type) + "): read the pack's copy instead");
+}
+
 bool native_mmvq_supported(int ggml_type) noexcept {
     return ggml_type == 2 || ggml_type == 6 || ggml_type == 7 || ggml_type == 8 || ggml_type == 11 ||
            ggml_type == 12 || ggml_type == 13 || ggml_type == 14 || ggml_type == 20 ||
@@ -2907,7 +2916,9 @@ std::size_t native_mmvq_weight_bytes(int ggml_type, int n_in, int n_out) {
     case 42: block_elems = 64; block_bytes = 18; break;
     case 16: case 17: case 18: case 21: case 22: case 29:
         block_elems = 256; block_bytes = (int) iq_row_bytes(ggml_type, 256); break;
-    default: throw std::invalid_argument("unsupported native MMVQ GGML type " + std::to_string(ggml_type));
+    default:
+        if (ggml_type < 0) throw no_native_blocks(ggml_type);
+        throw std::invalid_argument("unsupported native MMVQ GGML type " + std::to_string(ggml_type));
     }
     validate_shape(n_in, 1, block_elems);
     if (n_out <= 0) throw std::invalid_argument("native MMVQ requires n_out > 0");
@@ -2934,7 +2945,9 @@ void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* 
     case 42: native_q2_0_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 16: case 17: case 18: case 21: case 22: case 29:
         iq_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
-    default: throw std::invalid_argument("unsupported native MMVQ GGML type " + std::to_string(ggml_type));
+    default:
+        if (ggml_type < 0) throw no_native_blocks(ggml_type);
+        throw std::invalid_argument("unsupported native MMVQ GGML type " + std::to_string(ggml_type));
     }
 }
 
