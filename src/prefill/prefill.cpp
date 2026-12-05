@@ -2724,9 +2724,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
             }
             if (std::getenv("STRATA_DEBUG_PLE") != nullptr)
-                std::fprintf(stderr, "ple_land: T=%d N=%d bytes=%zu emb=%p host=%p pageable=%zu\n", (int) T, (int) N,
-                             (size_t) T * N * 4, (void*) m.ple_emb, (void*) m.ple_emb_host[ple_buf],
-                             m.ple_pageable[ple_buf].size());
+                std::fprintf(stderr, "ple_land: T=%d N=%d T_max=%lld bytes=%zu emb=%p owned=%p host=%p pageable=%zu\n",
+                             (int) T, (int) N, (long long) m.T_max, (size_t) T * N * 4, (void*) m.ple_emb,
+                             m.ple_emb_owned, (void*) m.ple_emb_host[ple_buf], m.ple_pageable[ple_buf].size());
             const auto tp = Clock::now();
             if (!ple_next.get()) {
                 err = ple_next_err;
