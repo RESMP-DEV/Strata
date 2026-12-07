@@ -1,0 +1,3 @@
+- Published GGUF artifacts are registered in `data/gguf_fingerprints.json` as a dict keyed by `<repo>/<variant>` with fields `arch`, `tensors`, `bytes`, `files`, and `repo`, mirroring the schema used across all entries.
+- External code is treated as immutable: third-party sources live under `third_party/<name>/` and are pinned to a git commit hash in a companion `VERSION.txt` rather than managed by a package manager.
+- Lazy access patterns dominate the reference loader — `rows()` and `expert()` read only the exact byte ranges needed instead of materializing whole tensors, reflecting the 'do not materialize 120B parameters' design constraint.

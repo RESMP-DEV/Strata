@@ -1,0 +1,39 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/conversation_cache_tests
+title: Conversation Cache Test Harnesses
+scope:
+    - tools/conversation_cache_disabled.py
+    - tools/conversation_cache_growth.py
+    - tools/conversation_cache_http_smoke.py
+    - tools/conversation_cache_isolation.py
+    - tools/conversation_cache_parity.py
+    - tools/conversation_cache_soak.py
+    - tools/conversation_restore_speed.py
+    - tools/test_conversation_cache_disabled.py
+    - tools/test_conversation_cache_growth.py
+    - tools/test_conversation_cache_http_smoke.py
+    - tools/test_conversation_cache_isolation.py
+    - tools/test_conversation_cache_parity.py
+    - tools/test_conversation_cache_soak.py
+    - tools/test_conversation_restore_speed.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 24ecb013-88f9-4a5b-b32d-490dd2ad9c3e
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 38c61c67-fe8d-42c7-801f-42eefbe4aa05
+        title: Conversation Cache Test Harnesses
+    coding_conventions:
+        id: 988fc010-0ff4-43df-9214-b98d85761690
+        title: Conversation Cache Test Harnesses
+    overview:
+        id: 843c067b-e873-48de-b0b1-b61a3b8b570c
+        title: Conversation Cache Test Harnesses
+    tech_stack:
+        id: 92b6de1a-192e-4d9f-918e-785b7d670c0b
+        title: Conversation Cache Test Harnesses
+    unique_setup_and_commands:
+        id: 8529bc20-3e84-4d5b-8c4d-01706aba9d5b
+        title: Conversation Cache Test Harnesses

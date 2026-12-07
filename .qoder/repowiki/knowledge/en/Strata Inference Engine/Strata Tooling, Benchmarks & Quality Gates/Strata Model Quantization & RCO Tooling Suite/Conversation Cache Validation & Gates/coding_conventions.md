@@ -1,0 +1,5 @@
+- Each gate pairs a `conversation_cache_<feature>.py` implementation with a `test_conversation_cache_<feature>.py` test file of the same base name.
+- Gates expose a `verify()` function plus a `STATE_KEYS` tuple that defines the authoritative state fields compared between baseline and candidate runs.
+- Test fixtures are built via a local `fixture()` helper that returns a minimal valid evidence dict, then mutated in subtests to assert rejection paths.
+- Evidence structures carry both `baseline` and `candidate` arms with an `engine_info` block containing model settings like `expert_slots`, `kv`, `context`, and `spec`.
+- Assertions on mismatched evidence consistently raise `AssertionError` from `verify()`, which the tests catch via `self.assertRaises(AssertionError)`.

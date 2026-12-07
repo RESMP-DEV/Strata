@@ -1,0 +1,1 @@
+Windows-only toolchain for building, packaging, and benchmarking Strata's HIP/ROCm backend — ROCm wheel bootstrap, hipBLASLt tuning, DLL closure packing, and prefill latency probing.

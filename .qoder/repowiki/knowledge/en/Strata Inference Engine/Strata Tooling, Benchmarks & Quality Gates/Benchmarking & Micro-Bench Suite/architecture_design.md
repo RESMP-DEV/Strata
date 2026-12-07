@@ -1,0 +1,5 @@
+Three layers coexist under `bench/`:
+- Top-level harness: `bench_vs_llama.py` is the main orchestrator that drives both Strata and llama.cpp via their OpenAI-compatible HTTP servers (`/v1/chat/completions`), polls `nvidia-smi` for VRAM and `psutil` RSS for RAM, and coordinates interleaved rounds over a `CFG.json` config describing engines, GGUF path, prompt cells (4k/32k), temperatures, and generations.
+- Kernel micro-benches in C++/CUDA: `gdn_chunk_bench.cpp` A/B-tests the chunked vs token GDN recurrence using `STRATA_GDN_CHUNK=0|1` and CUDA events; `micro/cuda_callback_affinity.cpp` reproduces a Linux/x86 GPU-callback CPU-affinity issue; `micro/fusions_parity.cu` validates fused-kernel numerical parity.
+- Result archive tree `bench/results/<YYYY-MM-DD-slug>/`: one directory per run containing raw logs, CSVs, and a README with the exact build/run command used to reproduce it (e.g. `bench/results/2026-10-11-rtx-5090-callback-affinity/README.md`).
+Dependency direction is one-way: benchmarks depend on `strata/prefill/kernels.hpp` headers but the engine does not depend back on this directory.

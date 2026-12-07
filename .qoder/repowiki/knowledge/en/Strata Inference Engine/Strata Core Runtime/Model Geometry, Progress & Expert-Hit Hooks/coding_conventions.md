@@ -1,0 +1,3 @@
+- Global mutable state is exposed through inline accessor functions returning references to static locals (e.g. `progress()`, `diag_pool_fn()`, `release_gpu_fn()`), keeping the singleton scope implicit and the type visible in one place.
+- Host-GPU communication uses `std::atomic` fields with `memory_order_relaxed` stores/loads, accepting eventual consistency in favor of zero-overhead hot-path updates.
+- Kernel-visible dimensions live as defaulted members of `ModelGeometry` paired with comments naming the GGUF metadata key they come from, and `kCompiledGeometry` serves as the single source of truth that kernels assert against.

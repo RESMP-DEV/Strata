@@ -1,0 +1,6 @@
+Three independent SYCL binaries, each a self-contained test harness under `sycl/src/kernels/`:
+- `qsa_parity.cpp` tests the QSA cache, indexer, selection and attention path by running the device kernel against a double-precision host reference derived from `ref/qsa.py` / `ref/model.py`, exercising eleven documented property checks (rotation point, pool-then-norm order, spare-key source, per-head ReLU, q→kv head mapping, selected-only reads, sigmoid gate, paged KV layout).
+- `qsa_prompt_attn_parity.cpp` benchmarks the tensor-core prompt attention kernel (`qsa_prompt_attn.hpp`) against the FP32 decoder kernel it replaces and an FP64 host reference, supporting int8, fp16 and Q4_0 KV pools with a shuffled page table.
+- `qsa_topk_parity.cpp` compares `qsa_block_topk` (dispatched) against `qsa_block_topk_ref` for identical selected-cell ids across continuous, 64-level-tie and equal-score inputs, in both counted and uncounted dispatch modes.
+
+Each harness owns its own device memory helpers (inline `Dev<T>` or ad-hoc `sycl::malloc_device` + DPCT memcpy), constructs input via `std::mt19937`, and uses `dpct::event_ptr` profiling to time the old vs. new kernel. They depend only on `strata/kernels/{qsa,qsa_select,qsa_decode_attn,qsa_prompt_attn,kv_q4}` headers — no engine code is linked.

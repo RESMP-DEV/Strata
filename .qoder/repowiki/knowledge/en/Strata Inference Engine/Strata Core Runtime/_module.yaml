@@ -1,0 +1,36 @@
+schema_version: 1
+module_path: core_runtime
+title: Strata Core Runtime
+scope:
+    - src/core/
+    - include/strata/core/
+source_files: []
+depends_on: []
+related_to:
+    - path: model_specs
+      reason: Speculative decoding controllers and model contracts in src/spec/ are consumed by core runtime to drive candidate selection during decoding.
+    - path: prefill_engine
+      reason: Core runtime wires geometry, captured CUDA graphs, per-session state, and KV/expert tiering into a token-at-a-time forward pass consumed by the prefill engine.
+    - path: kernels
+      reason: Kernels module exposes host-callable headers for quantization, RoPE, sampling, MoE routing, KV cache, attention, GDN/GR that the core runtime invokes.
+    - path: python_serve
+      reason: serve/server.py instantiates StrataEngine (the core runtime) per replica and drives its token-at-a-time forward pass through OpenAI/Anthropic HTTP endpoints.
+version_of:
+    - path: intel_sycl_port/core_runtime/session_orchestration
+      reason: SYCL session orchestration mirrors CUDA core_runtime's captured-graph session management, including MTP drafter and per-session memory arenas.
+    - path: intel_sycl_port/core_runtime/device_memory
+      reason: SYCL device memory layer mirrors CUDA core_runtime's device memory allocation, pinned host arena, virtual-memory stubs, and native GGUF weight loading.
+kk_module_id: 5b1b7130-c231-40c6-bec0-3b45283c2868
+kk_cards:
+    architecture_design:
+        id: b6b90ee3-71b7-46d4-b38c-fba63d40c7cd
+        title: Strata Core Runtime
+    coding_conventions:
+        id: e9e3502e-b966-4489-9b3e-5402b0a27123
+        title: Strata Core Runtime
+    overview:
+        id: 9f97c353-c134-4b01-b029-084c6f27577f
+        title: Strata Core Runtime
+    tech_stack:
+        id: a1a0f86b-8726-41ea-a7d7-b1d212405623
+        title: Strata Core Runtime

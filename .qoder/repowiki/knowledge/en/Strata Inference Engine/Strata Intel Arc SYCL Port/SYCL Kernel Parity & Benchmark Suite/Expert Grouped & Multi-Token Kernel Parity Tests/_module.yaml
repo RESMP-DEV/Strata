@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/native_grouped_s2_expert
+title: Expert Grouped & Multi-Token Kernel Parity Tests
+scope:
+    - sycl/src/kernels/native_grouped_parity.cpp
+    - sycl/src/kernels/s2_expert_grouped_parity.cpp
+    - sycl/src/kernels/native_multi_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e0ed30b4-7fb1-4ae4-9022-9a9a6dd0159a
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: c77d49f2-58e3-42bc-bc63-50ab26e9a87e
+        title: Expert Grouped & Multi-Token Kernel Parity Tests
+    coding_conventions:
+        id: 64618347-4173-4294-bc67-c23d4041cf77
+        title: Expert Grouped & Multi-Token Kernel Parity Tests
+    overview:
+        id: c9a033d1-364a-4aae-a006-ce67e148af5f
+        title: Expert Grouped & Multi-Token Kernel Parity Tests
+    tech_stack:
+        id: 01524fd1-f5eb-4049-8fff-9715966d21c3
+        title: Expert Grouped & Multi-Token Kernel Parity Tests
+    unique_setup_and_commands:
+        id: 3a45af6c-9169-4ee7-a0c0-d58c76cc50b5
+        title: Expert Grouped & Multi-Token Kernel Parity Tests

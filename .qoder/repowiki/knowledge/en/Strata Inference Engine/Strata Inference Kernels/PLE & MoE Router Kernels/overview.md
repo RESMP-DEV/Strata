@@ -1,0 +1,1 @@
+Host-facing declarations for the PLE (post-LSTM expert) block and MoE router kernels that compute per-token expert routing, gating, and convolutional updates on GPU.

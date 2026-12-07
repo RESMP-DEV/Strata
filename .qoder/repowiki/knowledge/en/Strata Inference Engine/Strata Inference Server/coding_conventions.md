@@ -1,0 +1,2 @@
+- Child modules expose plain functions rather than classes, and are imported by server.py only after ROOT has been prepended to sys.path so relative asset paths resolve.
+- Cross-cutting concerns (metrics, telemetry, keepawake) are attached as callbacks or side effects during server initialization rather than passed as parameters.

@@ -1,0 +1,1 @@
+C++ with CUDA; uses AVX1/AVX2/AVX512 intrinsics for CPU kernels; relies on `third_party/gguf-py` (vendored llama.cpp zip) for reference dequantization fixtures generated via `python tools/iq_fixture.py --out <dir>`.

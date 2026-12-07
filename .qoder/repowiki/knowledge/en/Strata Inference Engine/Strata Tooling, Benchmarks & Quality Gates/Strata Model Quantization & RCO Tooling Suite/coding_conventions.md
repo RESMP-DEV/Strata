@@ -1,0 +1,3 @@
+- Every executable Python script in `tools/` has a paired `test_*.py` sibling exercising its public behavior.
+- Native helpers (HIP tuner, vision encoder, ggml IQ3 bridge) are built separately and invoked from Python via subprocess rather than imported directly.
+- Quantized model I/O across packers and calibrators goes through the shared GGUF reader/writer pair (`gguf_reader.py`, `gguf_writer.py`) instead of ad-hoc binary parsing.

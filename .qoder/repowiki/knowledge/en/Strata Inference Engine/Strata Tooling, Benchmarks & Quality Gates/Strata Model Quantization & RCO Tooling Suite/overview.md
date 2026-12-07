@@ -1,0 +1,1 @@
+Top-level tooling module that bundles Strata quantization packers, RCO adapters, calibration utilities, the Strix host watcher, native HIP/ggml/vision helpers, and their unified test harness.

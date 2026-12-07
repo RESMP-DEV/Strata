@@ -1,0 +1,1 @@
+Intel oneAPI DPC++ (`<sycl/sycl.hpp>`, `<dpct/dpct.hpp>`) produced by DPCT from CUDA sources; uses SYCL work-group primitives (`this_work_item::get_nd_item<3>()`, `shift_sub_group_*`) and defines `RT = 1024` as the resolve-block size.

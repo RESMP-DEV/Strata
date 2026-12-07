@@ -1,0 +1,6 @@
+Three thin header-only interfaces that wrap CUDA/HIP kernels in `src/kernels/cuda/`:
+- `rope.hpp` defines the NEoX pair rotation (`rope_neox_pair`) and two builders for the cos/sin table (`build_rope_table`), plus `rope_neox_apply`, which rotates per-row using a device `pos` array so CUDA graphs capture positions correctly.
+- `mrope.hpp` adds the multimodal extension: an optional per-device int32 `(t,h,w)` table selected by sector from pairs 0..31 (llama.cpp `LLAMA_ROPE_TYPE_IMROPE` with sections 11/11/10/0), a host-side `RopeTab` cache of float64-built angles keyed by `RopeScaling`, and the `__device__` helpers `mrope_pos` / `rope_tab_cs` used by downstream kernels.
+- `sampler.hpp` exposes the full sampling pipeline (`penalties → top_k → top_p → min_p → temperature → pick`) via `sample_tokens`, a greedy cluster variant `sample_greedy_cluster`, coupled-draft and probabilistic-draft variants gated by `STRATA_SPEC_COUPLED=1` / `STRATA_SPEC_PROB=1`, and the host helper `penalty_rows` for verify-window histories.
+
+Dependency direction is one-way: these headers depend on `rope_scaling.hpp` and raw CUDA types; they do not include engine code. All public functions are declared `__host__ __device__` where feasible so tests can call the same pairing math as the kernel.

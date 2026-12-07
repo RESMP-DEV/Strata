@@ -1,0 +1,1 @@
+Header-only SYCL port of the Strata inference engine, providing device memory, graph capture/replay, doorbell handshakes, and kernel entry points for Intel Arc GPUs.

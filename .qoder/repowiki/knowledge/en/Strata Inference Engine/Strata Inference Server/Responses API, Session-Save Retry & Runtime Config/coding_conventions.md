@@ -1,0 +1,4 @@
+- Parameter validation errors are raised as `ResponsesError(message, param, code, status)` carrying structured fields rather than plain strings, so callers can emit a uniform `{error:{message,type,param,code}}` body.
+- Runtime-editable settings are declared declaratively in a top-level `EDITABLE` list of `(key, kind, help)` tuples, with `SPEC`, `value_of`, `check`, and `apply` derived from it instead of hand-written per-key logic.
+- Nested config keys use dot notation (e.g. `sampling.temperature`, `sampling.top_p`) and are resolved by splitting on the first `.` and looking up the sub-dict in `cfg.get('sampling')`.
+- Persistent file writes follow a write-temp-then-`os.replace` pattern backed by a `.bak` copy of the previous file, ensuring atomicity and rollback safety.

@@ -1,0 +1,1 @@
+C++ with `std::thread`/`std::condition_variable`/`std::mutex` for the in-process worker; relies on `strata::platform::DirectFile` for unbuffered OS-level reads and `platform::Completion` for async completion notifications.

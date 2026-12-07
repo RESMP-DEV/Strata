@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/cuda_device_kernels
+title: CUDA Device Kernels (SYCL/DPC++ Port Layer)
+scope:
+    - sycl/src/kernels/cuda/
+source_files: []
+depends_on: []
+related_to:
+    - path: intel_sycl_port/probe_tools
+      reason: Intel SYCL performance probes measure launch overhead, GEMM cost, FP64 emulation penalty, device arena aliasing, and memory bandwidth on Intel GPUs.
+kk_module_id: 39ea0f36-2e58-4f25-824c-90f5a5a57594
+kk_ordinal: 13
+kk_cards:
+    architecture_design:
+        id: fb132c9c-d5db-445c-97b6-731e47450937
+        title: CUDA Device Kernels (SYCL/DPC++ Port Layer)
+    coding_conventions:
+        id: b4d62421-08f5-4fab-9dfa-0fdeccaf7e72
+        title: CUDA Device Kernels (SYCL/DPC++ Port Layer)
+    overview:
+        id: 9403a3d5-c330-4b7a-8f8e-b41c0db117ba
+        title: CUDA Device Kernels (SYCL/DPC++ Port Layer)
+    tech_stack:
+        id: f34f3cac-7164-439c-a99e-ac82a6a32c46
+        title: CUDA Device Kernels (SYCL/DPC++ Port Layer)

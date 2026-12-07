@@ -1,0 +1,4 @@
+- Each `.cu` file declares its device kernels inside an anonymous `namespace` and exposes a single host wrapper function at file scope, keeping launch configuration (thread count, block count, `cudaDeviceSynchronize()`) co-located with the kernel.
+- Kernel thread indexing follows the canonical `(blockIdx.x * blockDim.x + threadIdx.x)` pattern with an early `if (i >= n) return;` guard, using `int64_t` for global indices to support large tensors.
+- Quantized GEMV kernels unpack codes inline per-element (bit-shift + mask) and accumulate in FP32, matching the CPU reference implementation's integer-domain order so numerical differences are limited to floating-point contraction.
+- Multi-path dispatch is implemented via `template <bool X>` kernel variants selected at launch time rather than runtime `if` branches, allowing the compiler to eliminate unused paths.

@@ -1,0 +1,7 @@
+Three sibling, independently scoped modules under `serve/`:
+
+- `responses.py` translates an OpenAI `/v1/responses` request into the chat template's messages/tools/kwargs, routing reasoning, function_call, custom_tool_call, and tool output items through `_content`, `_reasoning_text`, `_arguments`, `_tool_output`, and `input_messages`; it emits typed SSE events via `Event` from `serve.frontend` and raises domain-specific `ResponsesError`s. It is stateless — no conversation is stored on the server.
+- `session_save_retry.py` wraps `engine.session_file` with a bounded retry loop (up to `MAX_RETRIES=3` within `SETTLE_SECONDS=30s`, polling every `POLL_SECONDS=0.5s`) that only triggers when the refusal matches a RAM-savings pattern parsed by `required_mib`, checking `psutil.virtual_memory().available` against the required MiB while verifying the engine process is still alive (`same_process`).
+- `runconfig.py` declares the editable schema in the `EDITABLE` list of `(key, kind, help)` tuples, exposes `view` (GET /config), `check`/`apply` (POST /config), and `save`/`load` for atomic `strata-<model>.json` persistence with a `.bak` copy; nested `sampling.*` keys are resolved via dotted lookup and `arg` kinds map to `--flag value` entries in `cfg['args']`.
+
+Dependency direction: `responses.py` depends on `serve.frontend` for event types; `session_save_retry.py` depends on the service/engine contract only through its caller; `runconfig.py` is pure JSON I/O with no serve dependencies.

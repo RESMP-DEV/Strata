@@ -1,0 +1,1 @@
+Standalone SYCL executables that parity-test KV cache append/gather/stream kernels against host-side reference implementations across Q4_0, INT8, FP16, and hybrid formats.

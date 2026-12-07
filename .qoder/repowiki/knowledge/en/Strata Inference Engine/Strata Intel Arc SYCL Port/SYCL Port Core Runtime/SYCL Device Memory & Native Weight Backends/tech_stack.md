@@ -1,0 +1,1 @@
+SYCL via Intel's DPC++ Compatibility Tool (`dpct/dpct.hpp`, `#define DPCT_PROFILING_ENABLED`), HIP backend gated by `STRATA_USE_HIP` and compiled architecture list `STRATA_HIP_ARCHS`, Linux `mmap(MAP_HUGE_2MB)` and Windows `VirtualAlloc(MEM_LARGE_PAGES)` for huge-page arenas, GGUF model format for weights.

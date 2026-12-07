@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: documentation
+title: Strata Engine Documentation
+scope:
+    - docs/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f1230404-24e9-4faf-868b-32ef6813615a
+kk_ordinal: 13
+kk_cards:
+    architecture_design:
+        id: fadaddb4-079f-4c84-8ca3-f07c1bd41292
+        title: Strata Engine Documentation
+    coding_conventions:
+        id: 43e066e8-b164-4faa-8db3-898425ced8ee
+        title: Strata Engine Documentation
+    overview:
+        id: 7706417e-3319-4211-b083-02c849293a30
+        title: Strata Engine Documentation
+    tech_stack:
+        id: e5fc0682-3081-4092-93c7-8d93949e1b18
+        title: Strata Engine Documentation

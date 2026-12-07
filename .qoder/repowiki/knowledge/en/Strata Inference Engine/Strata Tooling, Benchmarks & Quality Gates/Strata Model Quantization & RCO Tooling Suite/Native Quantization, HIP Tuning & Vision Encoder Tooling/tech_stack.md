@@ -1,0 +1,1 @@
+C/C++ with llama.cpp's ggml/mtmd APIs; HIP/hipBLASLt for GPU GEMM tuning; ROCm AMDGPU backends; CMake (≥3.21) with optional CUDA (`STRATA_VISION_CUDA`) and portable AVX2 build mode.

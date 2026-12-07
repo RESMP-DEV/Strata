@@ -1,0 +1,1 @@
+No unified parent command; run children directly, e.g. `python tools/iq_pack.py`, `python tools/qwen4exp_quant_aware_rco.py`, `python tools/deepseek_rco_plan.py`, or `python tools/strata_mcp.py`. Native HIP builds require the scripts under `tools/hip/`.

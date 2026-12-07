@@ -1,0 +1,1 @@
+`python -m serve.server --engine <mock|strata> [--config strata.json] [--port PORT]` starts the server; the same process also serves static web assets under `/` and `/monitor`, plus `/v1/chat/completions`, `/v1/messages`, `/v1/models`, `/props`, `/slots`, `/health`, `/mcp`, and optionally `/v1/images/generations`.

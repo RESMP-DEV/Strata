@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/setup_test_harnesses
+title: Model Quantization RCO Packers & Setup Test Harnesses
+scope:
+    - tools/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 51b9b43d-55e3-4adc-921f-9389f4bdad1b
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: c4ae04fa-d30b-4231-a7c5-a10836d1cc5e
+        title: Model Quantization RCO Packers & Setup Test Harnesses
+    coding_conventions:
+        id: 897f4b63-0c4b-4195-adb1-17f232abb140
+        title: Model Quantization RCO Packers & Setup Test Harnesses
+    overview:
+        id: f209e94d-906b-4f21-99dd-769f0c7267bf
+        title: Model Quantization RCO Packers & Setup Test Harnesses
+    tech_stack:
+        id: 1030a980-59f1-49f6-bbbf-a05c72096bae
+        title: Model Quantization RCO Packers & Setup Test Harnesses
+    unique_setup_and_commands:
+        id: 0d9bc33b-2f7c-4996-b53a-6928b42a1340
+        title: Model Quantization RCO Packers & Setup Test Harnesses

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/kv_cache
+title: KV Cache Kernel Parity Tests
+scope:
+    - sycl/src/kernels/kv_q4_parity.cpp
+    - sycl/src/kernels/kv_q8_parity.cpp
+    - sycl/src/kernels/kv_stream_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f93a5fb1-f645-4270-b308-6464c1fdb935
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: a2953f61-94ed-47ce-91bc-ad8d5d395718
+        title: KV Cache Kernel Parity Tests
+    coding_conventions:
+        id: 74fa75a5-dedd-474b-961f-b9c1ccea2ecc
+        title: KV Cache Kernel Parity Tests
+    overview:
+        id: bfef22ee-0481-471e-ae93-4f6d7391d736
+        title: KV Cache Kernel Parity Tests
+    tech_stack:
+        id: 95fc584a-8910-4c04-bcd9-7019d194c356
+        title: KV Cache Kernel Parity Tests
+    unique_setup_and_commands:
+        id: 85945338-cba6-421e-9b0f-abda036aaeed
+        title: KV Cache Kernel Parity Tests

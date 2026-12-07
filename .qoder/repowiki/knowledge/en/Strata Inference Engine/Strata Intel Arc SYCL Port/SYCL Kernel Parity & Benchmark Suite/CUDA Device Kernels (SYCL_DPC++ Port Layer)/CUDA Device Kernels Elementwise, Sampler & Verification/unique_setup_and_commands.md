@@ -1,0 +1,1 @@
+Build flags that change behavior inside these files: `STRATA_SAMPLER_ONE_BLOCK=1` selects the one-block-per-token sampler implementation, `STRATA_OLD_SAMPLER=1` selects the legacy engine 0.1.20 sampler kernel as reference, and `STRATA_SYCL_SAMPLER_FP64=1` enables double accumulators requiring an FP64-capable GPU.

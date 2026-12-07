@@ -1,0 +1,4 @@
+- Environment-driven configuration: optional env variables (`STRATA_HIP_ARCHS`, `STRATA_ROCM_VERSION`, `ROCM_VENV`, etc.) fall back to documented defaults rather than hard-coded values.
+- Build artifacts are version-scoped by a header-style banner (e.g. `STRATA_HIPBLASLT_TUNING_V1 gfx1201 100500`) followed by whitespace-delimited rows, allowing the runtime to skip stale tuning data when the hipBLASLt version changes.
+- External tool failures are surfaced through `exit(2)` from helper functions (`positive`, `add_shape`, `add_case`) so the caller can distinguish argument errors from runtime errors.
+- Numerical validation uses dual thresholds — relative L2 error capped at 1e-4 and absolute max error at 1e-2 — with an explicit finite-check and padding-canary write detection before accepting a tuned algorithm.

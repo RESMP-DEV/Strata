@@ -1,0 +1,5 @@
+- Error propagation uses a trailing `std::string& err` parameter populated with a human-readable message while returning a bool or status code, rather than throwing exceptions across the C API boundary.
+- CUDA-origin calls are wrapped in `try/catch` around `DPCT_CHECK_ERROR(...)` and converted to SYCL exceptions, then rethrown to a top-level handler that prints `__FILE__:__LINE__` and exits.
+- Optional or unported features are exposed as stub implementations that set `err` to a descriptive message (e.g. "the second-GPU expert tier is not ported to SYCL yet") and return false, keeping the ABI stable.
+- Device selection is scoped via a RAII helper (`DeviceScope`) that saves/restores `dpct::get_current_device_id()` so cross-device work does not leak state onto the caller.
+- Host-side expert data is laid out following `strata::kernels::cpu::expert_layout()`, which supplies per-layer `fmt`, `bytes`, `up_off`, `down_off`, and GGUF offsets instead of hard-coding expert tensor geometry.

@@ -1,0 +1,1 @@
+Each binary is run standalone (e.g. `./bf16_gemv_parity [--selftest]`); `s2_gemv_parity` additionally accepts `--n-in N --n-out N --tol T`. Exit code 1 means parity failure, 2 means bad usage.

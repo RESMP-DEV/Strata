@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: prefill_engine
+title: Prefill Engine (Batched Prompt Processing)
+scope:
+    - src/prefill/
+    - include/strata/prefill/
+source_files: []
+depends_on: []
+related_to:
+    - path: kernels
+      reason: Kernels module exposes host-callable headers for quantization, RoPE, sampling, MoE routing, KV cache, attention, GDN/GR that the prefill engine invokes.
+kk_module_id: 886812dc-c871-4115-92db-58bea4bd5b5b
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 3ad7279c-de84-43d7-9397-1898146ac622
+        title: Prefill Engine (Batched Prompt Processing)
+    coding_conventions:
+        id: cf82aa8a-7198-45b9-9016-612f91397f28
+        title: Prefill Engine (Batched Prompt Processing)
+    overview:
+        id: 9e371856-fecf-4066-8f02-c402b0646b1c
+        title: Prefill Engine (Batched Prompt Processing)
+    tech_stack:
+        id: 9ae67b41-d7a1-43d4-b738-a2fe652040d9
+        title: Prefill Engine (Batched Prompt Processing)
+    unique_setup_and_commands:
+        id: ec712434-4bfe-49f3-84a2-3c8c8341b064
+        title: Prefill Engine (Batched Prompt Processing)

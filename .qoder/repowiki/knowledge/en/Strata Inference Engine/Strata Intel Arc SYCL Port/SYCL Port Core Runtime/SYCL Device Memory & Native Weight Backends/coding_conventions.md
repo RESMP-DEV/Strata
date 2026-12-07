@@ -1,0 +1,4 @@
+- SYCL/DPC++ calls are wrapped with `DPCT_CHECK_ERROR` and errors propagate as `CudaError` exceptions carrying a human-readable prefix.
+- CUDA/HIP-specific source files use the `.dp.cpp` extension and begin with `#define DPCT_PROFILING_ENABLED` plus the `// src/core/... - P2.S1: the ... side of the runtime core.` header comment.
+- Cross-platform code branches on `_WIN32` to swap Win32 APIs (`_fseeki64`, `VirtualAlloc`, `TOKEN_PRIVILEGES`) for POSIX equivalents (`fseeko`, `mmap`, `fcntl`).
+- Optional experimental paths are toggled via static-cached `std::getenv` checks (e.g. `STRATA_HC_Q8`) rather than compile-time flags.

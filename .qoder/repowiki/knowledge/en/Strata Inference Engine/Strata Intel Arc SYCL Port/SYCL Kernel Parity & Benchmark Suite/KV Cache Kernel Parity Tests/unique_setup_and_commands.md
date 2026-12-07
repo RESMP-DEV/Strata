@@ -1,0 +1,1 @@
+Each file compiles to its own executable (e.g. `kv_q4_parity`, `kv_q8_parity`, `kv_stream_parity`) and prints per-test PASS/FAIL with a module-wide `g_fail` counter; run on a SYCL-capable device to exercise the GPU kernels.

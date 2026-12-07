@@ -1,0 +1,1 @@
+SYCL 1.2.1 via Intel DPC++ Compatibility Tool (`dpct/dpct.hpp`) with experimental `ext_oneapi_graph` command-graph capture/replay; x86 `_mm_pause` used as a doorbell spin; pinned host memory accessed via `strata::host_malloc_polled` for DMA-mapped drafts.

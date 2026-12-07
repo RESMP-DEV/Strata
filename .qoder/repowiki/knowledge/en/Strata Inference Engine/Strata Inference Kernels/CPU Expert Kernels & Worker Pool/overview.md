@@ -1,0 +1,1 @@
+Optimized x86 expert kernels (Q2_0, Q8_0, IQ, NVFP4) and a cross-platform multi-threaded worker pool that dispatches expert dot-product work across CPU cores with NUMA-aware affinity.

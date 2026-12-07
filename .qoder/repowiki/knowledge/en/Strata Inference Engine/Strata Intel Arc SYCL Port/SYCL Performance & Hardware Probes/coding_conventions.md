@@ -1,0 +1,5 @@
+- Each probe is a self-contained `main(int argc, char** argv)` program that parses optional numeric arguments via `std::atoi`/`std::atoll`/`std::atof` with documented defaults.
+- Timing helpers wrap a warm-up loop followed by a timed loop with explicit `q.wait()` before and after to isolate kernel submission latency from steady-state throughput.
+- Device memory is allocated via `sycl::malloc_device` against a single in-order queue (`sycl::gpu_selector_v, sycl::property::queue::in_order{}`) and freed at the end of `main`.
+- Output is through `std::printf` with fixed-width columns so successive runs produce tabular, machine-parseable results.
+- Kernel code uses `sycl::nd_range<1>` with `[[sycl::reqd_sub_group_size(32)]]` and warp-synchronous primitives (`shift_group_left`, `group_broadcast`, `reduce_over_group`) for small per-row reductions.

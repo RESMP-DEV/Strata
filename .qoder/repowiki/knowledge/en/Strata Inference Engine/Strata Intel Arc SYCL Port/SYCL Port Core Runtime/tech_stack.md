@@ -1,0 +1,1 @@
+SYCL with platform-specific `.dp.cpp` device-implementation files (e.g. `device.dp.cpp`, `pinned.dp.cpp`) selected at compile time; GGUF as the shared weight/expert serialization format across expert and weight backends.

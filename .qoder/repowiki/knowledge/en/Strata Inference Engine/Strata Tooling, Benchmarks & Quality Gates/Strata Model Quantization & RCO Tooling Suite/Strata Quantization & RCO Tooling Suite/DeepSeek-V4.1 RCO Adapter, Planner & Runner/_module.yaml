@@ -1,0 +1,35 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/deepseek_rco_scripts
+title: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+scope:
+    - tools/deepseek_rco_adapter.py
+    - tools/deepseek_rco_materialization_plan.py
+    - tools/deepseek_rco_plan.py
+    - tools/rco_adapter_runner.py
+    - tools/test_deepseek_rco_adapter.py
+    - tools/test_deepseek_rco_materialization_plan.py
+    - tools/test_deepseek_rco_plan.py
+    - tools/test_rco_adapter_runner.py
+source_files: []
+depends_on: []
+related_to:
+    - path: model_specs
+      reason: Model specs contracts in src/spec/ are consumed by the RCO adapter tools that adapt stock RCO expert-pruning pipeline to DeepSeek-V4.1's MoE topology.
+kk_module_id: 6699c29c-0a90-47db-bef9-17826b8cd9cc
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 132a0274-d8f5-4f61-ba04-72965f53340e
+        title: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+    coding_conventions:
+        id: 9ebacdbf-0012-4e90-8539-855d2a71e318
+        title: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+    overview:
+        id: d9833b57-62cb-42ef-8c9e-297f5100a531
+        title: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+    tech_stack:
+        id: 64547435-fca8-4601-8219-a9e216a1f1df
+        title: DeepSeek-V4.1 RCO Adapter, Planner & Runner
+    unique_setup_and_commands:
+        id: e10ff527-aba0-4206-8d2c-3f6862198d61
+        title: DeepSeek-V4.1 RCO Adapter, Planner & Runner

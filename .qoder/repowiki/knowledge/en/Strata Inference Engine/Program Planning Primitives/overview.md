@@ -1,0 +1,1 @@
+Header-only planning primitives that decide how a layer-split pipeline is partitioned across stages, how prompt K/V and message boundaries are computed, and how batch groups resolve.

@@ -1,0 +1,1 @@
+Build system and installer integration for the Intel Arc SYCL port of Strata, providing CMake, Docker, a one-shot build script, and an upstream setup.py wrapper.

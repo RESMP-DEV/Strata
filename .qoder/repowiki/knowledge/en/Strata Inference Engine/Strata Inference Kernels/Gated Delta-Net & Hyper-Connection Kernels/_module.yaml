@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: kernels/gemm_gdn_gr
+title: Gated Delta-Net & Hyper-Connection Kernels
+scope:
+    - include/strata/kernels/fused_gdn.hpp
+    - include/strata/kernels/gdn.hpp
+    - include/strata/kernels/gr.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 81e50bc8-601c-4c65-813b-fe4224bed757
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 2a4e027b-7798-4005-a4c7-4ceb209f9ee3
+        title: Gated Delta-Net & Hyper-Connection Kernels
+    coding_conventions:
+        id: d9fbe593-2174-49e8-b82c-9918936517f8
+        title: Gated Delta-Net & Hyper-Connection Kernels
+    overview:
+        id: 5fdf8454-0dbf-4964-8e95-c9a03307af0a
+        title: Gated Delta-Net & Hyper-Connection Kernels
+    tech_stack:
+        id: a4fa8e04-1aba-46bb-8693-bd2bae4f1b32
+        title: Gated Delta-Net & Hyper-Connection Kernels

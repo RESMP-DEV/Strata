@@ -1,0 +1,30 @@
+schema_version: 1
+module_path: python_serve/slot_and_replica_management
+title: Data-Parallel Replica Management & CPU Affinity
+scope:
+    - serve/replicas.py
+    - serve/cache_drop.py
+    - serve/cpu_affinity.py
+source_files: []
+depends_on: []
+related_to:
+    - path: python_serve/request_session_lifecycle
+      reason: Responses API and session-save retry logic dispatch requests across replicas managed by slot_and_replica_management, which routes by prompt-cache affinity.
+kk_module_id: 2dfee73d-888d-4fea-932f-6091ddfaee61
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 87446a75-1f64-4f28-8a16-a9564a199151
+        title: Data-Parallel Replica Management & CPU Affinity
+    coding_conventions:
+        id: 0978734b-107e-4725-a629-0110b95d1266
+        title: Data-Parallel Replica Management & CPU Affinity
+    overview:
+        id: cab09398-805a-487f-972f-38dcfabcd104
+        title: Data-Parallel Replica Management & CPU Affinity
+    tech_stack:
+        id: c6c3f166-6a8a-4fac-b6ae-da0b12a930fa
+        title: Data-Parallel Replica Management & CPU Affinity
+    unique_setup_and_commands:
+        id: c319af74-a46a-4127-a3ee-359f7edddbb6
+        title: Data-Parallel Replica Management & CPU Affinity

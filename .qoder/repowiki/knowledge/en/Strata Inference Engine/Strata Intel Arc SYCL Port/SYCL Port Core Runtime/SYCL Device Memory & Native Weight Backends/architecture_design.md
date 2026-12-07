@@ -1,0 +1,6 @@
+Four cooperating translation units under `strata::core`:
+- `device.dp.cpp`: CUDA/HIP side of device allocations and kernel launch helpers (error checking via `dpct::err0`, NaN poisoning kernel, HIP arch validation against `STRATA_HIP_ARCHS`).
+- `pinned.dp.cpp`: shared-host pinned arena with a `SharedArenaHeader` + magic, large-page reservation (`MAP_HUGE_2MB` / `MEM_LARGE_PAGES`) falling back to page-aligned mappings, plus parallel expert pack loader.
+- `vmm.cpp`: no-op virtual-memory facade; every `VmmRange`/`VmmChunk` method returns failure so elastic VRAM/KV growth is rejected uniformly when the driver path is unavailable.
+- `native_dense.cpp` + `native_head.cpp`: SYCL-backed GGUF readers that load weights through `strata::kernels::native_mmvq` and `native_q6_k_unpack`, with optional layer-range filtering (`g_layer_lb`/`g_layer_le`) and environment toggles like `STRATA_HC_Q8`.
+Dependency direction is one-way: these files depend on `strata/core/*` headers, `strata/kernels/*`, `strata/artifact/gguf_reader.hpp`, and `strata/platform/memory.hpp`; nothing in those lower layers depends back on them. The `.dp.cpp` suffix marks the DPCT-generated CUDA/HIP backend entry points.

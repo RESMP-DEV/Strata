@@ -1,0 +1,5 @@
+- Cross-platform code is gated with `#if defined(_WIN32)` / `#else` blocks around OS-specific syscalls rather than separate source files.
+- Public C++ APIs are declared in thin headers under `include/strata/platform/` while OS-specific implementations live in matching `.cpp` files under `src/platform/`.
+- Linux-only functionality is implemented inline in headers and falls back to empty/no-op definitions when compiled without `__linux__`, keeping callers unchanged across platforms.
+- Errors are reported via output structs (e.g. `LockResult.ok` + `note`, `CommitVerdict.warn` + `text`) instead of exceptions, allowing callers to inspect partial success.
+- Compile-time policy knobs are expressed as `constexpr` values and inline helpers (e.g. `kWinHipAutoChunkCap`, `auto_chunk_cap()`) in dedicated headers rather than magic literals at call sites.

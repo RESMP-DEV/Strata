@@ -1,0 +1,1 @@
+Pure Python with optional dependencies: NVML via `ctypes.CDLL` against `libnvidia-ml.so.1` / `nvml.dll` (no pip package), AMD GPUs via Linux `/sys/class/drm` and `/sys/class/kfd` sysfs, psutil when installed, and Windows `kernel32.SetThreadExecutionState` via `ctypes.windll`.

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/xmx_gemm
+title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+scope:
+    - sycl/src/kernels/xmx_gemm_bench.cpp
+    - sycl/src/kernels/q6k_align_bench.cpp
+    - sycl/src/kernels/q5_projection_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e1b8cbc1-09ad-4894-82f3-f3de69e80f6f
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 2d868857-8cbf-475b-a51e-ee27d418c434
+        title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+    coding_conventions:
+        id: 4e606d2b-012e-4a50-b39a-a8c59f1fac15
+        title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+    overview:
+        id: 65237cd1-89e4-43c8-828b-b5cb4edfd61d
+        title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+    tech_stack:
+        id: 1d685a5a-7ab1-4b69-bde4-28c1b44c2215
+        title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks
+    unique_setup_and_commands:
+        id: eb9a5285-8efa-4073-a6af-049a0f17f1e2
+        title: XMX GEMM & Quantized-Kernel Benchmarks and Parity Checks

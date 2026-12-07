@@ -1,0 +1,1 @@
+Pure C++ headers; GPU feature selection via CUDA `__CUDA_ARCH__` checks paired at call sites, with runtime control through POSIX-style environment variables (`STRATA_SM120_PERF`, `STRATA_SM75_PERF`, `STRATA_TC_SM75`, `STRATA_EMULATE_CC`).

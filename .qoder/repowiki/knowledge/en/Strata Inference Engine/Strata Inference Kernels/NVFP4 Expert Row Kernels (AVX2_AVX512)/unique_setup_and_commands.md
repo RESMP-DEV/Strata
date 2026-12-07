@@ -1,0 +1,1 @@
+The AVX2 object is compiled with AVX2+FMA+F16C enabled; it must be dispatched behind `cpu_avx2_ok()` before any call, otherwise a CPU without those extensions will trap on startup due to vectorized constructors (see `Ue4m3Table`). Tuning: set `STRATA_NVFP4_PREFETCH` (default 2048 bytes) to adjust the software prefetch ahead distance.

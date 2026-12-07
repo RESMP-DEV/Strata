@@ -1,0 +1,1 @@
+Python monkey-patching of the shared HTTP server; Linux sysfs hwmon and `/run/gpustat.json` for Intel Xe telemetry; Docker with oneAPI image (`strata-sycl-dev`) as the runtime for the SYCL-built engine binary.

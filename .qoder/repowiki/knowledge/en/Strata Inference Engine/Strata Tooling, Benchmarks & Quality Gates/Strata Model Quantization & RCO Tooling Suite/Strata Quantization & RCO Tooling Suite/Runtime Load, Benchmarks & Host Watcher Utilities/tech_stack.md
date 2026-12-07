@@ -1,0 +1,1 @@
+Pure Python stdlib (`urllib.request`, `subprocess`, `threading`, `statistics`) plus bash/systemd for host-level monitoring; systemd service runs under `ProtectSystem=strict` with `RestrictAddressFamilies=AF_UNIX`.

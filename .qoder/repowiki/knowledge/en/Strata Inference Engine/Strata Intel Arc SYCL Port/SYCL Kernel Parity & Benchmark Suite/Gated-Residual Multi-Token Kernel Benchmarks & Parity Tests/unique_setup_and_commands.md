@@ -1,0 +1,1 @@
+`fused_gr_bench` accepts `[iters] [T min] [T max]` CLI args (defaults: 500 iterations, T=1..6); exit code is non-zero when any parity comparison fails.

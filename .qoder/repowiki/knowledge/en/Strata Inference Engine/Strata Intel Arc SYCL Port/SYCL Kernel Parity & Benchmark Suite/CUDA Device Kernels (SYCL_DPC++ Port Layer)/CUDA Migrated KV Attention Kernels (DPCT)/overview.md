@@ -1,0 +1,1 @@
+SYCL/DPC++ kernels implementing quantized KV attention (Q4_0, Q8/int8, hybrid) and streaming pool copy/scan routines, ported from CUDA via DPCT.

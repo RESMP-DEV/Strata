@@ -1,0 +1,1 @@
+The reader header is regenerated from its single implementation via `scripts/split_artifact.py`; the standalone binary is built with `scripts/build_artifact.bat` and exercised with `gguf_reader.exe <file.gguf> [--check]`, where `--check` validates parsing counts against known reference numbers (1,223 tensors, 202 Q2_0 blocks in shard 1).

@@ -1,0 +1,1 @@
+Intel Arc GPU port of the Strata inference engine, layering a SYCL/CUDA compatibility runtime over the shared Strata core with dedicated prefill, kernels, probing, and serve-bridge components.

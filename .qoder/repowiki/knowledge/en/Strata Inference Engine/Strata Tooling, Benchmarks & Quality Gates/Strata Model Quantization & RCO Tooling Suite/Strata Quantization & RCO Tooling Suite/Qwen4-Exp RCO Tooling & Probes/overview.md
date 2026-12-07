@@ -1,0 +1,1 @@
+CLI tools and unit tests for quantization-aware expert pruning (RCO), MoE probing, PLE streaming, chunked calibration sweeps, and checkpoint materialization of Qwen4-Exp models.

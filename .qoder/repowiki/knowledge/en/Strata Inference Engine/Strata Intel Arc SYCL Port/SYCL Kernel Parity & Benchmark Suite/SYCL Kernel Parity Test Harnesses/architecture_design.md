@@ -1,0 +1,5 @@
+Three independent `main()` programs in `sycl/src/kernels/`, each a self-contained parity test:
+- `route_window_parity.cpp` compares the batched `bf16_gemv_fp32_mmvf_cols` kernel (and the router top-10 path) against per-token calls on random data shaped like the MoE router (2560→256, top-10) and shared-expert gate (2560→1).
+- `resident_plan_parity.cpp` compares the device-built resident expert plan against a host replay of its contract, exercising distinct/expert-id pools, optional slot tables, and ring-buffer `skip` semantics.
+- `native_expert_parity.cpp` reads real GGUF shard tensors and compares three implementations: a float reference via ggml dequantizers, the CPU path (`ggml-cpu` vec_dot with quantized activations), and the GPU path (`native_expert_grouped`, q8_1 activations).
+All tests allocate device memory via `sycl::malloc_device`, drive work through `dpct::get_in_order_queue()`, and use `DPCT_CHECK_ERROR` + a local `ck` helper for error propagation. The first two include DPCT profiling (`#define DPCT_PROFILING_ENABLED`) but do not profile in CI; they are invoked directly as binaries rather than via a test framework.

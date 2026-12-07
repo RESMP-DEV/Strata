@@ -1,0 +1,1 @@
+Plain Markdown documents plus Python helper scripts; monitoring assets are Grafana JSON dashboards, Prometheus scrape config, and a Kubernetes ServiceMonitor manifest.

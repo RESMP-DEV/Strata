@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/cuda_device_kernels/gemv_kernels
+title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)
+scope:
+    - sycl/src/kernels/cuda/bf16_gemv.dp.cpp
+    - sycl/src/kernels/cuda/s_gemv.dp.cpp
+    - sycl/src/kernels/cuda/s2_gemv.dp.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 50d3f1f8-8b5c-45f7-82c3-caed920387fc
+kk_cards:
+    architecture_design:
+        id: 3b31f378-67b7-4986-a02b-a1545964c79d
+        title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)
+    coding_conventions:
+        id: 675f395e-220c-47ab-b295-8770d3b8c988
+        title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)
+    overview:
+        id: 3c9a7719-62fe-40ff-9fed-ec4f5abef681
+        title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)
+    tech_stack:
+        id: c1aabb91-dce0-453d-adc6-8b60cff64290
+        title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)
+    unique_setup_and_commands:
+        id: 8069704c-3674-45f6-9268-92df0d805b3d
+        title: CUDA GEMV Device Kernels (SYCL/DPC++ Port)

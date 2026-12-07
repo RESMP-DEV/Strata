@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/native_subsystems
+title: Native Quantization, HIP Tuning & Vision Encoder Tooling
+scope:
+    - tools/ggml/
+    - tools/hip/
+    - tools/vision/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 7fa977e6-8878-4375-aebe-aec15fb74859
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 0c72addf-1b2d-4b9f-a603-d76b77eb0de8
+        title: Native Quantization, HIP Tuning & Vision Encoder Tooling
+    coding_conventions:
+        id: c75d2b6c-571a-4707-81ef-1917465e16d8
+        title: Native Quantization, HIP Tuning & Vision Encoder Tooling
+    overview:
+        id: f69903c3-c167-41cf-960b-4d8533dd8b37
+        title: Native Quantization, HIP Tuning & Vision Encoder Tooling
+    tech_stack:
+        id: a50ca8f7-d144-41ec-af8b-790173927630
+        title: Native Quantization, HIP Tuning & Vision Encoder Tooling
+    unique_setup_and_commands:
+        id: 5dcbb9c8-dd3f-46f5-8e4e-8699650ee41c
+        title: Native Quantization, HIP Tuning & Vision Encoder Tooling

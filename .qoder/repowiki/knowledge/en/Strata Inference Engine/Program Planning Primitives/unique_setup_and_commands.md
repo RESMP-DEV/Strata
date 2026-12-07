@@ -1,0 +1,1 @@
+Each header ships a self-contained executable test under `src/program/<name>_test.cpp` that can be built and run directly (e.g. `g++ src/program/batch_groups_test.cpp -o bg_test && ./bg_test`). No build manifest is needed beyond compiling the `.cpp` files.

@@ -1,0 +1,1 @@
+Standalone SYCL benchmark/parity executables that validate XMX quantized GEMM, Q6_K mmvq alignment behavior, and Q5_1 projection dequantization against reference implementations.

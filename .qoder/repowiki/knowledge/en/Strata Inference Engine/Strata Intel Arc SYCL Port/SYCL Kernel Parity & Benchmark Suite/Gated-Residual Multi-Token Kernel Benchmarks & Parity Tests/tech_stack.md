@@ -1,0 +1,1 @@
+SYCL with oneAPI DPC++ Compatibility Tool (`dpct/dpct.hpp`), `DPCT_PROFILING_ENABLED`, and an in-order SYCL queue obtained via `dpct::get_in_order_queue()` / `create_queue(true)`.

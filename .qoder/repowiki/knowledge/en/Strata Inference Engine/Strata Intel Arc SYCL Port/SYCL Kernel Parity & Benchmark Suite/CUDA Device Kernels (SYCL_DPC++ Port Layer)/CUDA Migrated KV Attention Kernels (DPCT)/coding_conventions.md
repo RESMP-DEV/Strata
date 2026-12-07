@@ -1,0 +1,5 @@
+- Each file begins with `#define DPCT_PROFILING_ENABLED` and includes both `<sycl/sycl.hpp>` and `<dpct/dpct.hpp>`, marking it as a DPCT-generated translation unit.
+- A local `check(const char*)` stub is provided alongside `DPCT1010` comments explaining that `cudaGetLastError` was replaced by a no-op because SYCL uses exceptions.
+- Warp-level communication uses `dpct::experimental::shift_sub_group_right/left` with an accompanying `DPCT1108` comment noting experimental masked sub-group support.
+- Kernel entry points are placed inside an anonymous namespace within the `strata::kernels` namespace, keeping them internal to the translation unit.
+- Format dispatch is expressed through a small struct (`Runs` with `src[4]`, `dst[4]`, `len[4]`, `n`) populated before launching copies, parameterizing the number of buffers per KV format.

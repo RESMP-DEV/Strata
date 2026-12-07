@@ -1,0 +1,1 @@
+CUDA device kernels implementing the gated delta-net (GDN) recurrence, its fused variant with L2/RMS normalization, and the gated-residual / hyper-connection projections, ported to SYCL via DPCT.

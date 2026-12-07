@@ -1,0 +1,1 @@
+Plain JSON and plain text; filenames embed dates to enable chronological ordering of experiments and reviews.

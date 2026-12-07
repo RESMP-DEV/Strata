@@ -1,0 +1,4 @@
+- Device memory is allocated per run via `sycl::malloc_device` (or `sycl::free`) around the kernel launch, rather than reusing global pools.
+- Timing loops first perform a warm-up phase (~150–300 ms) of repeated kernel calls with `s->wait()` before measuring the final iteration count, to stabilize GPU clocks.
+- Kernel invocation uses `dpct::get_in_order_queue()` as the default SYCL queue, and results are validated by copying back to host vectors and summing finite values into a checksum.
+- Weight data is seeded deterministic pseudo-random bytes with `i * 2654435761u >> 13` so dequant cost stays data-independent while keeping fp16 scale fields finite.

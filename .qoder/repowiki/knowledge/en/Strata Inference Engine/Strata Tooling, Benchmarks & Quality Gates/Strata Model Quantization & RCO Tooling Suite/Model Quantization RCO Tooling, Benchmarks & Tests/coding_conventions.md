@@ -1,0 +1,5 @@
+- Test modules mirror the name of the feature they exercise by prefixing with `test_` and invoking them via `python -m unittest tools.<test_name>`.
+- Each test module bootstraps imports by inserting `ROOT` and `ROOT/tools` into `sys.path` before importing sibling packages like `setup` or the tested module.
+- Scripts that depend on `gguf-py` go through `_paths.gguf_py()` / `_paths.add_gguf_py()` instead of importing directly, allowing fallback across `$STRATA_GGUF_PY`, `third_party/llama.cpp/gguf-py`, and a dev-tree `.ref/llama.cpp/gguf-py`.
+- Per-model pipeline scripts are grouped by model/quantizer prefix (`qwen4exp_*`, `deepseek_rco_*`, `holo4_mxfp4_*`, `strata_*`) rather than by layer (e.g., 'pack', 'plan'), keeping all variants of a single algorithm in one namespace.
+- Benchmark scripts expose their purpose in the filename (`bench_eviction.py`, `bench_iq3.py`, `needle_bench.py`) and are paired with a corresponding `test_bench_eviction.py` when deterministic verification is possible.

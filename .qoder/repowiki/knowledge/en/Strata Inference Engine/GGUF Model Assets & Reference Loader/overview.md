@@ -1,0 +1,1 @@
+Holds GGUF model manifests, fingerprint metadata, a pinned third-party ggml snapshot, and the Python reference loader used to validate the C++ GGUF reader.

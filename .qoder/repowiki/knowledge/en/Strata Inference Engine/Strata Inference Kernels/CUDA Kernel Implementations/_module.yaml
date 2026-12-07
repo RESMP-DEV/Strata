@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: kernels/cuda_backend
+title: CUDA Kernel Implementations
+scope:
+    - src/kernels/cuda/
+source_files: []
+depends_on: []
+related_to: []
+version_of:
+    - path: intel_sycl_port/kernels_and_parity/cuda_device_kernels
+      reason: SYCL device kernels in sycl/src/kernels/cuda/ are DPCT-migrated ports of CUDA kernel implementations in src/kernels/cuda/.
+kk_module_id: 1d26c267-0316-40c1-812f-9f043ed565a4
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: 91a507f1-f74f-4693-b66e-bf943da9a7f8
+        title: CUDA Kernel Implementations
+    coding_conventions:
+        id: f8818289-668d-4e03-85c6-f8f07782233f
+        title: CUDA Kernel Implementations
+    overview:
+        id: e07fab85-957f-4404-af06-7b6ed3e3c09b
+        title: CUDA Kernel Implementations
+    tech_stack:
+        id: 9fba055d-ba5e-477f-b5cf-535d11f8a58a
+        title: CUDA Kernel Implementations

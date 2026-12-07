@@ -1,0 +1,1 @@
+CMake (C++20) as the single build entry point selecting CUDA/HIP/SYCL backends; Python 3 (`scripts/strata.py`) as the orchestrator CLI; ruff for Python linting; Docker via `Dockerfile` + `docker-entrypoint.sh`; Windows batch launchers (`SETUP.bat`, `START-HERE.bat`, `UPDATE.bat`).

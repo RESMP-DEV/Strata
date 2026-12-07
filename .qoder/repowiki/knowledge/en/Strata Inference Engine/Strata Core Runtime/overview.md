@@ -1,0 +1,1 @@
+Host-side runtime that wires model geometry, captured CUDA graphs, per-session state, and the KV/expert tiering into a single token-at-a-time forward pass.

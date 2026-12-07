@@ -1,0 +1,1 @@
+Python stdlib `http.server.ThreadingHTTPServer` with no external web framework; Jinja2 for the chat template; Pillow for image format conversion; optional stable-diffusion.cpp `sd-cli` subprocess for image generation; Prometheus client for metrics exposition.

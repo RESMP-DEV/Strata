@@ -1,0 +1,1 @@
+SYCL benchmark and bitwise-parity harnesses for the native MMVQ quantized matmul kernels, covering Q6_K timing, multi-format decode throughput, and exact T-column vs single-column layout equivalence.

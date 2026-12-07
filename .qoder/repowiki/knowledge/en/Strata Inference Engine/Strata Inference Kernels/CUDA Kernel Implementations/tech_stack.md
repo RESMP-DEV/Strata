@@ -1,0 +1,1 @@
+CUDA C++ (`cuda_runtime.h`, `cuda_fp16.h`), ggml's BF16/f16 bit-packing types, and direct PTX intrinsics for SM60+ (see `q8_sm60.cuh`); kernels target FP32 accumulation with half/BF16 inputs.

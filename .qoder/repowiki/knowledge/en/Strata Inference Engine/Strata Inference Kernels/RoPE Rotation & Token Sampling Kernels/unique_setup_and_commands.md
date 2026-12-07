@@ -1,0 +1,1 @@
+Build-time toggles visible in the headers: `STRATA_ROPE_TABLE=1` enables the cached float64 angle table path, `STRATA_ARGMAX_MULTI=0` switches greedy argmax behavior, `STRATA_SPEC_GUMBEL=1` selects Gumbel-max sampling, and `STRATA_HIP_GFX906` enables gfx906 compatibility paths.

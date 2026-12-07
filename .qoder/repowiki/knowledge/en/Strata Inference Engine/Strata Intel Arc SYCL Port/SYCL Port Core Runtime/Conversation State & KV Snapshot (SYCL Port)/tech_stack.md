@@ -1,0 +1,1 @@
+SYCL via Intel DPC++ Compatibility Tool (`#include <sycl/sycl.hpp>` + `<dpct/dpct.hpp>`); DPCT-generated `DPCT1009`/`DPCT1010` comments are retained as placeholders where CUDA error codes were replaced by SYCL exceptions.

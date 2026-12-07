@@ -1,0 +1,5 @@
+Three independent single-file `main()` programs, each a self-contained benchmark or parity harness:
+- `xmx_gemm_bench.cpp` compares the XMX quantized GEMM path (`strata::kernels::xmx_gemm_iq`) against the existing dequant + oneMKL F16 GEMM path across ty=18/20/42 in gu/down modes, reporting per-element error and GFLOP/s.
+- `q6k_align_bench.cpp` measures whether Q6_K's 210-byte (2-byte aligned) block stride costs bandwidth by comparing the standard `native_q6_k_mmvq` with a repacked 224-byte-stride variant; outputs are compared element-wise for relative diff.
+- `q5_projection_parity.cpp` loads a GGUF shard via `strata::artifact::gguf_reader`, runs both `dequant_f32` and `dequant_bf16` on a Q5_1 shared-expert weight tensor, and checks them against ggml's `to_float` plus the expected bf16 bit pattern.
+All three depend only on the host-side kernel headers under `strata/kernels/*` (iq_kernels, xmx_gemm, native_mmvq, dequant_bf16) plus DPC++/oneMKL runtime; there is no shared library between them — they are linked separately as test/bench binaries.

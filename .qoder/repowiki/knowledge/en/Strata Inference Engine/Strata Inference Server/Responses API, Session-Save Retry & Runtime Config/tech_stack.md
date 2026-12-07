@@ -1,0 +1,1 @@
+Pure Python stdlib (`uuid`, `base64`, `json`, `shutil`, `pathlib`, `re`, `time`, `psutil` optional); no third-party frameworks beyond what `serve.frontend` already provides.

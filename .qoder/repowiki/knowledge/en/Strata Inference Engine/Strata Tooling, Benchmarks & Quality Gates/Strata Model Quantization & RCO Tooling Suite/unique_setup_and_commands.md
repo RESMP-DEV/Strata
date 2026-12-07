@@ -1,0 +1,1 @@
+Tests are run per-script via `pytest tools/test_<script>.py`; native components require platform-specific setup through `tools/setup_*.py` fixtures (AMD, Intel, Docker, etc.) before running the corresponding `test_setup_*` suite.

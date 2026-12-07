@@ -1,0 +1,176 @@
+diff --git a/include/strata/kernels/fused_gr.hpp b/include/strata/kernels/fused_gr.hpp
+index 648380278..2d2d60ad6 100644
+--- a/include/strata/kernels/fused_gr.hpp
++++ b/include/strata/kernels/fused_gr.hpp
+@@ -77,11 +77,14 @@ void fused_gr_set_fast(int on);
+ /// read's: plain (0.1.31's default: the norm one block per token, the down projection on 41 blocks), split (the norm
+ /// one block per token and stream, then the plain down projection) and staged (split's norm, and the down
+ /// projection's activations staged ahead by cp.async, two half-stream tiles in flight, bank-conflict-free).
+-/// `fused_gr_check` runs all of them and the single-token read on the current card with random weights and inputs
++/// `fused_gr_check` runs all of them and the single-token reads on the current card with random weights and inputs
+ /// (1..8 tokens, with and without the pending write) and from then on uses there the newest one that agrees with the
+ /// plain read bit for bit; STRATA_HC_SPLIT=0 keeps the plain read, =1 stops at split.  It runs once per card
+ /// (Verifier::init calls it) and prints which one runs.  On a card it has not checked, `fused_gr_variant` is the
+ /// plain read unless STRATA_HC_SPLIT=1 or 2 names a variant.
++/// The plain read is compared with the single-token reads at EVERY T (1..8), not only at T 1: the contract above
++/// holds for every T.  That comparison runs at every geometry; the split and staged probes run only where their
++/// shape is proven (Flash-Next's), so at another geometry the plain read is used.
+ void fused_gr_check();
+ int fused_gr_variant();
+ 
+diff --git a/src/kernels/cuda/fused_gr.cu b/src/kernels/cuda/fused_gr.cu
+index 1198e9ac6..526777ff8 100644
+--- a/src/kernels/cuda/fused_gr.cu
++++ b/src/kernels/cuda/fused_gr.cu
+@@ -1140,7 +1140,11 @@ int down_chunk(bool staged, int* tile_out) {
+         auto set_staged_attr = [&](auto kernel, int max_t) {
+             int ws = (int) (2 * max_t * H_TILE * sizeof(float));
+             if (optin > 0 && ws > optin) ws = optin;
+-            if (ws > 48 * 1024)
++            // The opt-in is needed as soon as the request does not fit the default per-block limit: 48 KiB of
++            // shared memory per block, of which the driver reserves 1 KiB (Volta and later), so a launch may ask
++            // for at most 48 KiB - 1 KiB without it.  A request of exactly 48 KiB - the 35B geometry's T 6 launch
++            // (2 * 6 * 1024 floats) - is above that and fails with "invalid argument" when the opt-in is missing.
++            if (ws > 48 * 1024 - 1024)
+                 cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, ws);
+             cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+         };
+@@ -2440,11 +2444,14 @@ void fused_gr_read(const FusedGrArgs& a, void* stream) {
+ 
+ namespace {
+ 
+-/// The plain read, split, staged and (for one token) the single-token read on random bf16 weights and random inputs,
+-/// 1..8 tokens, with and without the pending write; every output of split and staged compared with the plain read's
+-/// bit for bit (and the plain read's with the single-token read's).  `why[v]` gets the first difference of variant
+-/// v; false if the check itself could not run.
+-bool fused_gr_selftest(bool ok_variant[4], std::string why[4]) {
++/// The plain read, split, staged and the single-token reads on random bf16 weights and random inputs, 1..8 tokens,
++/// with and without the pending write; every output of split and staged compared with the plain read's bit for bit,
++/// and the plain read's with the single-token reads' AT EVERY T (the contract of fused_gr_read_multi: every token's
++/// outputs are bitwise fused_gr_read(a[t]), so the T single-token reads must equal the T-token read for every T, not
++/// only for T 1).  `probe_variants` false runs the plain read and the single-token reads only: the split and staged
++/// variants are proven for Flash-Next's shape only.  `why[v]` gets the first difference of variant v; false if the
++/// check itself could not run.
++bool fused_gr_selftest(bool ok_variant[4], std::string why[4], bool probe_variants) {
+     constexpr int TM = kFusedGrMaxT;
+     constexpr int NV = 4;                             // sets: 0 = plain, 1 = split, 2 = staged, 3 = single-token
+     std::mt19937 rng(20260930u);
+@@ -2527,7 +2534,7 @@ bool fused_gr_selftest(bool ok_variant[4], std::string why[4]) {
+                same(s1.mixed, s2.mixed, (size_t) T * N, "mixed", T, apply, w) &&
+                same(s1.R_out, s2.R_out, (size_t) T * D, "R", T, apply, w);
+     };
+-    ok_variant[2] = ok_variant[3] = ok;
++    ok_variant[2] = ok_variant[3] = ok && probe_variants;   // the split/staged probes, where they are proven
+     bool single_ok = ok;
+     for (int apply = 0; apply < 2 && ok; ++apply) {
+         for (int T = 1; T <= TM && ok; ++T) {
+@@ -2545,13 +2552,17 @@ bool fused_gr_selftest(bool ok_variant[4], std::string why[4]) {
+                 }
+             }
+             for (int v = 0; v < 3; ++v) {
++                if (v > 0 && !probe_variants) break;   // the split/staged probes: Flash-Next's shape only
+                 GrMulti m;
+                 for (int k = 0; k < T; ++k) m.a[k] = a[v][k];
+                 m.xn = set[v].xn;
+                 m.T = T;
+                 launch_multi(m, v + 1, st, nullptr, 0);
+             }
+-            if (T == 1) fused_gr_read(a[3][0], st);
++            // the contract holds at EVERY T, so the T single-token reads are run (and compared) at every T, not
++            // only token 0 at T 1: a multi-token read that differs above T 1 is not bitwise the single-token reads
++            // the contract names.
++            for (int k = 0; k < T; ++k) fused_gr_read(a[3][k], st);
+             if (cudaGetLastError() != cudaSuccess || cudaStreamSynchronize(st) != cudaSuccess) {
+                 why[0] = "a kernel of the check failed";
+                 ok = false;
+@@ -2559,11 +2570,12 @@ bool fused_gr_selftest(bool ok_variant[4], std::string why[4]) {
+             }
+             if (ok_variant[2] && !all_same(set[0], set[1], T, apply, why[2])) ok_variant[2] = false;
+             if (ok && ok_variant[3] && !all_same(set[0], set[2], T, apply, why[3])) ok_variant[3] = false;
+-            if (ok && T == 1 && single_ok && !all_same(set[3], set[0], T, apply, why[1])) single_ok = false;
++            if (ok && single_ok && !all_same(set[3], set[0], T, apply, why[1])) single_ok = false;
+         }
+     }
+     if (!single_ok && ok) {                            // the plain read itself disagrees with the single-token read
+         why[2] = why[3] = "the plain read differs from the single-token read: " + why[1];
++        ok_variant[1] = false;                        // the plain read breaks fused_gr_read_multi's contract
+         ok_variant[2] = ok_variant[3] = false;
+     }
+     if (st != nullptr) {
+@@ -2595,17 +2607,18 @@ void fused_gr_check() {
+     // The split and staged variants are validated for Flash-Next's shape only. At another geometry their
+     // tiling is unproven, and a failed probe leaves an illegal-memory-access error sticky in the context,
+     // which makes every later cudaHostAlloc fail. Fall back to the plain read instead of probing.
++    // The plain read's own contract - every token's outputs are bitwise fused_gr_read(a[t]) - holds at every
++    // geometry, so that comparison still runs at the 35B geometry; only the split/staged probes are skipped.
++    bool probe_variants = true;
+     {
+         const strata::core::ModelGeometry flash_next;
+         const strata::core::ModelGeometry& compiled = strata::core::kCompiledGeometry;
+         if (compiled.n_embd != flash_next.n_embd || compiled.hc != flash_next.hc ||
+-            compiled.hc_lr != flash_next.hc_lr) {
+-            g_variant[dev].store(kHcPlain);
+-            return;
+-        }
++            compiled.hc_lr != flash_next.hc_lr)
++            probe_variants = false;
+     }
+     const int want = env_variant();
+-    if (want == kHcPlain) {
++    if (want == kHcPlain && probe_variants) {
+         g_variant[dev].store(kHcPlain);
+         std::fprintf(stderr, "strata hc: CUDA%d: the hyper-connection read runs as the plain one (STRATA_HC_SPLIT=0)\n",
+                      dev);
+@@ -2613,25 +2626,36 @@ void fused_gr_check() {
+     }
+     bool okv[4];
+     std::string why[4];
+-    const bool ran = fused_gr_selftest(okv, why);
++    const bool ran = fused_gr_selftest(okv, why, probe_variants);
+     int use = kHcPlain;
+-    if (want >= kHcStaged && okv[kHcStaged]) use = kHcStaged;
+-    else if (okv[kHcSplit]) use = kHcSplit;
++    if (probe_variants) {
++        if (want >= kHcStaged && okv[kHcStaged]) use = kHcStaged;
++        else if (okv[kHcSplit]) use = kHcSplit;
++    }
+     g_variant[dev].store(use);
+     if (!ran)
+-        std::fprintf(stderr, "strata hc: CUDA%d: the check of split/staged could not run (%s)\n", dev, why[0].c_str());
+-    static const char* const name[4] = {"", "plain", "split", "staged"};
+-    for (int v = kHcStaged; v >= kHcSplit; --v)
+-        if (v <= want && !okv[v] && ran)
+-            std::fprintf(stderr, "strata hc: CUDA%d: the %s read differs from the plain read on this card - not used: "
+-                                 "%s\n", dev, name[v], why[v].c_str());
+-    static const char* const what[4] = {
+-        "", "the plain read (the norm per token, the down projection on 41 blocks)",
+-        "split (the norm per token and stream, then the plain read's down projection)",
+-        "staged (the norm per token and stream, the down projection's activations staged ahead by cp.async)"};
+-    std::fprintf(stderr, "strata hc: CUDA%d: the hyper-connection read runs as %s%s\n", dev, what[use],
+-                 use >= kHcSplit ? "; checked bit for bit against the plain read on this card (STRATA_HC_SPLIT=1 or 0 "
+-                                   "for the earlier ones)" : "");
++        std::fprintf(stderr, "strata hc: CUDA%d: the check could not run (%s)\n", dev, why[0].c_str());
++    else if (!okv[1])
++        std::fprintf(stderr, "strata hc: CUDA%d: the multi-token read differs from the single-token reads (T 1..%d, "
++                             "with and without the pending write): %s\n", dev, kFusedGrMaxT, why[1].c_str());
++    if (probe_variants) {
++        static const char* const name[4] = {"", "plain", "split", "staged"};
++        for (int v = kHcStaged; v >= kHcSplit; --v)
++            if (v <= want && !okv[v] && ran)
++                std::fprintf(stderr, "strata hc: CUDA%d: the %s read differs from the plain read on this card - not used: "
++                                     "%s\n", dev, name[v], why[v].c_str());
++        static const char* const what[4] = {
++            "", "the plain read (the norm per token, the down projection on 41 blocks)",
++            "split (the norm per token and stream, then the plain read's down projection)",
++            "staged (the norm per token and stream, the down projection's activations staged ahead by cp.async)"};
++        std::fprintf(stderr, "strata hc: CUDA%d: the hyper-connection read runs as %s%s\n", dev, what[use],
++                     use >= kHcSplit ? "; checked bit for bit against the plain read on this card (STRATA_HC_SPLIT=1 or 0 "
++                                       "for the earlier ones)" : "");
++    } else {
++        std::fprintf(stderr, "strata hc: CUDA%d: the hyper-connection read runs as the plain one (the split and the "
++                             "staged reads are not checked at this geometry)%s\n", dev,
++                     want == kHcPlain ? " (STRATA_HC_SPLIT=0)" : "");
++    }
+ }
+ 
+ 

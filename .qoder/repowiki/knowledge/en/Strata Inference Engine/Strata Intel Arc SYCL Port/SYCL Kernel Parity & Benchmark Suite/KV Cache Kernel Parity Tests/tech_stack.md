@@ -1,0 +1,1 @@
+SYCL with oneAPI DPC++ Compatibility Tool (`dpct/dpct.hpp`, `DPCT_CHECK_ERROR`, `dpct::err0`) migrated from CUDA; fixed-seed `std::mt19937` host references in `strata/kernels/qsa.hpp` and `strata/kernels/kv_q*.hpp`.

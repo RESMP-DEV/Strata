@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: core_runtime/sm_arch_series
+title: SM Architecture Feature-Flag Headers
+scope:
+    - include/strata/core/sm120_series.hpp
+    - include/strata/core/sm75_series.hpp
+    - include/strata/core/tc_sm75.hpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9983f2cc-fe19-4f12-a00d-2dd60931ffd6
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: de5a9820-3744-4f64-82c0-db851360e979
+        title: SM Architecture Feature-Flag Headers
+    coding_conventions:
+        id: 94ac9ddf-4ebd-4713-8188-b2cc50e51340
+        title: SM Architecture Feature-Flag Headers
+    overview:
+        id: 9692589e-4230-41c1-b82b-362e2679a4a9
+        title: SM Architecture Feature-Flag Headers
+    tech_stack:
+        id: 16ef1b66-7e79-4f1a-8fac-b97e0e290352
+        title: SM Architecture Feature-Flag Headers
+    unique_setup_and_commands:
+        id: 1f7129f5-4adb-42dc-927a-8fc3aa20601e
+        title: SM Architecture Feature-Flag Headers

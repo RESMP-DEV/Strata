@@ -1,0 +1,1 @@
+Pure Python 3 with stdlib only (`array`, `hashlib`, `statistics`, `argparse`, `json`, `pathlib`); deliberately avoids numpy even though consumers load the output with `numpy.load(..., mmap_mode='r')`.

@@ -1,0 +1,5 @@
+- Per-token mutable quantities (`pos`, `n_kv`, `n_bid`, `width`) are passed as a pointer into a single `int32_t` device buffer (`QsaStep` enum indices `kStepPos..kStepWidth`) rather than as separate host scalars, keeping kernel signatures constant across tokens for CUDA-graph capture.
+- Geometry is always carried by a `const QsaShapes& s` parameter rather than template parameters or globals, allowing the same kernel code to run over different page sizes and selection widths.
+- KV pool access is abstracted behind `QsaAttnPools` / `QsaAttnPoolsRows` / `QsaAttnSlotPools` structs that hold pointers to whichever of FP16, INT8, or Q4_0 backends are active, instead of branching on backend in callers.
+- Batch/slot variants return `bool` indicating whether they launched anything (e.g. `qsa_decode_attn_slots`, `qsa_prompt_attn_batch`), letting the caller fall back to a loop when geometry exceeds limits like `kAttnRowsMax`.
+- All public entry points take a `void* stream` parameter so the same function can be invoked from both direct launches and CUDA-graph replays without reinterpretation.

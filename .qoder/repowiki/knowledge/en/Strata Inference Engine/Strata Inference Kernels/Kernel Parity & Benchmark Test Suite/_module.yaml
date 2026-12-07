@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: kernels/parity_bench_tests
+title: Kernel Parity & Benchmark Test Suite
+scope:
+    - src/kernels/
+source_files: []
+depends_on: []
+related_to: []
+version_of:
+    - path: intel_sycl_port/kernels_and_parity
+      reason: SYCL port kernels_and_parity suite validates sycl/src/kernels/cuda/ device kernels against host-side references, mirroring src/kernels/parity_bench_tests.
+kk_module_id: 54334648-3fc3-422d-a896-7b99fc9cd67e
+kk_ordinal: 11
+kk_cards:
+    architecture_design:
+        id: 52119862-3ddd-45f6-abc2-443d79d91220
+        title: Kernel Parity & Benchmark Test Suite
+    coding_conventions:
+        id: b1dac98b-75eb-4616-82ff-ce79dc4e9962
+        title: Kernel Parity & Benchmark Test Suite
+    overview:
+        id: 5797fa37-4f18-4066-a907-c1b4d16690e3
+        title: Kernel Parity & Benchmark Test Suite
+    tech_stack:
+        id: 7172260d-5ef1-49c2-88aa-092b70f19e84
+        title: Kernel Parity & Benchmark Test Suite
+    unique_setup_and_commands:
+        id: 5ccb56d8-aa7e-419f-9fea-422a12d951ef
+        title: Kernel Parity & Benchmark Test Suite

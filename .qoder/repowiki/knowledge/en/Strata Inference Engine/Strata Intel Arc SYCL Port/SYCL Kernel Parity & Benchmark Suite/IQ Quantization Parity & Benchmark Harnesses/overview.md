@@ -1,0 +1,1 @@
+Test harnesses that verify IQ-format quantization kernels (IQ2_XXS through Q3_K) against reference dequantizers and enforce bitwise parity between old and new SYCL paths.

@@ -1,0 +1,1 @@
+SYCL/oneAPI DPC++ for the primary target, with a parallel CUDA backend selected via the DPCT dual-mode compile path; CMake + Docker are used to drive both backends from a single source tree.

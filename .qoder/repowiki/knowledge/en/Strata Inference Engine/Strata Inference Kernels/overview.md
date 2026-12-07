@@ -1,0 +1,1 @@
+Host-facing kernel headers and CPU/CUDA implementations for Strata's inference primitives — quantization, GEMV, KV cache, attention, MoE routing, RoPE, sampling, and elementwise ops.

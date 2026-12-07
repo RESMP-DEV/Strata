@@ -1,0 +1,31 @@
+schema_version: 1
+module_path: platform_layer
+title: Platform Abstraction Layer
+scope:
+    - src/platform/
+    - include/strata/platform/
+source_files: []
+depends_on: []
+related_to:
+    - path: core_runtime
+      reason: Platform abstractions for memory pinning, async file I/O, CPU affinity, and HIP/CUDA shims are consumed by both core runtime and SYCL port device memory layer.
+    - path: intel_sycl_port/core_runtime/device_memory
+      reason: Platform abstractions for memory pinning, async file I/O, CPU affinity, and HIP/CUDA shims are consumed by both core runtime and SYCL port device memory layer.
+kk_module_id: 1682f869-06b1-41d1-ae31-cf8533ec702d
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: a9ac9128-a775-4b41-97c3-532e06e8fe34
+        title: Platform Abstraction Layer
+    coding_conventions:
+        id: d81f748f-befe-4b56-b39a-6a62b4079124
+        title: Platform Abstraction Layer
+    overview:
+        id: 57bf277b-3591-4f4c-85b2-813ce189f9d3
+        title: Platform Abstraction Layer
+    tech_stack:
+        id: f205acd9-5408-4aaa-bc4b-a7869f13dd9d
+        title: Platform Abstraction Layer
+    unique_setup_and_commands:
+        id: da943686-80e7-4c94-8e63-0d8f3d8fc752
+        title: Platform Abstraction Layer

@@ -1,0 +1,4 @@
+- Append and gather kernels come in paired `_step` (single token) and `_steps` (batched stride) forms that forward to the same implementation, keeping graph-capture-friendly dispatch uniform across q8 and q4_0.
+- Host-side streaming state is passed as an optional `const KvHostPools*` parameter on every append/gather entry point, allowing the same kernel to write the pinned host copy and conditionally the VRAM slot.
+- Layout constants and byte-count helpers (`kv_q8_bytes_per_cell`, `kv_q4_bytes_per_cell`, `kv_block_bytes`, `kv_stream_map_bytes`) are exposed as inline functions keyed off `QsaShapes`, centralizing size math away from callers.
+- Block granularity is fixed per format (QK4_0=32 for q4_0, KV_Q8_GROUP=64 for int8) and enforced via `static_assert` on the packed block struct size.

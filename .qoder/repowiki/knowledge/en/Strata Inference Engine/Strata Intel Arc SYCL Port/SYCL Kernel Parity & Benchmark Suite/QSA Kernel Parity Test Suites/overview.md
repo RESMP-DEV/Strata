@@ -1,0 +1,1 @@
+SYCL standalone parity test executables that validate the QSA indexer, top-k selection, and prompt attention kernels against host-side references.

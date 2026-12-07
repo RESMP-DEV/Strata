@@ -1,0 +1,5 @@
+- External dependencies on llama.cpp's `gguf` module are loaded lazily through `from _paths import add_gguf_py; add_gguf_py()` followed by `import gguf`, avoiding import-time resolution when the package is absent.
+- HTTP retrieval goes through a single `get(url, start, end, retries)` helper that adds a `User-Agent: strata-mtp-fetch` header, validates 206 + `Content-Range` via `check_range`, retries up to 4 times with exponential backoff, and rejects short responses.
+- Integrity is enforced by comparing fetched bytes against a module-level dict of SHA-256 hashes keyed by tensor name, rather than trusting the remote checksum.
+- CLI entry points use `argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)` and return `int` status codes from `main()` invoked via `sys.exit(main())`.
+- Quantization functions reshape arrays into fixed-size blocks (64 for q2_0, 32 for q4_0/q8_0), compute per-block scales, and emit packed bytes with an fp16 d-header followed by code/weight payloads — mirroring ggml's row format.

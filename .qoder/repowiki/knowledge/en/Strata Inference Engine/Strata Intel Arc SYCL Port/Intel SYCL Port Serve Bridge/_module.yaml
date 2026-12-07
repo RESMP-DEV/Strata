@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/serve_bridge
+title: Intel SYCL Port Serve Bridge
+scope:
+    - sycl/serve/
+source_files: []
+depends_on: []
+related_to:
+    - path: python_serve
+      reason: sycl/serve/server_intel.py patches serve layer to add Intel Arc model switching and logprobs on /v1/chat/completions.
+kk_module_id: badd23eb-e8e6-43bc-bef7-ac9a6de24b20
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 35688ec1-1cf3-4dfe-8de1-7f6e44355e19
+        title: Intel SYCL Port Serve Bridge
+    coding_conventions:
+        id: d65fd1c9-b565-4209-be70-9f227006bb36
+        title: Intel SYCL Port Serve Bridge
+    overview:
+        id: 4d370958-81ac-4685-887f-bde3ba32ec2b
+        title: Intel SYCL Port Serve Bridge
+    tech_stack:
+        id: a390d9fd-0b8d-41b2-a9eb-bac03771ea87
+        title: Intel SYCL Port Serve Bridge
+    unique_setup_and_commands:
+        id: 0bef34ea-0ee6-432f-859e-b62046eaf175
+        title: Intel SYCL Port Serve Bridge

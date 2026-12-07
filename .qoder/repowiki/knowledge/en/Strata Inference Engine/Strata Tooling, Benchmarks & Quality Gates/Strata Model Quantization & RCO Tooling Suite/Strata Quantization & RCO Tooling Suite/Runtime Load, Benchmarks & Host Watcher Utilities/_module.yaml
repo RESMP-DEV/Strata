@@ -1,0 +1,43 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/misc_runtime_and_benchmarks
+title: Runtime Load, Benchmarks & Host Watcher Utilities
+scope:
+    - tools/ab_engine.py
+    - tools/batch_interleave_test.py
+    - tools/batch_test.py
+    - tools/early_close_test.py
+    - tools/kv_tier_acceptance.py
+    - tools/make_profile.py
+    - tools/needle_bench.py
+    - tools/parking_test.py
+    - tools/serve_load.py
+    - tools/stop_resend_test.py
+    - tools/strix_watch.py
+    - tools/strix-watch.service
+    - tools/strix_direct_read_stress.sh
+    - tools/strix_target_read_stress.sh
+    - tools/strix-watch.service
+    - tools/test_shards.py
+    - tools/test_verify_deepseek_v41_headers.py
+    - tools/b550_watch.sh
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ee9d6c10-6b1f-4648-82f0-8428d784f4bf
+kk_ordinal: 11
+kk_cards:
+    architecture_design:
+        id: a7b1e426-0d93-4fe0-b85f-c66fb166ddfd
+        title: Runtime Load, Benchmarks & Host Watcher Utilities
+    coding_conventions:
+        id: 5527ced1-d9d8-459b-8a25-e57a460db008
+        title: Runtime Load, Benchmarks & Host Watcher Utilities
+    overview:
+        id: 71c2eaef-06a2-4a25-886e-7f9d1ea0c4c8
+        title: Runtime Load, Benchmarks & Host Watcher Utilities
+    tech_stack:
+        id: d650c419-d8df-4bd3-87fa-7a0ab9f76898
+        title: Runtime Load, Benchmarks & Host Watcher Utilities
+    unique_setup_and_commands:
+        id: 98a2c87d-e63c-462f-b935-8873742165e9
+        title: Runtime Load, Benchmarks & Host Watcher Utilities

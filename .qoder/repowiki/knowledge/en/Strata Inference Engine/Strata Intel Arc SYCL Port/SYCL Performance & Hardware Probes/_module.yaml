@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: intel_sycl_port/probe_tools
+title: SYCL Performance & Hardware Probes
+scope:
+    - sycl/probe/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 4c5fee65-2ec7-494a-b39a-425dfc344002
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: 0a1330c7-ee2b-4603-8099-94d1bb5b4ee2
+        title: SYCL Performance & Hardware Probes
+    coding_conventions:
+        id: 22887532-dda5-4ef2-8d62-689751d47c88
+        title: SYCL Performance & Hardware Probes
+    overview:
+        id: e8136965-5e4b-4f90-9165-b99f2547118c
+        title: SYCL Performance & Hardware Probes
+    tech_stack:
+        id: c60ca812-0a9f-443c-8799-7d2fb0c4b3d7
+        title: SYCL Performance & Hardware Probes
+    unique_setup_and_commands:
+        id: e3d71f2a-b666-41f6-abe4-51535534737a
+        title: SYCL Performance & Hardware Probes

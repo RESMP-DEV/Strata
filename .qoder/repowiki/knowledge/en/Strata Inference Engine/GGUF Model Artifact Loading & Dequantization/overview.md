@@ -1,0 +1,1 @@
+Header-only GGUF v3 reader, multi-shard path resolution, and scalar reference dequantizers that load Qwen model weights without depending on ggml.

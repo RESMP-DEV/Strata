@@ -1,0 +1,4 @@
+- Host-side memory is allocated on-device via `sycl::malloc_device` / `sycl::free` and copied to/from host vectors using `queue->memcpy(...).wait()` before any host readback.
+- Timings use a local lambda that repeats the kernel call N times, calls `queue->wait()` around the loop, and reports average milliseconds/microseconds via `std::chrono::steady_clock`.
+- Numerical correctness is validated by element-wise absolute-error accumulation against a reference path, printing max/mean error and a pass/fail exit code based on a threshold.
+- Random or pseudo-random input data is generated deterministically with a seeded `std::mt19937` (or a simple multiplicative hash) so benchmarks are reproducible.

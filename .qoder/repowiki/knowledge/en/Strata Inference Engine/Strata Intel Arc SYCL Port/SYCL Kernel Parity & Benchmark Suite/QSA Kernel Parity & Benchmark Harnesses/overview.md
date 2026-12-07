@@ -1,0 +1,1 @@
+Standalone SYCL harness programs that verify bitwise parity of new QSA selection and verify-window kernels against their references and benchmark per-stage timing.

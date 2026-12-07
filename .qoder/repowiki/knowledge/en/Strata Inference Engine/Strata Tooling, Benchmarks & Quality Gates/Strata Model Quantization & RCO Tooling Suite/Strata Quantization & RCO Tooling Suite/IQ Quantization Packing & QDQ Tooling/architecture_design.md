@@ -1,0 +1,10 @@
+The module is a flat collection of standalone CLI tools under `tools/` that operate on GGUF/safetensors checkpoints and link to the repository's ggml/iq_parity kernels.
+
+- `iq_pack.py` is the primary packer: it reads multi-shard GGUF files (via vendored `gguf_reader`), converts small projection tensors into the engine's expected FORM types (BF16/F16/F32) with optional `--compat-bf16` rounding, emits an `index.txt`, optional `dense.bin`/`conversions.json`, tokenizer assets, and expert slices (`experts.bin`, `native_experts.txt`) in a versioned layout (v3/v4) tied to shard boundaries. It supports both standalone packs and shared-base packs via `--base` with hard-linked dense tensors.
+- `iq_fixture.py` generates deterministic int32-header `.bin` + float32 reference `.f32` fixtures for each of the ten i-quant formats by combining half-precision scales at fixed `SCALE_OFFSETS` with seeded random index bytes, using the vendored `gguf-py` dequantizer as ground truth; it also implements Q2_0 via `tools/gguf_writer.py` since gguf-py lacks it.
+- `iq3_qdq.py` is a ctypes bridge over `libiq_qdq.so` exposing `iq_qdq` / `iq_block_bytes`; it provides serial `qdq()`, picklable `_qdq_slice` workers, and a `qdq_parallel()` path driven by `STRATA_IQ_QDQ_LIB`.
+- Benchmarks (`bench_iq3.py`, `bench_iq3_scale.py`) load real expert rows from safetensors and time serial vs parallel QDQ paths against a prebuilt library.
+- Tests (`test_iq_pack.py`, `test_iq3_qdq.py`, `test_bench_eviction.py`) use `unittest` with temp directories and mock paths to verify round-trip compatibility and eviction behavior.
+- `embd_bf16_pack.py` is a self-contained GGUF writer that copies token embeddings verbatim from safetensors into a one-tensor BF16 GGUF consumed by the engine via `--embd-gguf`.
+
+Dependency direction is one-way: scripts import each other only where needed (`bench_iq3.py` → `iq3_qdq`, tests → production modules); no internal package structure — all are top-level scripts.

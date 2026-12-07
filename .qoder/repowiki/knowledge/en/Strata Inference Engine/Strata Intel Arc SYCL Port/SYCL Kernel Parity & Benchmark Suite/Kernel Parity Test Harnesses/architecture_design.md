@@ -1,0 +1,6 @@
+Three independent `main()` programs, each a leaf test binary in `sycl/src/kernels/`:
+- `rope_parity.cpp` — not readable here but follows the same harness pattern.
+- `sampler_parity.cpp` — exercises `strata::kernels::sample_tokens` with both the correct order (top_k → top_p → temperature → argmax) and an intentionally wrong order (temperature first), asserting that the kernel's output differs between them to prove ordering is observable; includes a host-side Philox RNG transcription (`host_philox_uniform`) so sampled picks can be pinned deterministically.
+- `cvec_parity.cpp` — drives `strata::kernels::cvec_upload`, `cvec_apply`, and `cvec_set_enabled` against a double-precision host projection reference `h - s (h·v) v`, also verifying the write-only path against `fused_gr_read`'s folded write.
+
+Each file shares a uniform harness shape: allocate device buffers via `sycl::malloc_device` on `dpct::get_in_order_queue()`, upload with async `memcpy(...).wait()`, invoke the kernel API, download back, compare element-wise or bitwise, and report per-test pass/fail through a local `check` helper. There is no shared library linking between the three files — they are parallel test binaries built separately against the `strata/kernels/*` headers.

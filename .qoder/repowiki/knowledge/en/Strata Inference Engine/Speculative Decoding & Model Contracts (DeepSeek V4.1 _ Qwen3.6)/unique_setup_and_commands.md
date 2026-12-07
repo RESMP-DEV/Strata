@@ -1,0 +1,1 @@
+DeepSeek contracts build independently via `cmake -S src/deepseek -B build/deepseek && cmake --build build/deepseek && ctest --test-dir build/deepseek`; this intentionally does not require any backend runtime.

@@ -1,0 +1,1 @@
+Standard library only (json, fractions.Fraction, hashlib, re, pathlib, subprocess); the adapter defers torch until wrapper installation; the planner relies on a checked-in `scripts/check_deepseek` helper and the pinned `data/deepseek_v41_manifest.json` shape contract.

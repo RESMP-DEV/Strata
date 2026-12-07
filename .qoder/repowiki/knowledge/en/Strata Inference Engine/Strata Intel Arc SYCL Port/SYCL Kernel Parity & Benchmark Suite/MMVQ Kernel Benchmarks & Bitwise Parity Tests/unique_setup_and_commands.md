@@ -1,0 +1,1 @@
+`build/mmvq_multi_parity` is the entry point for the parity harness; `STRATA_MMVQ_WIDE=0|1` selects Q6_K wide/shared mode in `mmvq_bench`; `STRATA_MMVQ_SG=16|32` selects group sizes in `mmvq_sg_bench`. Each binary takes optional integer args (e.g. `mmvq_bench n_in n_out ncols`).

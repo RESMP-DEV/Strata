@@ -1,0 +1,1 @@
+Python tooling for running Strata research experiments, calibrating engine settings, planning quantization/RCO artifacts, and validating GGUF packer correctness.

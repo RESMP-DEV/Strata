@@ -1,0 +1,1 @@
+Multi-tier in-memory and persistent KV store for GPU block payloads, coordinating L1 group slots with L2 file-backed persistence and Mooncake shared-transport replication.

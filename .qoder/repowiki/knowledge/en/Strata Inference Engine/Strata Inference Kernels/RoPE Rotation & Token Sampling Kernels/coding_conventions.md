@@ -1,0 +1,4 @@
+- Device pointer arguments are deliberately documented with warnings when they look like host pointers (e.g. `logits`/`out` in sampler, `pos` in rope) because passing host memory triggers delayed ILLEGAL MEMORY ACCESS faults inside the kernel.
+- Position arrays passed to kernels are device pointers rather than host scalars, explicitly to satisfy CUDA graph capture semantics so replay does not reuse the first token's position.
+- Kernel entry points take a `void* stream` parameter, making them launchable on any user stream and capturable under CUDA graphs instead of binding to `cudaGetStream` at call time.
+- Host/device shared math is exposed as `__host__ __device__ inline` functions (e.g. `rope_neox_pair`, `mrope_pos`) so unit tests can invoke the exact same routine rather than duplicating the formula.

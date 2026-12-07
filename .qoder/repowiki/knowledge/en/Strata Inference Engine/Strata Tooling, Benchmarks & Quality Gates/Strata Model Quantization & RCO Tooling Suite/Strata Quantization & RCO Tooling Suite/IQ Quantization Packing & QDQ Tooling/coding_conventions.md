@@ -1,0 +1,5 @@
+- Each script is self-contained and bootstraps its own imports by inserting `tools/` and/or `third_party/llama.cpp/gguf-py` onto `sys.path` before importing local helpers like `iq_pack` or `gguf_reader`.
+- External binary dependencies (the ggml IQ3 bridge) are loaded lazily through `ctypes.CDLL(..., mode=RTLD_LAZY | RTLD_LOCAL)` so missing symbols do not fail at import time.
+- Deterministic fixture generation uses explicit `numpy.RandomState` seeds plus fixed dimensions rather than global RNG state, so repeated runs produce identical `.bin`/`.f32` outputs.
+- CLI entry points expose their usage through module docstrings parsed by `argparse.ArgumentParser(description=__doc__.split('\n\n')[0])`.
+- Test modules create temporary directories via `tempfile` and isolate environment variables (e.g. `STRATA_IQ_QDQ_LIB`) around subprocess/library calls instead of mutating global state.

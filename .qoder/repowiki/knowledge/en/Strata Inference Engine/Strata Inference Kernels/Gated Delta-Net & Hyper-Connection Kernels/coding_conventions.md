@@ -1,0 +1,6 @@
+- Kernel shapes are declared as POD structs (`GdnShapes`, `GrShapes`) carrying the real-model constants (S=128, h_k=16, h_v=48, n_embd=2560, hc=4) so callers pass geometry instead of magic numbers.
+- Device kernels receive a `void* stream` parameter and never allocate host/device memory internally; temporary buffers are carved by separate init functions taking caller-owned device pointers (e.g. `gr_workspace_init`).
+- Weight tensors use manifest-native layout with one warp per output row so consecutive lanes stride the reduction axis contiguously, avoiding explicit transposes.
+- Activation precision is configurable at launch time via global setters (`gr_set_fp32_activations`, `gr_set_native_mmvf`) rather than template parameters, allowing a single graph capture to pin the chosen variant.
+- Kernels document their mathematical recurrence and reference-property invariants in file-header comments (PROPERTY references, exact formula) to tie the C++ implementation to `ref/gdn.py` / `ref/gr.py`.
+- Fused variants (`fused_gdn_*`) replace several smaller llama.cpp launches by packing conv+L2, MMVF+gate, and step+norm into a single kernel per head/column group.

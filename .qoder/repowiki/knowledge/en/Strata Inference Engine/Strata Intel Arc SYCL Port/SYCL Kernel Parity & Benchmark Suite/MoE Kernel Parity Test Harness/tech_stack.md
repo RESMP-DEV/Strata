@@ -1,0 +1,1 @@
+SYCL/DPC++ via Intel's dpct migration layer; uses `std::mt19937` + `normal_distribution` for fixture generation and `std::stable_sort` for the reference top-k sort to enforce the smallest-index-wins tie rule.

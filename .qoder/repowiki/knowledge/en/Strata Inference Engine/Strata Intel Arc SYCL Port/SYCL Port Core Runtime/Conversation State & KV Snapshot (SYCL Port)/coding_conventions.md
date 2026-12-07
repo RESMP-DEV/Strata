@@ -1,0 +1,5 @@
+- Error propagation uses an out-parameter `std::string& error` filled by a local `fail(error, "conversation snapshot: ...")` helper; functions return `bool` success/failure rather than throwing.
+- Device synchronization and copies are funneled through the module-local `sync`/`copy` (state file) or `transfer` (snapshot file) helpers so every SYCL queue call is wrapped in try/catch around `sycl::exception`.
+- Overflow-safe arithmetic on multi-dimensional byte counts is performed exclusively through `conversation_detail::add` and `conversation_detail::product`, never raw `*`/`+`.
+- Per-layer iteration treats the draft K/V as an extra trailing element: loops run over `owned_qsa(ss)` plus one when a draft pointer is supplied, with an `index = i < owned_qsa(ss)` flag controlling which pool variant is used.
+- Geometry compatibility is checked via a `geometry_key(ModelGeometry)` hash built from the canonical struct fields, compared at snapshot boundaries instead of field-by-field.

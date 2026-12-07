@@ -1,0 +1,35 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/strata_tools
+title: Strata Packing, Inspection & MCP Tooling
+scope:
+    - tools/strata_inspect.py
+    - tools/strata_mcp.py
+    - tools/strata_pack.py
+    - tools/strata_tokenizer.py
+    - tools/test_strata_inspect.py
+    - tools/test_strata_mcp.py
+    - tools/test_strata_tokenizer.py
+    - tools/vision/
+source_files: []
+depends_on: []
+related_to:
+    - path: python_serve
+      reason: MCP server in strata_tools exposes AI assistants to manage Strata packs and connects to the same model serving infrastructure as python_serve.
+kk_module_id: e9d5c4e4-3792-4dc2-85b8-e4f5da61705b
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 3a1060a9-e71e-46e8-ac52-47ef92f6967d
+        title: Strata Packing, Inspection & MCP Tooling
+    coding_conventions:
+        id: 525c5888-8b60-4b52-baa8-ea3ca8e42457
+        title: Strata Packing, Inspection & MCP Tooling
+    overview:
+        id: e3603ad9-5cbc-4470-8bfe-be8ed38681d9
+        title: Strata Packing, Inspection & MCP Tooling
+    tech_stack:
+        id: dbb3960b-0178-44e6-892e-f3ff2c003e1f
+        title: Strata Packing, Inspection & MCP Tooling
+    unique_setup_and_commands:
+        id: f52fb933-06eb-42d9-8664-666c7e79cc63
+        title: Strata Packing, Inspection & MCP Tooling

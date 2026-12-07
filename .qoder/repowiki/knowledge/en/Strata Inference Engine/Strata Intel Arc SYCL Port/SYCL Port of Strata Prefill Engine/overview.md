@@ -1,0 +1,1 @@
+OneAPI/DPC++ port of the Strata prefill engine, providing SYCL kernels for GEMM, MMQ-based MoE experts, fused int8 expert paths, and prompt-attention primitives.

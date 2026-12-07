@@ -1,0 +1,1 @@
+`just` runs `scripts/strata.py` by default; `just quality` invokes the repository-wide host-safe contract suite. On Linux `./setup.sh` and on Windows `START-HERE.bat` drive the installer that chooses the NVIDIA or AMD engine, downloads ~70 GB of model assets, and starts the server at `http://127.0.0.1:8080`.

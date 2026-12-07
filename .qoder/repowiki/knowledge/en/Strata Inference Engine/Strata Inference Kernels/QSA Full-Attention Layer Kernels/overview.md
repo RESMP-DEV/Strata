@@ -1,0 +1,1 @@
+CUDA kernel API for the QSA (sparse, block-indexed full-attention) layer: KV cache append/selection/gather, decode attention over selected cells, and a tensor-core prompt path.

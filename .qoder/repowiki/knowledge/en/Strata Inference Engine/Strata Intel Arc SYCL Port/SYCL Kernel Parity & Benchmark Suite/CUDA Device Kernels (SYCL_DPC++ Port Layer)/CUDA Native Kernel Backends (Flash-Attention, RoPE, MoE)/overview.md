@@ -1,0 +1,1 @@
+SYCL/CUDA device kernels implementing native flash attention, multi-section RoPE with angle tables, and gated MoE expert combination, ported from pinned ggml CUDA sources.

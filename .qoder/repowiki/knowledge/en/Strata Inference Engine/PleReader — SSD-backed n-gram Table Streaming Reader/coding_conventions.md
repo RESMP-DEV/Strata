@@ -1,0 +1,4 @@
+- Long-running state is hidden behind a PIMPL `struct Impl* impl_` so the public header only exposes stable handles like `Ticket` and `ReaderStats`.
+- Optional asynchronous behavior is toggled via constructor/open flags rather than separate classes (e.g. `io_thread` selects between a worker thread path and a synchronous caller-driven path).
+- Concurrency-critical state inside `Impl` is guarded by a single `std::mutex mu` plus condition variables (`cv_work`, `cv_done`), while the underlying `DirectFile` handle is accessed only from the worker thread.
+- Per-read timing is accumulated into a fixed-size ring buffer (`LATENCY_RING = 65536`) and exposed through a `percentile(q)` helper on `ReaderStats`.

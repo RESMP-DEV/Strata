@@ -1,0 +1,1 @@
+`serve/cpu_affinity.py` can be invoked standalone: `python -m serve.cpu_affinity <instances> [--exclude-pid <pid> ...]` prints comma-separated CPU sets (one line per instance). Page-cache drop is enabled only when `STRATA_DROP_CACHE_ON_EXIT=1` (or `true`/`yes`/`on`) in the environment.

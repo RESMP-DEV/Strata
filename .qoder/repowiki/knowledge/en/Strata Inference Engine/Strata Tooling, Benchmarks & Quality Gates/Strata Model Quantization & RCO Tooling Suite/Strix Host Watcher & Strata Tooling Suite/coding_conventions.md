@@ -1,0 +1,4 @@
+- Host-scraping functions read from well-known procfs/sysfs paths (`/proc/meminfo`, `/proc/diskstats`, `/proc/net/dev`, `/sys/class/hwmon`) and return typed dicts or tuples of (current, rates) snapshots.
+- External subprocess calls (`systemctl`, `ssh`, etc.) are wrapped with explicit `timeout=` and `(OSError, subprocess.TimeoutExpired)` handling so the watchdog never blocks indefinitely.
+- Each functional script has a corresponding `test_*.py` unittest module that imports the target via `importlib.util.spec_from_file_location` rather than installing it as a package.
+- Hardware and disk identifiers are filtered through whitelist regexes (`DISK_NAME`, SERVICE_UNITS tuple) before being included in telemetry output.

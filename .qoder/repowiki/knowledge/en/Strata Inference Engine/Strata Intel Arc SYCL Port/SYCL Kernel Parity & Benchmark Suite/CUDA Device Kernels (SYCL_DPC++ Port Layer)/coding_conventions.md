@@ -1,0 +1,3 @@
+- Device kernel source files use the `.dp.cpp` extension to signal DPC++ compilation.
+- Kernels follow the same function-naming as their CUDA originals (e.g. `qsa_*`, `native_*`, `s2_*`) so DPCT output stays close to the source.
+- Cross-kernel helpers within a family are factored into sibling headers under the same directory rather than shared across families.

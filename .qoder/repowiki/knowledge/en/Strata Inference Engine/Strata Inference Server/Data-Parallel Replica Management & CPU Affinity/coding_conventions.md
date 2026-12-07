@@ -1,0 +1,3 @@
+- Optional OS-level capabilities (CPU partitioning, page-cache drop) are wrapped in try/except blocks that degrade gracefully to a no-op path rather than raising, so non-Linux hosts remain usable.
+- Per-replica configuration is derived from a deep-copied base config with `replicas` removed and per-entry `env`/`args` merged, while file paths are suffixed via `_suffixed(path, i)` to keep logs/profiles isolated per replica.
+- Thread-safety is expressed through per-instance `threading.Lock` objects plus a `threading.local()` attribute for per-request state (e.g. current engine selection).

@@ -1,0 +1,1 @@
+Standalone SYCL executables that parity-check bf16, S2/S4/S8 GEMV kernels against host-side scalar references built on ggml's dequantizers.

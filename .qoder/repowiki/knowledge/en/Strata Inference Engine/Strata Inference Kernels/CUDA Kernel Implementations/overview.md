@@ -1,0 +1,1 @@
+CUDA kernel implementations for Strata's inference ops — GEMV, RoPE, GDN/GR, quantized KV cache, QSA attention, MoE routing, sampling, and elementwise primitives.

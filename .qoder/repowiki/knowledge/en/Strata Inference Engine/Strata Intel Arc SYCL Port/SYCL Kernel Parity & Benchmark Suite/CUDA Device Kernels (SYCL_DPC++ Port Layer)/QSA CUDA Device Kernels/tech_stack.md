@@ -1,0 +1,1 @@
+CUDA device code compiled as DPCT-migrated SYCL kernels; uses NVIDIA PTX inline assembly (`mma.sync.aligned.m16n8k16`, `cp.async16`) gated by `STRATA_PA_SM80`; relies on `dpct::experimental::permute_sub_group_by_xor` for warp shuffles.

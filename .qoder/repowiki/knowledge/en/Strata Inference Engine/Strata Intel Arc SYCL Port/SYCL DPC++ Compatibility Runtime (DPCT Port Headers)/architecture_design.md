@@ -1,0 +1,9 @@
+The module is a flat header-only C++ runtime under `sycl/include/dpct/` with a clear internal layering:
+- Top-level entry: `dpct.hpp` aggregates all public headers and defines shared macros (`__dpct_inline__`, `__dpct_align__`, `USE_DPCT_HELPER`) plus the `dpct_kernel_name` template.
+- Core primitives live in `util.hpp` (`dim3`, error types), `device.hpp` (device enumeration, queue/context management), `memory.hpp`, `atomic.hpp`, `image.hpp`, `kernel.hpp`, `graph.hpp`, `ze_utils.hpp`, `bindless_images.hpp`.
+- Domain-specific helper packages group related functionality: `blas_utils.hpp` / `lapack_utils.hpp` / `sparse_utils.hpp` / `rng_utils.hpp` / `dnnl_utils.hpp` / `ccl_utils.hpp` / `fft_utils.hpp` / `shmem_utils.hpp` / `group_utils.hpp` / `math.hpp` / `lib_common_utils.hpp` (oneMKL version helpers).
+- Each domain package has a matching `detail/*_utils_detail.hpp` sibling holding private template implementations, keeping the public API thin.
+- Dual-backend dispatch is centralized in `compat_service.hpp`: when `USE_DPCT_HELPER` is defined it resolves names through `namespace ns = ::dpct`; otherwise it forwards to `::syclcompat`. This single macro controls the entire runtime mode.
+- A parallel sub-tree `codepin/` provides an optional profiling/data-sampling layer (`codepin.hpp` + `serialization/basic.hpp`) independent of the main compat path.
+- A small `dpl_extras/` directory ships DPL algorithm/iterator/numeric headers as a bundled fallback for environments lacking full DPC++ standard-library support.
+Dependency direction: domain utils → core primitives (`util.hpp`, `device.hpp`, `memory.hpp`) → `compat_service.hpp` for backend abstraction; codepin and dpl_extras are standalone trees.

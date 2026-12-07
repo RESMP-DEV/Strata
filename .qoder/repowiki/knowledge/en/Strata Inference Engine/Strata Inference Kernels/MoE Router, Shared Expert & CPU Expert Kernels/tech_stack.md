@@ -1,0 +1,1 @@
+Pinned CUDA kernels (FMA accumulation, MMVF/MGVQ for native BF16 gate/projections), ggml Q2_0 / Q8_0 / Q8_K / Q2_0 quantization formats with SForm planar layouts, AVX-512-VNNI (`vpdpbusd`) + AVX-512-VBMI (`vpmultishiftqb`) for the CPU expert dot product, with AVX2/AVX1 fallbacks.

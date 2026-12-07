@@ -1,0 +1,8 @@
+The module is split into thin headers under `include/strata/platform/` plus a small `src/platform/` implementation tree:
+- `memory.hpp/.cpp` exposes `lock_resident`, `lock_resident_ranges`, `unlock_resident`, `gpu_shared_memory_budget`, `total_physical_memory`, `file_cache_keeps`, `advise_willneed`, and `proc_io_sample`; the `.cpp` branches on `_WIN32` to call Windows VirtualLock/DXGI or Linux mlock/prlimit.
+- `direct_file.hpp/.cpp` defines the `DirectFile` class with an opaque `Impl*` pimpl that wraps FILE_FLAG_NO_BUFFERING+OVERLAPPED IOCP on Windows and O_DIRECT pread on Linux; it also provides `now_us()` and page-aligned allocators.
+- `host_limits.hpp` is header-only and offers `auto_chunk_cap`, `warn_user_chunk`, and `commit_verdict` — compile-time policy constants (e.g. `kWinHipAutoChunkCap = 6144`) for Windows-HIP crash avoidance.
+- `aux_cpus.hpp` is a header-only Linux-only subsystem (empty stubs elsewhere) that parses `--aux-cpus` specs, derives an auxiliary CPU set from `/proc/self/task` affinity, and moves non-pool threads via `sched_setaffinity`.
+- `hip_compat/` contains shim headers (`strata_hip.h`, `cuda_runtime.h`, `cublas_v2.h`, `cuda_fp16.h`, `math_constants.h`) that map CUDA symbols onto HIP/hipBLAS so the rest of Strata compiles against one API surface; `strata_hip.h` additionally redefines warp intrinsics to present a logical 32-lane warp on gfx906's 64-lane wavefronts.
+
+Dependency direction: platform consumers include these headers; only `direct_file.cpp` depends on `aux_cpus.hpp`. There is no runtime GPU dependency in this layer — GPU visibility comes through the HIP shims.

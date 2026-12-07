@@ -1,0 +1,1 @@
+Runtime tuning via environment variables: `STRATA_POOL_UMWAIT=<cycles>` enables UMONITOR-based worker parking (MSVC x64 only), `STRATA_POOL_UMWAIT_C02=1` selects deeper C0.2 sleep, `STRATA_POOL_UMWAIT_ESC=<cycles>` enables escalating waits, and `STRATA_CPU_YMM` forces the 256-bit YMM codepath instead of AVX512 ZMM.

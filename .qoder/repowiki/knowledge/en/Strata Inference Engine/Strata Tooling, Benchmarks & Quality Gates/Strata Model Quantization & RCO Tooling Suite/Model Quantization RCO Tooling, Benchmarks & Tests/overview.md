@@ -1,0 +1,1 @@
+Auxiliary Python/C/CUDA tooling for quantization-aware RCO packing, model materialization plans, per-quant benchmarks, and the test suite exercising setup choices, conversation cache behavior, and packer correctness.

@@ -1,0 +1,5 @@
+- Device buffers are allocated with a fixed extra padding (`n * sizeof(T) + 256` or `+ 64`) and zeroed via an async `memset(...).wait()` before use, so callers can safely write near the start without worrying about uninitialised bytes.
+- Host-to-device and device-to-host transfers go through thin `up`/`down` helpers that wrap `dpct::get_current_device().queues_wait_and_throw()` paired memcpy calls, keeping the sync barrier explicit at the boundary.
+- Error propagation uses a local `check`/`ck(dpct::err0, const char*)` helper that swallows DPCT error codes while retaining the operation name in logs, rather than branching on `DPCT_CHECK_ERROR` inline.
+- Parity assertions compare raw memory with `std::memcmp` (or byte-for-byte vector copies) rather than element-wise float comparisons, enforcing deterministic bit-exactness across kernel variants.
+- Each test suite is self-contained in an anonymous namespace with a module-level `g_fail` counter and a `main()` that prints per-case results and returns non-zero on any mismatch, matching the ctest contract.

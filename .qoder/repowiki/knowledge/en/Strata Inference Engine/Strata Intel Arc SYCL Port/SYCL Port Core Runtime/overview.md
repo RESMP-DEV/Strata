@@ -1,0 +1,1 @@
+SYCL/CUDA port of the Strata core runtime, wiring session orchestration, conversation state, expert caching, and device memory backends into a single token-execution pipeline.

@@ -1,0 +1,1 @@
+Pure-Python toolchain backed by llama.cpp's gguf-py (resolved via `STRATA_GGUF_PY` or cloned into `third_party/llama.cpp/gguf-py`), with small C/C++/HIP helper binaries (`hip/tune_hipblaslt.cpp`, `sm60_dp4a_check.cu`, `vision/strata_vision.cpp`) compiled separately. ROCm wheel selection is validated against static JSON snapshots in `test_setup_rocm_indexes.json`.

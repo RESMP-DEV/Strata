@@ -1,0 +1,1 @@
+C++ with conditional compilation over `_WIN32` vs POSIX; uses Windows Win32/DXGI APIs (`VirtualLock`, `SetProcessWorkingSetSizeEx`, `FILE_FLAG_NO_BUFFERING`, OVERLAPPED + IOCP) and POSIX (`mmap`, `posix_memalign`, `O_DIRECT`, `/proc/self/io`, `/proc/self/stat`, `sched_setaffinity`). HIP compatibility shims wrap AMD ROCm/HIP as if it were NVIDIA CUDA.

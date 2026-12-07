@@ -1,0 +1,92 @@
+{
+  "format": "strata-evidence-layerwise-streaming-footguns-v1",
+  "recorded_at": "2026-12-07T07:05:00Z",
+  "scope": "Layer-wise weight streaming for oversized checkpoints on B550, measured on the Qwen4-35B-A3B RCO pruning search. These are host-and-framework footguns, not Strata engine defects; Strata itself is unchanged. They are recorded here so any future Strata-side streaming work does not rediscover them.",
+  "model": {
+    "checkpoint": "Qwen/Qwen4-35B-A3B BF16",
+    "size_gib": 105.84,
+    "routed_experts_gib": 61.5,
+    "ple_ngram_gib": 38.15
+  },
+  "host": {
+    "gpus": "2x NVIDIA GeForce RTX 3090 Ti, 23.55 GiB usable each",
+    "ram_gib": 91,
+    "swap": "8 GiB /swap.img on the NVMe root, swappiness 60",
+    "cpu": "late-AM4 Zen 3, no native bf16 matmul"
+  },
+  "footguns": [
+    {
+      "id": "multi-gpu-streaming",
+      "statement": "Streaming decoder layers alternately onto cuda:0 and cuda:1 asserts in the attention indexer at prepare_compression_groups -> window.scatter_add_ -> IndexKernelUtils.cu:241 (vectorized scatter index out of bounds).",
+      "evidence": "CUDA_LAUNCH_BLOCKING=1 traceback at modeling_qwen4_moe.py:1167 window.scatter_add_; the identical 1024-token input streamed onto cuda:0 alone produced finite logits with max_abs 22.875 against 22.75 for the fully resident path.",
+      "required_change": "Stream on one GPU only until the indexer path is understood for cross-device layers."
+    },
+    {
+      "id": "empty-accelerate-offload",
+      "statement": "A device map with disk entries left the offload directory empty under both a hand-built map and device_map=auto with a disk budget, so 36 disk-mapped layers carried no weights and the forward fed garbage into the router.",
+      "evidence": "du -sh /home/kearm/rco-offload returned 4.0K while the map reported 36 disk modules; the result was a CUDA device-side assert.",
+      "required_change": "Stream from the checkpoint safetensors mmap in per-layer pre/post forward hooks instead of relying on accelerate's offload.",
+      "resolution": "Superseded by direct checkpoint streaming: the load reads the safetensors mmap and replaces the Parameter objects, so accelerate's offload folder is never used."
+    },
+    {
+      "id": "meta-parameter-assignment",
+      "statement": "Assigning param.data onto a meta parameter raises 'variable and tensor have incompatible tensor type'.",
+      "evidence": "smoke_stream.py exit 1 with that RuntimeError on the first streaming attempt.",
+      "required_change": "Replace the Parameter object: owner._parameters[name] = torch.nn.Parameter(tensor.to(device), requires_grad=False)."
+    },
+    {
+      "id": "nested-position-embeddings",
+      "statement": "Moving only top-level tensors leaves position_embeddings behind, because it is a tuple of tensors, and gives a device mismatch.",
+      "evidence": "RuntimeError 'Expected all tensors to be on the same device, but found at least two devices, cuda:1 and cuda:0'.",
+      "required_change": "Move args and kwargs recursively over tensors, tuples, lists and dicts."
+    },
+    {
+      "id": "unguarded-garbage-weights",
+      "statement": "A plumbing failure that reaches the GPU as garbage weights produces a CUDA device-side assert, which corrupts the context and can take the host down.",
+      "evidence": "Two wedges on 2026-12-06 followed scatter asserts from empty streamed weights.",
+      "required_change": "Guard every parameter and buffer in the layer before the forward: non-finite, shape-mismatched or meta must raise a Python error."
+    },
+    {
+      "id": "swap-thrash",
+      "statement": "Streaming 62 GiB per forward through page cache filled all 8 GiB of swap while RAM reported only 39 GiB used, which presents as a wedge.",
+      "evidence": "free -m: Swap 8191/8191 MB used with Mem 39416 MB used; after swapoff -a, Swap 0/0 and the run continued.",
+      "required_change": "Disable swap for streaming runs so the kernel reclaims page cache instead of anonymous pages."
+    },
+    {
+      "id": "checkpointing-bypasses-hooks",
+      "statement": "Gradient checkpointing recomputes the inner forward and bypasses module hooks, so streamed weights would be empty on the backward replay.",
+      "evidence": "GradientCheckpointingLayer wraps forward, not __call__, and the recompute calls the inner forward.",
+      "required_change": "Do not combine layer streaming with gradient checkpointing."
+    },
+    {
+      "id": "autograd-retains-streamed-weights",
+      "statement": "Streaming frees weights in a post-forward hook, but with autograd enabled the graph retains every weight tensor used in a matmul so it can compute grad_input. Forty layers of 1.6 GiB therefore accumulate to about 64 GiB and the run OOMs at the first gradient step.",
+      "evidence": "The streamed run reached 'Gradient sanity check...' and failed with torch.OutOfMemoryError on GPU 0: 23.16 GiB allocated of 23.55 GiB, trying to allocate 32.00 MiB.",
+      "required_change": "Freeing in a post-hook is not enough for training or search. Either run streaming only under no_grad (inference, reference and evaluation passes), or integrate the weight load into the checkpointed function so the backward recompute reloads and frees per layer.",
+      "resolution": "Implemented: each streamed layer's forward is wrapped in torch.utils.checkpoint with the weight load inside the checkpointed function, so the backward recompute reloads one layer at a time and frees it again. Measured on a 1024-token forward plus backward with 39 streamed layers: peak 8.97 GiB of VRAM, logits on cuda:0, exit 0."
+    },
+    {
+      "id": "output-module-must-be-on-gpu",
+      "statement": "If lm_head is not placed on the GPU, accelerate's root hook (io_same_device) returns the logits on the host, and the loss against a GPU tensor fails with a device mismatch.",
+      "evidence": "smoke_grad.py: 'lm_head weight device cuda:0' but 'logits device cpu' until the map prioritised lm_head; the same script then reported 'logits device cuda:0'.",
+      "required_change": "Place lm_head on cuda:0 explicitly in the streaming map rather than letting the greedy size order decide."
+    }
+  ],
+  "measured_streaming_run": {
+    "resident_gpu_gib": 4.51,
+    "layer_resident_gib": 1.6,
+    "ngram_host_gib": 38.15,
+    "ram_used_mb": 47309,
+    "swap_used_mb": 0,
+    "reference_pass": "6 batches, 6138 tokens, 3048 MB",
+    "frequency_pass": "6/6 at 86.4 s per 1024-token forward",
+    "note": "Streaming costs about 3.4x a resident forward on this host, which is the price of not holding the model in VRAM and RAM.",
+    "gradient_phase": "fixed and verified: per-layer checkpointed streaming, 1024-token forward plus backward, peak 8.97 GiB VRAM, logits on cuda:0, exit 0"
+  },
+  "non_claims": [
+    "The cross-GPU streaming fault is isolated to the attention indexer's scatter but not explained mechanistically.",
+    "These rules were measured on one host and one checkpoint; they are not claimed to generalize to all models or all accelerate versions.",
+    "No pruning mask was produced by the runs that established these rules.",
+    "Streaming is proven for no_grad forwards on this host; it is not proven for gradient-bearing passes, which retain the streamed weights."
+  ]
+}

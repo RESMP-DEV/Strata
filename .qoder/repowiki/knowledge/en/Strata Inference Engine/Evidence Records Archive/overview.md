@@ -1,0 +1,1 @@
+Archival directory of dated JSON and TXT evidence records documenting hardware bringup, quantization experiments, model deployments, and infrastructure reviews.

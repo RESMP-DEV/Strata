@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity/qsa_attention
+title: QSA Kernel Parity Test Suites
+scope:
+    - sycl/src/kernels/qsa_parity.cpp
+    - sycl/src/kernels/qsa_prompt_attn_parity.cpp
+    - sycl/src/kernels/qsa_topk_parity.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d9b19bde-240b-4dc1-89c6-8be892878e4f
+kk_ordinal: 11
+kk_cards:
+    architecture_design:
+        id: 571176ff-5231-4322-a045-089763395b88
+        title: QSA Kernel Parity Test Suites
+    coding_conventions:
+        id: 92da41ea-711f-47d2-8c64-f5e50c517854
+        title: QSA Kernel Parity Test Suites
+    overview:
+        id: b8d197a1-4cf1-492e-938a-9d87d8dec41a
+        title: QSA Kernel Parity Test Suites
+    tech_stack:
+        id: 1c6873af-5423-42b2-8314-3492355e6766
+        title: QSA Kernel Parity Test Suites
+    unique_setup_and_commands:
+        id: e499ef4f-d8b5-43b7-8094-3a200b766d5c
+        title: QSA Kernel Parity Test Suites

@@ -1,0 +1,47 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/qwen4exp_rco_scripts
+title: Qwen4-Exp RCO Tooling & Probes
+scope:
+    - tools/qwen4exp_chunked_rco.py
+    - tools/qwen4exp_iq_arm_measure.py
+    - tools/qwen4exp_moe_probe.py
+    - tools/qwen4exp_moe_repack.py
+    - tools/qwen4exp_partial_load.py
+    - tools/qwen4exp_ple_stream.py
+    - tools/qwen4exp_qdq_method_compare.py
+    - tools/qwen4exp_quant_aware_rco.py
+    - tools/materialize_pruned_qwen4exp.py
+    - tools/modal_qwen4exp_rco_probe.py
+    - tools/validate_qwen4exp_rco.py
+    - tools/test_qwen4exp_chunked_rco.py
+    - tools/test_qwen4exp_iq_arm_measure.py
+    - tools/test_qwen4exp_moe_probe.py
+    - tools/test_qwen4exp_moe_repack.py
+    - tools/test_qwen4exp_partial_load.py
+    - tools/test_qwen4exp_ple_stream.py
+    - tools/test_qwen4exp_qdq_method_compare.py
+    - tools/test_qwen4exp_quant_aware_rco.py
+    - tools/test_materialize_pruned_qwen4exp.py
+source_files: []
+depends_on: []
+related_to:
+    - path: model_specs
+      reason: Qwen4-Exp RCO scripts consume model_specs Qwen3.6 geometry contracts to plan quantization-aware expert pruning and checkpoint materialization.
+kk_module_id: 58cb0c9e-0cc0-4832-a4f1-2ff7f9c9e19e
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 72a46fe0-1565-4c4d-acf3-1f160e9002ff
+        title: Qwen4-Exp RCO Tooling & Probes
+    coding_conventions:
+        id: 0bf33d17-d2c2-4158-a050-15a81a544d3d
+        title: Qwen4-Exp RCO Tooling & Probes
+    overview:
+        id: 338226e0-5d37-4b14-8c19-00a591404bc1
+        title: Qwen4-Exp RCO Tooling & Probes
+    tech_stack:
+        id: 05b2fc0f-458f-45a6-aefd-278d11f633fe
+        title: Qwen4-Exp RCO Tooling & Probes
+    unique_setup_and_commands:
+        id: cbff2b58-78c8-46b2-ab6e-ee7e6c190173
+        title: Qwen4-Exp RCO Tooling & Probes

@@ -1,0 +1,1 @@
+AVX2 and AVX512 implementations of NVFP4 expert row dot products and gate/up transformations over Q8_0 activations, matching ggml-cpu's bit-for-bit arithmetic.

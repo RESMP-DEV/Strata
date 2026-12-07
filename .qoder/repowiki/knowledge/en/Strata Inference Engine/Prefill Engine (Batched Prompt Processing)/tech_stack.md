@@ -1,0 +1,1 @@
+CUDA C++ with cuBLAS and hipBLASLt/rocBLAS backends; integrates llama.cpp's MMQ kernels for int8/NVFP4 expert GEMMs; uses WMMA intrinsics (`wmma_gemm.cu`) for RDNA2/FP16 paths; optional Metal prompt window path via `STRATA_GPU_METAL`.

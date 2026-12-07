@@ -1,0 +1,1 @@
+Python 3 + NumPy for all orchestration; C/CUDA/C++ under `ggml/`, `hip/`, `vision/` compiled against ROCm/hipBLASLt and CUDA; Windows build packaging lives in `hip/package_windows.py` and `hip/build_windows.bat`.

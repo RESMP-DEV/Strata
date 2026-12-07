@@ -1,0 +1,1 @@
+SYCL via oneAPI DPC++ (`<sycl/sycl.hpp>` + `<dpct/dpct.hpp>`); tests run on a real GPU through `dpct::get_in_order_queue()` and use `sycl::malloc_device` / `memset` / `memcpy` for all data movement. Profiling is enabled via `#define DPCT_PROFILING_ENABLED` at the top of each file.

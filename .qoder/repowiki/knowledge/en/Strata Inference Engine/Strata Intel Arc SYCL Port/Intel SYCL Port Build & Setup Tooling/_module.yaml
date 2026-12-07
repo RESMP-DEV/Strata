@@ -1,0 +1,32 @@
+schema_version: 1
+module_path: intel_sycl_port/build_tooling
+title: Intel SYCL Port Build & Setup Tooling
+scope:
+    - sycl/tools/
+    - sycl/CMakeLists.txt
+    - sycl/setup_intel.py
+source_files: []
+depends_on: []
+related_to:
+    - path: intel_sycl_port/serve_bridge
+      reason: SYCL port build tooling provides CMake, Docker, one-shot build script, and upstream setup.py wrapper for the Intel Arc SYCL port of Strata.
+    - path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/hip_backend
+      reason: HIP backend tooling builds and packages the ROCm backend consumed by the SYCL port's build system and benchmarks.
+kk_module_id: 7d2ffc00-0271-4e16-8cdd-d1fd9a02a906
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 6b778680-0648-4e42-8807-2b2f77df2a6d
+        title: Intel SYCL Port Build & Setup Tooling
+    coding_conventions:
+        id: a7b142a8-b8e3-4ccb-b079-615608faa377
+        title: Intel SYCL Port Build & Setup Tooling
+    overview:
+        id: 60229eba-ca4a-46a2-8eaf-1f8b11edb696
+        title: Intel SYCL Port Build & Setup Tooling
+    tech_stack:
+        id: 414698a0-642c-48b7-9c1f-cc595e6d226d
+        title: Intel SYCL Port Build & Setup Tooling
+    unique_setup_and_commands:
+        id: e8749ddd-c61c-4dd2-8f5b-de7305cb9672
+        title: Intel SYCL Port Build & Setup Tooling

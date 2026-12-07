@@ -1,0 +1,6 @@
+- Each test module imports `setup` from the project root via `sys.path.insert(0, str(ROOT))` and wraps every global stateful call with `mock.patch.object(setup, ...)` rather than modifying the module directly.
+- Hardware discovery is exercised by constructing fake filesystem trees (e.g. `/sys/class/kfd/kfd/topology/nodes/<i>/properties`) under `tempfile.TemporaryDirectory()` instead of patching `os.listdir`.
+- User interaction is neutralized by patching `builtins.input` to return either a fixed string (for `--yes`) or `""` (Enter) depending on the test scenario.
+- Cross-test helpers such as the `install()` driver and `PROFILES` machine definitions live in `test_setup_golden.py` and are re-imported by other test modules instead of being duplicated.
+- Assertions compare both exit code and the normalized generated config JSON against expected values, using `normalize()` to strip temp paths and platform-specific executable names before diffing.
+- Long-running multi-profile cases iterate over `self.cases()` (or `PROFILES.items()`) inside `subTest` blocks so a failure identifies the exact PC/model combination.

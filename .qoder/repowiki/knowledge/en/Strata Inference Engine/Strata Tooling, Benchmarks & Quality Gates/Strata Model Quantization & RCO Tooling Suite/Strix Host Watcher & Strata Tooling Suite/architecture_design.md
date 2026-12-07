@@ -1,0 +1,6 @@
+Two co-located concerns under `tools/`:
+
+1. `strix_watch.py` — a systemd-managed (see `strix-watch.service`) long-running host watchdog that polls `/proc`, `/sys/class/hwmon`, `/sys/class/power_supply`, `/proc/pressure`, `/proc/diskstats`, `/proc/net/dev`, and runs `systemctl` against a fixed `SERVICE_UNITS` list to collect hardware telemetry, process states (including D-state and sshd children), and journal-line matches against a large `JOURNAL_MATCH` regex; output is written to a state directory (`state_dir`) on a configurable interval with heartbeat semantics.
+2. A wide collection of Strata model tooling scripts (packers, probes, benchmarks, tests) for IQ3/IQ pack formats, strata MCP/tokenizer, Qwen4EXP/Holo4/MoE/DeepSeek RCO adapters, prefill plans, calibration, and setup configuration, each paired with a `test_*.py` unittest file.
+
+Cross-cutting helpers live in sibling files: `_paths.py` for shared paths, `check_isa_guard.cu` / `sm60_dp4a_check.cu` for ISA guards, and the `ggml/`, `hip/`, `patches/`, `vision/` subdirectories provide compiled kernels, HIP BLAS tuning artifacts, llama patches, and vision glue used by the Python tools. The `b550_watch.sh` companion script SSHes into a remote B550 host to capture boot-window diagnostics via ZeroTier.

@@ -1,0 +1,4 @@
+- Global configuration functions (set_* / *_enabled) are exposed for each backend variant and must be called before session capture; captured graphs keep the selected kernel independently.
+- All token-path kernels take a `void* stream` and explicitly perform no allocations or synchronizations inside the hot path, relying on caller-owned scratch buffers.
+- Multi-token variants (e.g. `*_multi`, `*_multi_hits`, `s2_expert_vnni_multi`) batch up to MAXT tokens routed to the same expert and guarantee bitwise equality to the per-token kernel for each token.
+- Quantized activation inputs come as paired images (x_q8_0, x_q8k, optional x_bf16/x_f32) with an SForm describing the canonical plane; the active image per projection is chosen by its SForm::act_kind rather than a uniform format.

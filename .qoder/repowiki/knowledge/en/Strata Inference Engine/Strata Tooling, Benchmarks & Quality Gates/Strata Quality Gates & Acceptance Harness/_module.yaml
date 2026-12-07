@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/setup_and_check_scripts
+title: Strata Quality Gates & Acceptance Harness
+scope:
+    - scripts/
+source_files: []
+depends_on: []
+related_to:
+    - path: core_runtime/kv_storage_tiering
+      reason: B550 acceptance harness in scripts/ exercises KV coordinator tiering configuration (kv_tier_l1) against the kv_storage_tiering subsystem.
+kk_module_id: 91c30614-8480-4aff-a65d-ae2169a71fee
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: b6e56bfb-0736-40d7-aa45-605f0469877f
+        title: Strata Quality Gates & Acceptance Harness
+    coding_conventions:
+        id: 7cdfa690-cb1c-46af-b1cb-2813e33e0ffe
+        title: Strata Quality Gates & Acceptance Harness
+    overview:
+        id: 012c9832-a0a9-454c-8626-5d45b28da371
+        title: Strata Quality Gates & Acceptance Harness
+    tech_stack:
+        id: 8738adff-0bb9-451e-a41b-9d0b94195aab
+        title: Strata Quality Gates & Acceptance Harness
+    unique_setup_and_commands:
+        id: 0d331616-f92e-49ac-924e-78becce35bcc
+        title: Strata Quality Gates & Acceptance Harness

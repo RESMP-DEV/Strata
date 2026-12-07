@@ -1,0 +1,1 @@
+Python 3 with numpy, vendored `third_party/llama.cpp/gguf-py` for GGUF read/write and dequantization, ctypes linkage to the C++ `libiq_qdq.so` ggml extension (loaded lazily via `RTLD_LAZY | RTLD_LOCAL`), and safetensors/torch for loading real model shards in benchmarks.

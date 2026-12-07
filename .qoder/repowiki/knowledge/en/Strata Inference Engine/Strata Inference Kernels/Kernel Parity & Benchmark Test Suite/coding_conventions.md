@@ -1,0 +1,5 @@
+- Each kernel has a dedicated `*_parity.cpp` executable whose `main` constructs inputs, calls both the optimized kernel and a reference implementation, and reports relative L1 error rather than demanding bitwise equality.
+- Numerical assertions use normalized L1 relative error (`sum|got-ref| / sum|ref|`) with an epsilon floor of `1e-30` in the denominator, allowing for quantisation rounding differences.
+- Host/device memory allocation follows a consistent pattern: allocate device buffers with `cudaMalloc`, copy host data via `cudaMemcpy`, run the kernel, then `cudaMemcpy` back and free.
+- Fixture-driven tests accept the fixture directory from `argv[1]` with a default path, report missing fixtures by name, and continue testing remaining types rather than aborting on the first failure.
+- CPU vectorized variants are paired with intra-implementation parity files (e.g. `iq_avx1_parity.cpp`, `nvfp4_avx512_parity.cpp`) that compare different ISA implementations against a shared scalar oracle.

@@ -1,0 +1,4 @@
+- CLI entry points use `argparse.ArgumentParser` with `__doc__.splitlines()[0]` as the description and expose a `parse_args(argv=None)` helper for testability.
+- I/O validation raises a dedicated exception type (`CalibrationError` subclass of `ValueError`) rather than generic errors when file format, shape, or hash contracts are violated.
+- Reproducibility is enforced by computing and persisting SHA-256 digests of both input and output files inside a JSON receipt, with optional chaining of a source receipt.
+- Binary data is handled via `array.array("i")` with explicit `byteswap()` when `sys.byteorder != 'little'`, avoiding any numpy dependency.

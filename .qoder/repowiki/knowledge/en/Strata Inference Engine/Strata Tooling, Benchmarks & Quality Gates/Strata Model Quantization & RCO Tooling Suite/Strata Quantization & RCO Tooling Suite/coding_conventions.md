@@ -1,0 +1,3 @@
+- Each Python tool has a sibling `test_*.py` unit test file sharing the same base name.
+- Quantized artifact I/O goes through the shared GGUF reader/writer and pack index in `shared_pack_helpers` rather than ad-hoc binary parsing.
+- Model-family-specific RCO pipelines (Qwen4-Exp, DeepSeek-V4.1) expose parallel plan/adapter/materialize modules and mirror them under `test_*`.

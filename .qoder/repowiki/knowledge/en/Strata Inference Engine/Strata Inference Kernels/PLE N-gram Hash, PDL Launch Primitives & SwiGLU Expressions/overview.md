@@ -1,0 +1,1 @@
+Host-side PLE n-gram hashing with the per-layer token embedding table reader, CUDA programmatic dependent-launch helpers for sm_90+, and shared SwiGLU device expressions.

@@ -1,0 +1,1 @@
+SYCL 2020 / oneDPL DPC++ via the `dpct` migration toolchain (`#include <sycl/sycl.hpp>`, `#include <dpct/dpct.hpp>`); uses experimental sub-group shuffles (`shift_sub_group_left`) and local-group memory allocation extensions. Kernel names are auto-generated through `dpct_kernel_name<class ...>` wrappers.

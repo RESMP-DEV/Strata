@@ -1,0 +1,4 @@
+- Public entry points come in matched pairs per ISA: a `*_fits(int n)` predicate followed by `*_gu_rows` and `*_rows`, sharing identical signatures across AVX2 and AVX512 headers.
+- Token loops are unrolled via a compile-time `template<int NT>` helper invoked through a runtime `switch(w)` dispatcher, capping at `kMaxW = 8` and falling back to `slices()` for larger windows.
+- Weight-side decoding (UE4M3 lookup, sign application, sub-block scale broadcast) is performed once per 64-value block and reused across every token, while activation loading happens per token inside the inner loop.
+- Arithmetic follows ggml-cpu's `ggml_vec_dot_nvfp4_q8_0` instruction-for-instruction (sign-multiply-add, integer accumulation, FMA with UE4M3 scale, then `hsum_float_8`) so results match the reference path bit-for-bit.

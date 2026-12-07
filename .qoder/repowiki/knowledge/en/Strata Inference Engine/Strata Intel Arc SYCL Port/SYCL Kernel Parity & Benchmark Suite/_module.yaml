@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: intel_sycl_port/kernels_and_parity
+title: SYCL Kernel Parity & Benchmark Suite
+scope:
+    - sycl/src/kernels/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 588fef82-2989-4c13-b4af-3f209e9bc6d8
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 2b05d1df-2adb-475c-906c-c97f69baadad
+        title: SYCL Kernel Parity & Benchmark Suite
+    coding_conventions:
+        id: 171e3bf0-68eb-42f0-ac0a-1cc84c3113de
+        title: SYCL Kernel Parity & Benchmark Suite
+    overview:
+        id: 2b6068b4-ed7e-4195-aa91-65df7fb1bb26
+        title: SYCL Kernel Parity & Benchmark Suite
+    tech_stack:
+        id: 312103d5-b03b-443c-abb6-630958e918ba
+        title: SYCL Kernel Parity & Benchmark Suite

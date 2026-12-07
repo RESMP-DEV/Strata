@@ -1,0 +1,1 @@
+Python 3 with `unittest` as the test runner; HIP/C++ for GPU prefill benchmarking (`hip/tune_hipblaslt.cpp`, `hip/bench_prefill.py`); CUDA kernels (`sm60_dp4a_check.cu`); CMake build for the vision helper (`vision/CMakeLists.txt`); depends on an external `llama.cpp/gguf-py` resolved via `_paths.gguf_py()` (either cloned into `third_party/` or pointed to by `STRATA_GGUF_PY`).

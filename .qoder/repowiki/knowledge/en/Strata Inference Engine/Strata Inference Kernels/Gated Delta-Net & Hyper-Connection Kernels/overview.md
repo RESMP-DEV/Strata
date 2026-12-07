@@ -1,0 +1,1 @@
+CUDA/HIP kernel interfaces for the Gated Delta-Net (GDN) recurrence and hyper-connection residual stack used by Qwen4exp / qwen3.5 models, plus fused variants that merge conv, L2 norm, MMVF, and gating into fewer launches.

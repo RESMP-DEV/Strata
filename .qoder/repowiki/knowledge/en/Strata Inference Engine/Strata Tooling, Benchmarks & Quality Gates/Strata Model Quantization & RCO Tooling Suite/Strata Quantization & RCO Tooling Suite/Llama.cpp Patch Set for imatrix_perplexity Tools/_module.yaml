@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/patches
+title: Llama.cpp Patch Set for imatrix/perplexity Tools
+scope:
+    - tools/patches/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 627424f9-dd51-405d-a282-6303838c6b15
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: 9328407a-42b7-410b-bb05-ffdab62e8d12
+        title: Llama.cpp Patch Set for imatrix/perplexity Tools
+    coding_conventions:
+        id: 70b0314c-62d3-4bd1-b3d7-193489e89f86
+        title: Llama.cpp Patch Set for imatrix/perplexity Tools
+    overview:
+        id: 5838faf3-20fe-4409-a2ce-150d7a4277fd
+        title: Llama.cpp Patch Set for imatrix/perplexity Tools
+    tech_stack:
+        id: 9b6267fc-61d2-4cbf-86c5-2d61b037175f
+        title: Llama.cpp Patch Set for imatrix/perplexity Tools

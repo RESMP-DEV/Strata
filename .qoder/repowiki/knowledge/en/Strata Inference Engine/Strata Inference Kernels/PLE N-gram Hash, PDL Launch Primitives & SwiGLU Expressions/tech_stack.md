@@ -1,0 +1,1 @@
+C++ with CUDA device intrinsics (`asm volatile("griddepcontrol.wait")`); relies on CUDA 12.3+ `cudaLaunchKernelEx` with `cudaLaunchAttributeProgrammaticStreamSerialization` for sm_90+; GGUF/IQ4_NL/F8_E4M3/BF16 quantization formats match the qwen4exp artifact.

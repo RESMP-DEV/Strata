@@ -1,0 +1,1 @@
+HIP builds require `hip_compat/` to be placed first on the include path (controlled by `STRATA_ENABLE_HIP`) so the shim headers intercept CUDA includes; `STRATA_IO_THREADS` controls the async reader thread pool size (default 4 on Windows, 16 on Linux).

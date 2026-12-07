@@ -1,0 +1,1 @@
+C++ with explicit AVX2 intrinsics (`immintrin.h`): `_mm256_maddubs_epi16`, `_mm256_madd_epi16`, `_mm256_fmadd_ps`, `_mm_cvtph_ps`, plus F16C for hfloat conversion; depends on ggml's `block_nvfp4` / `block_q8_0` / `kvalues_fp4` layout.

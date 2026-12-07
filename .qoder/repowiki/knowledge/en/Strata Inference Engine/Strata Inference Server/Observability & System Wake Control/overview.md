@@ -1,0 +1,1 @@
+Exports server metrics in Prometheus text format, collects GPU/CPU/RAM telemetry for the Monitor tab, and optionally prevents Windows from sleeping while requests are active.

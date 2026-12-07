@@ -1,0 +1,1 @@
+oneAPI DPC++ / SYCL with DPCT-migrated CUDA code; all kernels target Intel GPUs via the `.dp.cpp` extension convention.

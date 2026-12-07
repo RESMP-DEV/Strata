@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: intel_sycl_port/strata_runtime_headers
+title: SYCL Port Runtime Headers (Strata Intel GPU)
+scope:
+    - sycl/include/strata/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 430eb1c3-b5f8-4f7f-8ec8-1e7d91f03e28
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: e818e416-99ea-4252-bf8b-750d7b69854c
+        title: SYCL Port Runtime Headers (Strata Intel GPU)
+    coding_conventions:
+        id: d223b6cb-ec2e-4d02-bddd-720cfeb6c81a
+        title: SYCL Port Runtime Headers (Strata Intel GPU)
+    overview:
+        id: 6c1b0e1b-eb52-4511-b8da-5e92c886a27c
+        title: SYCL Port Runtime Headers (Strata Intel GPU)
+    tech_stack:
+        id: 37d38347-5d13-443b-843e-726b51fed9ac
+        title: SYCL Port Runtime Headers (Strata Intel GPU)
+    unique_setup_and_commands:
+        id: 84b64cc1-8cce-417e-9c42-a945325c5f17
+        title: SYCL Port Runtime Headers (Strata Intel GPU)

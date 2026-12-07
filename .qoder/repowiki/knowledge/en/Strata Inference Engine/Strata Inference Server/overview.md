@@ -1,0 +1,1 @@
+Wires the Strata model engine into an HTTP server exposing OpenAI/Anthropic chat, images, MCP tools, structured output, and a Prometheus-backed monitor dashboard.

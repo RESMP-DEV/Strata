@@ -1,0 +1,1 @@
+These are not standalone buildable objects: they are translated by DPCT from their CUDA origins and consumed by the host-side SYCL kernel launchers in `include/strata/kernels/{gdn,fused_gdn,gr}.hpp`. Build proceeds through the project's top-level CMake/SYCL toolchain rather than a direct `nvcc` invocation.

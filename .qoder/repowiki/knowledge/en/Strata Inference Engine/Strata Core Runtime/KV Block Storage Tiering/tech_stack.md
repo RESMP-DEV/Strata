@@ -1,0 +1,1 @@
+POSIX-only L2 file I/O (`pread`/`pwrite`/`ftruncate`/`open`); C++ STL maps/vectors for L1; optional pthread-based async worker thread; Mooncake shared-transport abstraction (pool + memory transport) for cross-process block replication.

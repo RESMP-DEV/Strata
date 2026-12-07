@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: intel_sycl_port
+title: Strata Intel Arc SYCL Port
+scope:
+    - sycl/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 6a9f435f-144f-4d4c-bd3e-5595902e91d8
+kk_ordinal: 10
+kk_cards:
+    architecture_design:
+        id: 65d550d3-7d91-42db-83f6-cc5f2f1dbb3b
+        title: Strata Intel Arc SYCL Port
+    coding_conventions:
+        id: 1ab2bde1-b36a-4d01-82f5-abd39b41593a
+        title: Strata Intel Arc SYCL Port
+    overview:
+        id: eca24c16-b19a-4cbb-8079-c386d5ca947d
+        title: Strata Intel Arc SYCL Port
+    tech_stack:
+        id: 3b83ec48-25aa-465c-b0d1-0b217fb9af8e
+        title: Strata Intel Arc SYCL Port
+    unique_setup_and_commands:
+        id: 58af2bf8-d59b-4eff-84ed-90388412466b
+        title: Strata Intel Arc SYCL Port

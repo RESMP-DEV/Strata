@@ -1,0 +1,1 @@
+HIP builds require CMake to set `STRATA_HIP_ARCHS` (enforced by an `#error` directive); running on a GPU whose GCN arch is absent from that list produces a diagnostic pointing at `./setup.sh --backend hip` or `-DCMAKE_HIP_ARCHITECTURES=`.

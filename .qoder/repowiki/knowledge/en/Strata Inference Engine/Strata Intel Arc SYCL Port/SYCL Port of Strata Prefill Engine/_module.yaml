@@ -1,0 +1,29 @@
+schema_version: 1
+module_path: intel_sycl_port/prefill_engine
+title: SYCL Port of Strata Prefill Engine
+scope:
+    - sycl/src/prefill/
+source_files: []
+depends_on: []
+related_to: []
+version_of:
+    - path: prefill_engine
+      reason: SYCL prefill engine is a OneAPI/DPC++ port of the CUDA prefill engine, providing equivalent GEMM, MoE expert, and prompt-attention primitives on Intel Arc GPUs.
+kk_module_id: 139dbc2c-f000-4700-b5a5-1a6c6d2ee28f
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 671eb6cf-73b3-4f3c-97c4-7ae8924fe881
+        title: SYCL Port of Strata Prefill Engine
+    coding_conventions:
+        id: ecfa025b-ee6b-4a52-9da3-c88d2340fa2e
+        title: SYCL Port of Strata Prefill Engine
+    overview:
+        id: ac4d0b90-7737-44f0-99e1-0f12f968c0e0
+        title: SYCL Port of Strata Prefill Engine
+    tech_stack:
+        id: 7107bd76-9d0e-48a9-beb6-0e18caeb179c
+        title: SYCL Port of Strata Prefill Engine
+    unique_setup_and_commands:
+        id: 96c22944-1cf1-4110-889b-ac721181ba05
+        title: SYCL Port of Strata Prefill Engine

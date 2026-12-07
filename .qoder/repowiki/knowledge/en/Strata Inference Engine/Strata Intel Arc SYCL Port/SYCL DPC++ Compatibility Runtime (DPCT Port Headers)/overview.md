@@ -1,0 +1,1 @@
+Header-only compatibility runtime that bridges CUDA-style APIs to SYCL, providing device utilities, math/BLAS/LAPACK/RNG helpers, and a dual-mode switch between the DPCT implementation and the external syclcompat library.

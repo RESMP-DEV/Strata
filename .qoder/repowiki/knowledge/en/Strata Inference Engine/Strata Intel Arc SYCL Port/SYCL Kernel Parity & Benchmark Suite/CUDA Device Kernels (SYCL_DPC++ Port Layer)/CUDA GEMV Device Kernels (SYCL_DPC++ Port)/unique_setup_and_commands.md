@@ -1,0 +1,1 @@
+Each unit defines `#define DPCT_PROFILING_ENABLED` to enable dpct profiling hooks, and every launch is wrapped in a try/catch around `sycl::exception` that prints `__FILE__, __LINE__` and calls `std::exit(1)`. Host-side validation rejects non-power-of-two group sizes and shapes not aligned to the block constant (e.g. `n_in % QK != 0` in s2).

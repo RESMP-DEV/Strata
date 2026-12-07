@@ -1,0 +1,5 @@
+- Per-ISA kernel variants are split into separate files named `<format>_<isa>.cpp` (e.g. `q2_avx1.cpp`, `iq_avx512.cpp`, `nvfp4_avx512.cpp`) with a dispatcher selecting the best implementation at runtime based on CPU feature probes.
+- Heavy inner loops are templated on the number of parallel token streams `NT` and dispatched through a `switch(nt)` → template instantiation table rather than virtual calls, covering cases 1–7 with a default of 8.
+- Numerical parity against reference implementations is verified by companion `<name>_parity.cpp` test files that compare the optimized kernels to scalar or ggml-cpu references.
+- Platform-specific logic (NUMA/affinity setup) is isolated behind `#if defined(_WIN32)` guards and included via `pool_affinity_linux.hpp` / `pool_affinity_win.hpp`, keeping the pool's core loop platform-neutral.
+- Shared row-loop bodies that are reused across ISA variants are factored into `<name>_rows.inl` include files (e.g. `iq_avx2_rows.inl`, `q2_avx2_rows.inl`) rather than duplicated.

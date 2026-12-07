@@ -1,0 +1,73 @@
+schema_version: 1
+module_path: root
+title: Strata Inference Engine
+scope:
+    - README.md
+    - README.de.md
+    - README.es.md
+    - README.fr.md
+    - README.ja.md
+    - README.pt-BR.md
+    - README.zh-CN.md
+    - CONTRIBUTING.md
+    - SECURITY.md
+    - AGENTS.md
+    - CMakeLists.txt
+    - setup.py
+    - requirements.txt
+    - ruff.toml
+    - justfile
+    - Dockerfile
+    - docker-entrypoint.sh
+    - .gitignore
+    - .gitattributes
+    - .dockerignore
+    - SETUP.bat
+    - START-HERE.bat
+    - UPDATE.bat
+    - chat.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f13b839e-49f3-43be-a8fd-e0f3e7dce295
+kk_cards:
+    architecture_design:
+        id: dee932aa-33c4-43f9-ab83-63a7d49d205b
+        title: Strata Inference Engine
+    coding_conventions:
+        id: 52fd9fcf-1f28-4783-8bde-847e2110ca09
+        title: Strata Inference Engine
+    overview:
+        id: 68b2280f-8b2e-42e4-b0bf-728210046366
+        title: Strata Inference Engine
+    tech_stack:
+        id: 6ae8e68f-0ea8-47e1-a7b3-f6cb4ea20d5a
+        title: Strata Inference Engine
+    unique_setup_and_commands:
+        id: daf1f3be-28b7-4143-ade6-43be09652a41
+        title: Strata Inference Engine
+    build_system:
+        id: e09fbe0c-b1f9-4eff-ba65-685f946c398f
+        title: "Strata Build System: CMake + setup.py Dual-Path Native Build"
+    configuration_system:
+        id: a20baf81-f500-40dd-b390-ed45eda5b814
+        title: Strata Run-Config JSON + Environment-Variable Override System
+    dependency_management:
+        id: 98de7bd4-1b4f-436e-a055-faa5bfaf3dcf
+        title: Python/CC++ Dependency Pinning, Vendoring & Download Strategy
+    error_handling:
+        id: e0ba4c32-154a-4180-95dd-8f2018b260f8
+        title: Error Handling in Strata Inference Engine
+    frontend_style:
+        id: 170c726c-c93f-4a3c-b620-4c61c799485d
+        title: "Strata Web UI: Vanilla CSS with a Custom Design-System Kit and Tokens"
+    logging_system:
+        id: 10dae924-39fb-4aca-8e80-fa97bd550595
+        title: "Logging System: Python stdlib logging + C++ fprintf(stderr) for Debug Traces"
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system

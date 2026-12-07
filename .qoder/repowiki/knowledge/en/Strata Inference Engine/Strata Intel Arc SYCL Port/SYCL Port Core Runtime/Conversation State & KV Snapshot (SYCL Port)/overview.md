@@ -1,0 +1,1 @@
+SYCL-port layer that serializes, deserializes, and validates a model's running conversation state (GDN/PLE/indexer) plus per-layer K/V cache snapshots across host/device memory.

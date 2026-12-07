@@ -1,0 +1,5 @@
+- Device memory is managed inline with `sycl::malloc_device` paired with `dpct::get_in_order_queue()` memcpys, wrapped by a small `ck(dpct::err0, const char*)` helper that prints the operation name.
+- Host-device synchronization goes through `dpct::get_current_device().queues_wait_and_throw()` followed by `.wait()` on the returned event, rather than blocking SYCL events directly.
+- Numerical comparisons use a relative error against the magnitude of the terms being summed (`rel_terms`, `rel_l1`) instead of plain absolute difference, so near-zero sums do not report inflated condition numbers.
+- Random test inputs are seeded deterministically (`std::mt19937 rng(1234 + fmt)` or `(uint32_t)(ctx * 31 + capacity)`) so parity failures are reproducible.
+- Tolerances are declared up-front as per-component budgets (exact, 1e-6, 1e-5, 1e-3) justified by the floating-point arithmetic path (FP16 converter, RMS norm, expf ulp, etc.) rather than chosen empirically.

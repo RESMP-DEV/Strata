@@ -1,0 +1,1 @@
+CPU- and GPU-facing kernels for llama.cpp i-quant formats (IQ1_M through IQ4_NL, Q2_0) and Unsloth's UD-Q4_K_XL native expert blobs, providing dequantization, embedding lookup, quantize_q8_1, grouped GEMM, and XMX dispatch.

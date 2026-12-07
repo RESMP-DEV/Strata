@@ -1,0 +1,1 @@
+Top-level tooling that adapts the stock RCO expert-pruning pipeline to DeepSeek-V4.1's MoE topology, plans exact pruning budgets from pinned metadata, and runs RCO with an in-process adapter injection.

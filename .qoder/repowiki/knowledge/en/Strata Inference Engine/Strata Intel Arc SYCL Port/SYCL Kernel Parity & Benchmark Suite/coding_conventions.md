@@ -1,0 +1,2 @@
+- Each kernel family has a paired `*_parity.cpp` harness that loads test tensors, invokes the SYCL kernel through ggml's SYCL executor, and asserts bitwise equality against a host-side reference.
+- Benchmarks co-located with parity tests measure per-stage or end-to-end timing using the same synthetic data shapes exercised by the parity suite.

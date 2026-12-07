@@ -1,0 +1,3 @@
+- Device-facing implementation files use the `.dp.cpp` extension so the build system can compile them once for SYCL and once for CUDA through the DPCT dual-mode mechanism.
+- Public device APIs are declared as thin headers under `include/dpct/` or `include/strata/`, with the heavy implementation split into matching `.dp.cpp` translation units.
+- Kernel correctness is validated per-kernel via a host-side parity test executable in `src/kernels/*_parity.cpp` paired against the SYCL/CUDA implementation.

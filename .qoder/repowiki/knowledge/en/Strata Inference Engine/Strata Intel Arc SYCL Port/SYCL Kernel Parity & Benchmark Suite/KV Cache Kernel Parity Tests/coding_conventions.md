@@ -1,0 +1,5 @@
+- Device buffers are allocated through a local `dalloc<T>(n)` helper that wraps `sycl::malloc_device` and zeroes via `queues_wait_and_throw().memset(...).wait()`.
+- All SYCL API calls are wrapped in a no-op `ck(dpct::err0 e, const char* w)` checker so error propagation stays uniform across the migration.
+- Host references are seeded with a fixed `std::mt19937` (42, 17, or `7 + 4 * fmt`) to make parity results deterministic across runs.
+- Tests compare GPU output against a CPU reference by copying back with `memcpy(...).wait()` and checking either bitwise equality or a small float tolerance (1e-5) rather than using an assertion library.
+- Page tables and step descriptors are passed as raw `int32_t*` device pointers constructed on the host and copied into device buffers before invoking the kernel entry points.

@@ -1,0 +1,1 @@
+Toolchain to download the Qwen3.8-Flash-Next MTP draft-head tensors from a pinned HuggingFace revision, pack them into a Strata GGUF, and convert that GGUF into runtime binary layouts.

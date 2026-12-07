@@ -1,0 +1,1 @@
+Header-only runtime feature flags that enable or disable architecture-specific CUDA kernel series (Turing sm_7.5, Blackwell sm_12.0) based on device compute capability and environment variables.

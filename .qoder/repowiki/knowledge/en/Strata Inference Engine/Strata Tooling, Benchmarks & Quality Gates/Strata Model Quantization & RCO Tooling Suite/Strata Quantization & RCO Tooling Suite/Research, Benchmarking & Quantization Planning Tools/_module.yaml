@@ -1,0 +1,48 @@
+schema_version: 1
+module_path: tooling_and_benchmarks/model_quantization_rco_packers/quantization_rco_packing/research_and_benchmarks
+title: Research, Benchmarking & Quantization Planning Tools
+scope:
+    - tools/research_run.py
+    - tools/canonical_xcheck.py
+    - tools/custom_coder_plan.py
+    - tools/draft_vocab.py
+    - tools/prefiller_plan.py
+    - tools/quant_candidate_plan.py
+    - tools/calibrate.py
+    - tools/calibration_npy.py
+    - tools/standard_imatrix.py
+    - tools/reap_mask_from_traces.py
+    - tools/verify_deepseek_v41_headers.py
+    - tools/verify_fused_moe_artifact.py
+    - tools/test_custom_coder_plan.py
+    - tools/test_draft_vocab.py
+    - tools/test_prefiller_plan.py
+    - tools/test_quant_candidate_plan.py
+    - tools/test_calibrate.py
+    - tools/test_calibration_npy.py
+    - tools/test_standard_imatrix.py
+    - tools/test_reap_mask_from_traces.py
+    - tools/test_research_run.py
+    - tools/test_dll_closure.py
+    - tools/_paths.py
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: dcc73103-5597-4998-ab13-9dd4914df26a
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 1d9fe2fa-8ff4-4b07-8610-41323520832f
+        title: Research, Benchmarking & Quantization Planning Tools
+    coding_conventions:
+        id: 74fd7874-5ce2-4935-98e8-1672d3d7a4b9
+        title: Research, Benchmarking & Quantization Planning Tools
+    overview:
+        id: 720250cf-57f0-4c59-9620-e1e147ba0b71
+        title: Research, Benchmarking & Quantization Planning Tools
+    tech_stack:
+        id: 7f6ee265-f3ba-4aea-886d-767260b9f0c6
+        title: Research, Benchmarking & Quantization Planning Tools
+    unique_setup_and_commands:
+        id: ec95d699-99f3-40e0-94e1-3afd359d3e18
+        title: Research, Benchmarking & Quantization Planning Tools

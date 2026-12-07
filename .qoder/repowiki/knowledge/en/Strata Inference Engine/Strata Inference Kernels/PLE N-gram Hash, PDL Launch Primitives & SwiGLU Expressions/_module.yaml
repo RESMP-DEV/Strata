@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: kernels/ngram_pdl_swiglu
+title: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions
+scope:
+    - include/strata/kernels/ngram.hpp
+    - include/strata/kernels/pdl.hpp
+    - include/strata/kernels/swiglu.cuh
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9e41c756-d581-4190-a42a-00e6f59923c0
+kk_ordinal: 8
+kk_cards:
+    architecture_design:
+        id: 8ec9b026-c40f-4248-9bbc-6bbfe0febe91
+        title: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions
+    coding_conventions:
+        id: 162c9559-7b06-4c8a-a608-50297728832e
+        title: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions
+    overview:
+        id: 9daed503-be1c-40d4-b1a5-943f1ef173c3
+        title: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions
+    tech_stack:
+        id: 4fa9d968-956f-4d89-a2fc-aa1c3404aecc
+        title: PLE N-gram Hash, PDL Launch Primitives & SwiGLU Expressions

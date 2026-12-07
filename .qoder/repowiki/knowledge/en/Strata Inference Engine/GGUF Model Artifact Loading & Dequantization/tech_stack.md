@@ -1,0 +1,1 @@
+C++ (no C++ standard library beyond iostream/fstream/stdexcept), platform-specific memory-mapped I/O via `<sys/mman.h>` on POSIX and `<windows.h>` Win32 APIs on Windows; deliberately no ggml dependency.

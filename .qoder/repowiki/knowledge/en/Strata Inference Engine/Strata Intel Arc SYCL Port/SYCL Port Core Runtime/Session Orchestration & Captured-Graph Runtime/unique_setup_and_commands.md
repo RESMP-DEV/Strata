@@ -1,0 +1,1 @@
+`concurrent_main.cpp` builds to `strata-concurrent` and takes `--file experts.bin [--experts N] [--cpu-threads N] [--gpu-roles N]`; `overlap_main.cpp` builds to `strata-overlap` and takes `--file experts.bin [--experts N] [--tpr N]`. Both require a pre-built expert binary whose layout matches the hard-coded role size (1382400 bytes per role).

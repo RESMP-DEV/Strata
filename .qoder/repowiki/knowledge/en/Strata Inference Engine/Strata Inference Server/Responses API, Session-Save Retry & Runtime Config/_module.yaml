@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: python_serve/request_session_lifecycle
+title: Responses API, Session-Save Retry & Runtime Config
+scope:
+    - serve/responses.py
+    - serve/session_save_retry.py
+    - serve/runconfig.py
+source_files: []
+depends_on: []
+related_to:
+    - path: tooling_and_benchmarks/model_quantization_rco_packers/conversation_cache_tests
+      reason: Conversation cache test harnesses drive StrataEngine from serve.server.py to validate cache growth/rewind behavior and parity with upstream runs.
+kk_module_id: 4845a97c-51b1-4e50-a035-067a8678bcab
+kk_cards:
+    architecture_design:
+        id: 8423e0c0-6106-4701-96ab-9014f4826864
+        title: Responses API, Session-Save Retry & Runtime Config
+    coding_conventions:
+        id: 937c0496-a2c5-4204-b7a3-cb5256ff256a
+        title: Responses API, Session-Save Retry & Runtime Config
+    overview:
+        id: 7d377eeb-baf9-4d4b-bd87-d30f5c08ff59
+        title: Responses API, Session-Save Retry & Runtime Config
+    tech_stack:
+        id: d885b3c4-2bf0-457c-8e9f-f0a40597bb1c
+        title: Responses API, Session-Save Retry & Runtime Config

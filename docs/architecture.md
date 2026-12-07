@@ -3044,3 +3044,109 @@ the second is the canonical paired logits/residual run and its hashes must be co
 that run. The source-to-replay mapping, the meaning of the first run's dirty source snapshot, and the
 boundary between historical artifact validation and the current host guard are recorded in
 [native collector consolidation provenance](../evidence/native-collector-consolidation-provenance-2026-10-24.json).
+
+## 2026-12-07 - Layer-wise weight streaming rules for oversized checkpoints
+
+The Qwen4-35B-A3B RCO search does not fit resident on B550: 105.8 GiB BF16 against
+2x 23.55 GiB VRAM and 91 GiB RAM pushed the host to 88.9 GiB resident with 7.3 GiB of
+swap and wedged it. Streaming keeps one 1.6 GiB decoder layer resident on the GPU plus
+the 38 GiB PLE n-gram table in host RAM, about 43 GiB total, with the remaining weights
+in page cache. Four rules are load-bearing and none of them are obvious from the
+accelerate or transformers documentation.
+
+Stream on a single GPU. Alternating layers across cuda:0 and cuda:1 asserts inside the
+attention indexer (`prepare_compression_groups` -> `window.scatter_add_` ->
+`IndexKernelUtils.cu:241`, vectorized scatter index out of bounds). The identical
+1024-token input streamed onto cuda:0 alone produced finite logits with max_abs 22.875,
+against 22.75 for the fully resident path, so the difference is the device alternation
+and not the streamed weights. Multi-GPU streaming must prove the indexer path before it
+is trusted.
+
+Stream from the checkpoint rather than from accelerate's disk offload. A device map with
+"disk" entries left the offload directory empty under both a hand-built map and
+`device_map="auto"` with a disk budget, so 36 disk-mapped layers carried no weights and
+the forward fed garbage into the router. The working implementation reads each layer's
+tensors from the safetensors mmap in a pre-forward hook and frees them in a post-forward
+hook. Replace the Parameter object rather than assigning onto a meta parameter, which
+raises "variable and tensor have incompatible tensor type", and move args and kwargs
+recursively because `position_embeddings` is a tuple of tensors.
+
+Guard every tensor before the forward, not only the ones being loaded. Refuse to run if
+any streamed weight is non-finite, shape-mismatched against the module, or still on
+meta, and walk every parameter and buffer in the layer. A plumbing failure must raise a
+Python error: a CUDA device-side assert corrupts the context and can take the host down,
+which is what the first streaming attempt did.
+
+Disable swap for streaming runs and do not combine streaming with gradient
+checkpointing. Streaming 62 GiB per forward through page cache filled all 8 GiB of swap
+while RAM reported only 39 GiB used, which is the thrash path that presents as a wedge.
+Gradient checkpointing recomputes the inner forward and bypasses module hooks, so the
+weights would be empty on the backward replay.
+
+The implementation lives in the RCO tooling (`qwen4moe_rco_prune.py`), not in the Strata
+engine. Strata itself is unchanged by this work, but any future Strata-side layer
+streaming must follow the same rules.
+
+The footguns above are recorded as machine-readable data in
+[layerwise streaming footguns](../evidence/layerwise-streaming-footguns-2026-12-07.json),
+with the measured numbers from the streaming run. The three stalled kernel
+experiments from 2026-12-04 (`agent/qwen4-35b-w66`, `w67`, `w69`) were consolidated
+rather than deleted: their uncommitted diffs are preserved as
+[w66](../evidence/qwen4-35b-w66-uncommitted-2026-12-07.patch),
+[w67](../evidence/qwen4-35b-w67-uncommitted-2026-12-07.patch), and
+[w69](../evidence/qwen4-35b-w69-uncommitted-2026-12-07.patch), and their worktrees
+were removed. Their branches remain, each with no commits ahead of main. The
+`qwen4-35b-disagg` worktree is still active and was left untouched.
+
+## 2026-12-07 - Gradient checkpointing with streamed weights and the MoE expert loop
+
+Getting gradients through the streamed path exposed a real incompatibility between
+`torch.utils.checkpoint` and RCO's `MoEPruneWrapper` expert loop, plus two reentrant
+specifics. The findings are recorded as machine-readable data in
+[checkpoint MoE incompatibility](../evidence/qwen4-35b-checkpoint-moe-incompatibility-2026-12-07.json).
+
+The non-reentrant checkpoint cannot be combined with the MoE expert loop. The loop runs
+once per expert that received at least one token, so it saves a data-dependent number of
+tensors; a single token flipping between experts changes the saved-tensor count, and the
+forward-against-recompute comparison fails. It fails two different ways depending on the
+flags: the default settings report `Recomputed values for the following tensors have
+different metadata`, and `early_stop=False` reports `trying to save more tensors during
+recomputation than during the original forward pass`. Passing `determinism_check="none"`
+is not a fix: it silences the comparison and lets a misaligned recompute through, which
+then fails inside the autograd engine with an unrelated-looking shape error. Use
+`use_reentrant=True`, which builds the backward graph entirely from the recomputation and
+performs no saved-tensor bookkeeping, so forward and recompute cannot disagree.
+
+Reentrant checkpoint then needs two accommodations of its own. It requires at least one
+input tensor that requires grad, and RCO freezes every weight (`prune.py:
+model.requires_grad_(False)`), so the first streamed layer's input carries none; force a
+grad-requiring detached clone on floating positional inputs only, since the gradient that
+matters flows through the STE masks inside the MoE blocks rather than through that clone.
+It also accepts positional inputs only and rejects keyword arguments, while the Qwen4
+decoder layer passes `position_embeddings`, `attention_mask`, `conv_mask`, `cache`,
+`ple_input_ids` and `output_router_logits` as kwargs; bind those through the closure so
+checkpoint only ever sees positional args.
+
+Finally, reentrant runs its first forward under `no_grad`, which makes the Qwen4
+compressed-state cache create a view in no-grad mode and then mutate it in place during
+the grad-enabled recompute, raising `A view was created in no_grad mode and is being
+modified inplace with grad mode enabled`. The KL loss needs no generation, so pass
+`use_cache=False` on every forward; the cache path is guarded by `if cache is not None`
+and the mutation disappears entirely.
+
+The same pass fixed two unrelated defects. The per-forward weight re-read left up to 62
+GiB of clean page cache behind on every pass because nothing asked the kernel to drop it,
+so the shards a layer read are now released with `posix_fadvise(POSIX_FADV_DONTNEED)`
+after the layer's forward, with one `safe_open` handle per distinct shard instead of one
+per parameter; `buff/cache` held at 14.9 GiB instead of climbing toward 62 GiB, with RAM
+stable at 48.2 GiB and swap 0. And the driver never forwarded
+`--calibration-seq-length` even though RCO truncates each sequence to it
+(`src/data.py:218-219`, default 2048), so the effective length was always RCO's default;
+the flag is now forwarded only when set, keeping the default path byte-identical.
+
+Measured on the B550 with `CUDA_VISIBLE_DEVICES=1`, single visible GPU: routing frequency
+ran at 67.4 s per 1024-token iteration on GPU1 against 89.8 s on GPU0, because GPU1 is
+16 GT/s PCIe x16 at 25.62 GB/s pinned host-to-device while GPU0 is 2.5 GT/s PCIe x4 at
+2.92 GB/s. Pinning one visible GPU also keeps the model off the second card entirely,
+which matters because the deployed 595.99.02 driver runs with `NVreg_Bar1P2PMode=2`
+forced on a machine with no NVLink bridge and an x4/x16 asymmetry between the cards.

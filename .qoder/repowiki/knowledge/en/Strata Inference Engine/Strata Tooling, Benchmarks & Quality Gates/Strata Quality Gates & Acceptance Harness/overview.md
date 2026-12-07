@@ -1,0 +1,1 @@
+Python gate scripts that validate repository structure, setup regressions, DeepSeek manifests, accelerator-plugin ABI, KV coordinator contracts, compression inputs, and the B550 acceptance harness.

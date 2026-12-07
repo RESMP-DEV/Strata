@@ -1,0 +1,1 @@
+Each binary is self-contained: run directly as `./router_top10_parity [--selftest]` or `./shared_expert_parity [--selftest]`; `ple_parity` additionally requires the binary capture files produced by `bench/micro/ple_in.bin` / `ple_out.bin` from `ple_layer_xcheck.cpp` to be present at runtime.

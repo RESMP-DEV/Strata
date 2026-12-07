@@ -1,0 +1,3 @@
+- Filenames follow the pattern `<topic-slug>-<date>.json` or `<topic-slug>-<date>.txt`, with dates in YYYY-MM-DD format.
+- Topic prefixes group evidence by subsystem (e.g., `b550-` for B550 hardware, `qwen-b550-` for Qwen on B550, `deepseek-v41-` for DeepSeek v4.1, `own-coder-` for the internal coder, `strix-` for Strix platform, `rco-` for RCO quantization, `flash-next-` for Flash engine work).
+- Structured plans, configurations, and measurement results are stored as `.json`; raw benchmark outputs and log excerpts use `.txt` alongside their JSON counterparts.

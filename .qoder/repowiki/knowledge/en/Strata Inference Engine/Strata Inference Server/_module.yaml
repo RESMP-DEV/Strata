@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: python_serve
+title: Strata Inference Server
+scope:
+    - serve/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: eb08e697-5c25-4631-8b10-08b99eafb9eb
+kk_ordinal: 9
+kk_cards:
+    architecture_design:
+        id: 5ccbd2e1-9209-4363-9783-9e1ae0a3a130
+        title: Strata Inference Server
+    coding_conventions:
+        id: cd666243-c9fd-42c7-8d34-9341f1c933be
+        title: Strata Inference Server
+    overview:
+        id: 894553d1-c36b-443e-b7ce-a65db2fa48e1
+        title: Strata Inference Server
+    tech_stack:
+        id: 96850c18-8647-44aa-8d07-0c25adbbf6a1
+        title: Strata Inference Server
+    unique_setup_and_commands:
+        id: a65bfda6-aa16-4ff0-bdcf-5b2c68c29809
+        title: Strata Inference Server

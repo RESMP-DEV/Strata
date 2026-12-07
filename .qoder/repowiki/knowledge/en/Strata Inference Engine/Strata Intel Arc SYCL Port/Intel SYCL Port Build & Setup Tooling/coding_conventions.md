@@ -1,0 +1,5 @@
+- Source resolution goes through the `strata_resolve()` CMake function, which prefers a migrated `.dp.cpp` sibling over the original `src/` file and fails hard if neither exists, keeping upstream CUDA sources untouched.
+- The SYCL port stays out of upstream by only shipping migrated copies under `sycl/src/` plus headers under `sycl/include/`; `merge_upstream.py` and `migrate.sh` are the single source of truth for syncing.
+- Device FP semantics are forced to match the CUDA/ggml baseline by passing `-cl-fp32-correctly-rounded-divide-sqrt` (and `-fp-model=precise` for host code) rather than relying on compiler defaults.
+- Hardware capability detection is done at configure time via CMake feature tests (e.g. AVX-VNNI intrinsics via `check_cxx_source_compiles`, `ze_loader` presence) and exposed as compile definitions (`STRATA_AVXVNNI`, etc.).
+- The upstream `setup.py` is extended by importing it and replacing only the NVIDIA/AMD-specific steps, with explicit runtime checks that expected symbols still exist so upgrades fail fast instead of silently writing wrong configs.

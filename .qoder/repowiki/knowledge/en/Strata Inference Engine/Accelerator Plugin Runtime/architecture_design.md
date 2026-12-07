@@ -1,0 +1,6 @@
+Two-layer design split between a public header and an OS-specific loader:
+- `include/strata/runtime/accelerator_plugin.hpp` defines the stable C ABI struct `AcceleratorPluginApi` (function pointers for `abi`, `device_name`, `description`, `create`/`destroy`, `create_router`/`destroy_router`/`execute_router`, `last_error`) plus two RAII C++ wrappers, `AcceleratorPlugin` and `AcceleratorRouter`, that own plugin instances and route calls through the vtable.
+- `src/runtime/accelerator_plugin.cpp` implements dynamic loading: `open_library` dispatches to `LoadLibraryW` on Windows or `dlopen` elsewhere; symbol resolution uses `GetProcAddress` / `dlsym`; required symbols (`strata_plugin_*`) are resolved via a `resolve_required` template that throws if missing; the loaded ABI version is checked against `kAcceleratorPluginAbi = 1` before instantiation.
+- `src/runtime/plugin_probe_main.cpp` is a standalone CLI (`strata-plugin-probe`) that loads a plugin, runs a synthetic BF16 matmul against a CPU reference, and emits JSON with timing and pass/fail — used as a conformance test for plugin implementations.
+
+Dependency direction is one-way: probe → runtime wrapper → dynamically loaded plugin. The plugin itself only needs to export the C ABI functions declared in the header.

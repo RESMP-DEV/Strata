@@ -1,0 +1,1 @@
+SYCL + Intel DPC++ Compatibility Toolkit (`dpct`) for device memory allocation, async memcpy, and profiling macros; relies on internal headers `strata/kernels/bf16_gemv.hpp`, `strata/kernels/s*_gemv.hpp`, and `strata/artifact/dequant.hpp`.

@@ -1,0 +1,1 @@
+SYCL-based ctest harnesses that assert bitwise parity between new and legacy expert-grouped, router-multi-token, and k=10 combine kernels against synthetic GPU data.

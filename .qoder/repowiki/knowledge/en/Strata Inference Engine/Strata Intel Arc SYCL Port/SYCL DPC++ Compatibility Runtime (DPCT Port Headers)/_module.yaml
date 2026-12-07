@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: intel_sycl_port/dpct_port_headers
+title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+scope:
+    - sycl/include/dpct/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 98ea80e1-3aa5-45aa-96eb-8a1f68994374
+kk_cards:
+    architecture_design:
+        id: 1bc40221-c0a0-4597-9781-e9b470b9e16f
+        title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+    coding_conventions:
+        id: 622074e9-34f9-4f5d-8a9b-867ca9ac7cc2
+        title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+    overview:
+        id: 35c134d1-07ff-482c-843b-cea77dd3dbb6
+        title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+    tech_stack:
+        id: 00c0b1c4-cc92-4625-b5f9-e337b3caea68
+        title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)
+    unique_setup_and_commands:
+        id: ca8d1653-99d9-4395-9599-ea943c13056c
+        title: SYCL DPC++ Compatibility Runtime (DPCT Port Headers)

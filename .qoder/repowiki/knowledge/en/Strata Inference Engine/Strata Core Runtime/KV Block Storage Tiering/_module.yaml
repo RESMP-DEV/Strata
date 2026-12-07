@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: core_runtime/kv_storage_tiering
+title: KV Block Storage Tiering
+scope:
+    - src/core/kv_coordinator.cpp
+    - src/core/kv_file_store.cpp
+    - src/core/kv_mooncake_store.cpp
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 93fda8d3-16b2-4712-b058-5c932b1db269
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: ce9f8d28-84c7-45c6-b875-2608ecc4e643
+        title: KV Block Storage Tiering
+    coding_conventions:
+        id: 2f114848-66b3-4dfd-8abe-258311d2a610
+        title: KV Block Storage Tiering
+    overview:
+        id: 9d7d5baa-0314-471e-84ee-4c1c8cc949ae
+        title: KV Block Storage Tiering
+    tech_stack:
+        id: 2698f5a8-e02e-4ad9-8235-b6fb88e45241
+        title: KV Block Storage Tiering

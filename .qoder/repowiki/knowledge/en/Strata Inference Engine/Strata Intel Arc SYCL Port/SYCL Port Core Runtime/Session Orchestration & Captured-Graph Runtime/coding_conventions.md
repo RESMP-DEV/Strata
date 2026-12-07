@@ -1,0 +1,5 @@
+- Error propagation uses an out-parameter `std::string& err` filled with a human-readable message prefixed by the failing call site, rather than exceptions or return codes.
+- SYCL/DPC++ API calls are wrapped in `try { ... } catch (sycl::exception const&) { std::cerr << ...; std::exit(1); }` blocks, and every error code is checked through `DPCT_CHECK_ERROR` feeding into a local `fail(err, what, e)` helper.
+- Per-layer state is allocated from a single contiguous arena via a `take(bytes)` lambda that aligns each slice to `SESSION_STATE_ALIGN` (256), keeping layer state disjoint and cache-friendly.
+- Runtime feature switches are exposed as file-scope `bool g_*` variables paired with `*_set_*` / `*_enabled` accessor functions, allowing benchmark binaries to toggle behavior at process start.
+- Quantized-tensor dispatch is driven by `WeightRef` fields (`code_bits`, `wants_q8k()`, `native_data`) and explicit plane-size checks, never inferred from tensor names.

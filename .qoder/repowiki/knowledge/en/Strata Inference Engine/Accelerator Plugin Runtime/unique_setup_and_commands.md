@@ -1,0 +1,1 @@
+The `strata-plugin-probe` executable validates a plugin at runtime: `strata-plugin-probe <plugin> [n_in=2560] [n_out=512] [tokens=1] [tolerance=0.05]`. Exit code 0 means the plugin's output matches the CPU reference within tolerance; non-zero indicates mismatch or load failure.

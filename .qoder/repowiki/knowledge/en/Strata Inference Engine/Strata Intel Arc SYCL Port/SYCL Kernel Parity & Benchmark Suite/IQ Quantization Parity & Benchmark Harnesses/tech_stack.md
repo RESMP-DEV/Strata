@@ -1,0 +1,1 @@
+DPC++ / SYCL via Intel oneAPI DPCT migration helpers (`dpct::queue_ptr`, `DPCT_CHECK_ERROR`), C++ STL, `std::mt19937` for reproducible fixtures, and an external Python fixture generator (`tools/iq_fixture.py`) requiring numpy plus the vendored gguf-py.

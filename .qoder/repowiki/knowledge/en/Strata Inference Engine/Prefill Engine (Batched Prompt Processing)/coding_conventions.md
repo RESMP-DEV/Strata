@@ -1,0 +1,5 @@
+- Optional backends are exposed as namespace-scoped `built()/available()/enabled()` predicates plus no-op stub functions guarded by `#ifndef STRATA_PREFILL_MMQ` / `#ifndef STRATA_PREFILL_FUSED`, so callers can branch without preprocessor checks at call sites.
+- Tunable thresholds are read once into static locals via inline lambdas that inspect `STRATA_*` environment variables, falling back to compile-time defaults or measured values.
+- Device memory allocation goes through borrowed buffers carved from `core::ExpertCache` slots (`init_external`, `relayout`) rather than ad-hoc `cudaMalloc`, with explicit `borrow`/`borrow_bytes` parameters passed through the public API.
+- Asynchronous stages communicate progress through `std::function` callbacks (`on_chunk`, `on_routing`, `on_stage_chunk`, `should_stop`) that receive a `std::string& err` for error propagation instead of exceptions.
+- Quantized expert data flows through fixed-size group structs (`Batch` in `fused`, `Product`/`GatherGroup` in `mmq`) whose member fields encode pointers, strides, and bounds for a single launch.

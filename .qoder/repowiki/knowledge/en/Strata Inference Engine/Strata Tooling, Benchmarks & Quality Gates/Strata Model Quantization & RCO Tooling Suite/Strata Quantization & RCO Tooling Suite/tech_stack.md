@@ -1,0 +1,1 @@
+Python toolchain over GGUF v3 binary format; C++ helper in `ggml/iq_qdq.c`; HIP/ROCm toolchain (hipBLASLt tuning, Windows DLL closure) under `hip/`; llama.cpp patches under `patches/` for imatrix/perplexity token-file input.

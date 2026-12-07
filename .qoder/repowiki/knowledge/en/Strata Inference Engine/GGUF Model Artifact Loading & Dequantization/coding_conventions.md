@@ -1,0 +1,4 @@
+- Every encoding's source layout is documented inline with a comment quoting the exact ggml commit or contract (e.g. `docs/q2_0-contract.md`, ggml master hash `3cf03257`) rather than relying on external headers.
+- Block geometry for each GGML quant type is expressed as a `(elems, bytes)` pair in a centralized `block_geometry()` switch, and each dequantizer references those same sizes instead of hard-coding them.
+- Public interfaces are exposed as `inline` free functions inside `namespace strata` with no class state, keeping the entire artifact-loading stack usable from any translation unit without ODR concerns.
+- Unsupported conditions are reported through named helper functions returning descriptive messages (`model_family_not_supported`, missing-shard `std::runtime_error`) rather than raw error codes or exceptions thrown ad hoc.

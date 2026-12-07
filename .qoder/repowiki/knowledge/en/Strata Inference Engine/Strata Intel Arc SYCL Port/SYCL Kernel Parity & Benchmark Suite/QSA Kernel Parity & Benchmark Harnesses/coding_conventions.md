@@ -1,0 +1,4 @@
+- Device memory allocation, upload, compute, download, and free are wrapped in a local `ck(dpct::err0 e)` helper that swallows DPCT error codes while propagating them through `DPCT_CHECK_ERROR` macros.
+- Host-to-device and device-to-host transfers go through `dpct::get_in_order_queue().memcpy(...).wait()` rather than synchronous CUDA-style calls, with explicit `queues_wait_and_throw()` before result inspection.
+- Randomized test inputs are seeded with fixed constants (e.g. `std::mt19937 rng(742913)`, `rng(7)`, `rng(20260925)`) so failures are reproducible across runs.
+- Parity assertions compare selected output IDs with `std::equal` or `std::memcmp` over the active width (`kStepWidth`) rather than the full capacity buffer, treating unused padding as non-API.

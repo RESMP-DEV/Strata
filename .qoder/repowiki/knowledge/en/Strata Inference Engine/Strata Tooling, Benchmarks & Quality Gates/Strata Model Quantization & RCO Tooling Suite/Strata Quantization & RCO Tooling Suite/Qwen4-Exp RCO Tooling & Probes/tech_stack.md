@@ -1,0 +1,1 @@
+PyTorch + Hugging Face `transformers` `Qwen4ExpForCausalLM`; safetensors for shard access; optional `llmcompressor` for MoE linearization/GPTQ passes; optional `holo4_mxfp4_quant_aware_rco.mxfp4_dequant` for MXFP4 dequant; optional `custom_coder_plan` for expert-pruned geometry.

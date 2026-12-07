@@ -1,0 +1,1 @@
+Python reference reader depends on `gguf-py` (via `tools/gguf_reader`) and NumPy; the vendor tree pins a specific ggml commit via `third_party/ggml/VERSION.txt`.

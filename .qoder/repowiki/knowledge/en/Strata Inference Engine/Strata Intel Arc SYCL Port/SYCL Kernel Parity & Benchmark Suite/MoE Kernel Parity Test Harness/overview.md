@@ -1,0 +1,1 @@
+Standalone host-vs-device parity tests that validate the MoE router, PLE block, and shared expert kernels against independent reference implementations.
