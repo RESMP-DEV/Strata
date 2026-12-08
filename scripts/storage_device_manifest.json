@@ -174,8 +174,8 @@
       "serial": "25360Z800100",
       "pci_bdf": "0000:d1:00.0",
       "interface": "nvme",
-      "media_class": "unknown",
-      "rotational": null,
+      "media_class": "flash-3d-nand",
+      "rotational": false,
       "mounts": [
         "/data"
       ],
@@ -183,17 +183,29 @@
         "/data"
       ],
       "identity": {
-        "status": "unestablished",
+        "status": "established",
         "evidence": [
-          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
-          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
         ],
-        "note": "Observed in guest-owned receipt; not promoted into authoritative inventory and missing exact byte capacity and ROTA flag."
+        "note": "Identity and media class measured by live SSH probe on 2026-12-08; corroborated by the 2026-12-07 rdma-flash probe receipt."
       },
       "media_identity": {
-        "status": "unverified",
-        "note": "No lspci vendor:device ID or QD1 4 KiB discriminator recorded on Tetra."
-      }
+        "status": "measured",
+        "primary_id": "pci 15b7:5050 WD_BLACK SN8100 4000GB serial 25360Z800100",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
+          "qd1_4k_randread_p50_us": 89.6,
+          "qd1_4k_randread_mean_us": 78.17,
+          "qd1_4k_randread_iops": 12625
+        },
+        "evidence": [
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ]
+      },
+      "pci_vendor_device": "15b7:5050",
+      "capacity_bytes": 4000787030016
     },
     "tetra-scratch-samsung-9100-1tb": {
       "host": "tetra",
@@ -202,8 +214,8 @@
       "serial": "S7ZSNJ0YB00320F",
       "pci_bdf": "0000:d2:00.0",
       "interface": "nvme",
-      "media_class": "unknown",
-      "rotational": null,
+      "media_class": "flash-3d-nand",
+      "rotational": false,
       "mounts": [
         "/scratch"
       ],
@@ -211,15 +223,29 @@
         "/scratch"
       ],
       "identity": {
-        "status": "unestablished",
+        "status": "established",
         "evidence": [
-          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
-          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
-        ]
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ],
+        "note": "Identity and media class measured by live SSH probe on 2026-12-08; corroborated by the 2026-12-07 rdma-flash probe receipt."
       },
       "media_identity": {
-        "status": "unverified"
-      }
+        "status": "measured",
+        "primary_id": "pci 144d:a810 Samsung SSD 9100 PRO with Heatsink 1TB serial S7ZSNJ0YB00320F",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
+          "qd1_4k_randread_p50_us": 62.72,
+          "qd1_4k_randread_mean_us": 52.19,
+          "qd1_4k_randread_iops": 18664
+        },
+        "evidence": [
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ]
+      },
+      "pci_vendor_device": "144d:a810",
+      "capacity_bytes": 1000204886016
     },
     "tetra-root-samsung-9100-1tb": {
       "host": "tetra",
@@ -228,8 +254,8 @@
       "serial": "S7ZSNJ0Y304167D",
       "pci_bdf": "0000:a9:00.0",
       "interface": "nvme",
-      "media_class": "unknown",
-      "rotational": null,
+      "media_class": "flash-3d-nand",
+      "rotational": false,
       "mounts": [
         "/"
       ],
@@ -238,15 +264,30 @@
         "/boot/efi"
       ],
       "identity": {
-        "status": "unestablished",
+        "status": "established",
         "evidence": [
-          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
-          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
-        ]
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ],
+        "note": "Identity and media class measured by live SSH probe on 2026-12-08; corroborated by the 2026-12-07 rdma-flash probe receipt."
       },
       "media_identity": {
-        "status": "unverified"
-      }
+        "status": "measured",
+        "primary_id": "pci 144d:a810 Samsung SSD 9100 PRO with Heatsink 1TB serial S7ZSNJ0Y304167D",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
+          "qd1_4k_randread_p50_us": 8.1,
+          "qd1_4k_randread_mean_us": 31.03,
+          "qd1_4k_randread_iops": 31102,
+          "note": "p50 is bimodal and understates the device: mean 31.03 us and 31,102 IOPS are the representative figures."
+        },
+        "evidence": [
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ]
+      },
+      "pci_vendor_device": "144d:a810",
+      "capacity_bytes": 1000204886016
     },
     "tetra-home-crucial-p310-4tb": {
       "host": "tetra",
@@ -255,8 +296,8 @@
       "serial": "25395339225B",
       "pci_bdf": "0000:aa:00.0",
       "interface": "nvme",
-      "media_class": "unknown",
-      "rotational": null,
+      "media_class": "flash-3d-nand",
+      "rotational": false,
       "mounts": [
         "/home",
         "/mnt/crucial"
@@ -266,15 +307,29 @@
         "/mnt/crucial"
       ],
       "identity": {
-        "status": "unestablished",
+        "status": "established",
         "evidence": [
-          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
-          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
-        ]
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ],
+        "note": "Identity and media class measured by live SSH probe on 2026-12-08; corroborated by the 2026-12-07 rdma-flash probe receipt."
       },
       "media_identity": {
-        "status": "unverified"
-      }
+        "status": "measured",
+        "primary_id": "pci c0a9:5426 CT4000P310SSD8 serial 25395339225B",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
+          "qd1_4k_randread_p50_us": 132.1,
+          "qd1_4k_randread_mean_us": 127.14,
+          "qd1_4k_randread_iops": 7780
+        },
+        "evidence": [
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ]
+      },
+      "pci_vendor_device": "c0a9:5426",
+      "capacity_bytes": 4000787030016
     },
     "tetra-optane-900p-480g": {
       "host": "tetra",
@@ -283,8 +338,8 @@
       "serial": "PHMB833200C5480JGN",
       "pci_bdf": "0000:11:00.0",
       "interface": "nvme",
-      "media_class": "unknown",
-      "rotational": null,
+      "media_class": "3d-xpoint",
+      "rotational": false,
       "mounts": [
         "/mnt/optane"
       ],
@@ -292,17 +347,30 @@
         "/mnt/optane"
       ],
       "identity": {
-        "status": "unestablished",
+        "status": "established",
         "evidence": [
-          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
-          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
         ],
-        "note": "PCIe AIC at 11:00.0. Unmounted on 2026-10-17 and 2026-11-13, mounted at /mnt/optane on 2026-11-21; guest-owned and unprobed for PCI ID and QD1 latency."
+        "note": "Registered in rdma-flash/inventory/targets.yaml as the primary deployment target with read-only and fs-scratch tiers allowed and destructive_access_authorized false. Measured 2026-12-08: p50 8.03 us, mean 8.32 us, 107,384 IOPS at QD1 4K."
       },
       "media_identity": {
-        "status": "unverified",
-        "note": "No QD1 4 KiB fio discriminator or PCI vendor:device ID recorded on Tetra; generic 900P notes are unverified prose, not a measurement."
-      }
+        "status": "measured",
+        "primary_id": "pci 8086:2700 INTEL SSDPED1D480GAH serial PHMB833200C5480JGN",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
+          "qd1_4k_randread_p50_us": 8.03,
+          "qd1_4k_randread_mean_us": 8.32,
+          "qd1_4k_randread_iops": 107384
+        },
+        "evidence": [
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ]
+      },
+      "pci_vendor_device": "8086:2700",
+      "capacity_bytes": 480103981056,
+      "placement_enforced": true
     },
     "tetra-sata-wd-blue-sa510-2tb": {
       "host": "tetra",
@@ -310,8 +378,8 @@
       "vendor": "WD",
       "serial": "23216U440206",
       "interface": "sata",
-      "media_class": "unknown",
-      "rotational": null,
+      "media_class": "flash-3d-nand",
+      "rotational": false,
       "mounts": [
         "/mnt/sata-bulk"
       ],
@@ -319,15 +387,28 @@
         "/mnt/sata-bulk"
       ],
       "identity": {
-        "status": "unestablished",
+        "status": "established",
         "evidence": [
-          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
-          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
-        ]
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ],
+        "note": "Identity and media class measured by live SSH probe on 2026-12-08; corroborated by the 2026-12-07 rdma-flash probe receipt."
       },
       "media_identity": {
-        "status": "unverified"
-      }
+        "status": "measured",
+        "primary_id": "WDC WDS200T3B0A-00AXR0 serial 23216U440206 (SATA)",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
+          "qd1_4k_randread_p50_us": 173.06,
+          "qd1_4k_randread_mean_us": 179.74,
+          "qd1_4k_randread_iops": 5490
+        },
+        "evidence": [
+          "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
+          "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
+        ]
+      },
+      "capacity_bytes": 2000398934016
     }
   },
   "hosts": {
@@ -337,10 +418,10 @@
       "note": "Owned compute machine. Device identity and media class are live-probed."
     },
     "tetra": {
-      "authority": "observed-guest-owned",
-      "source": "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md",
-      "activation_gate": "explicit owner authorization plus a fresh primary probe",
-      "note": "Guest-owned. Device facts are observed receipts, not authoritative inventory; no placement rule is enforced until the gate is met."
+      "authority": "registered-measured",
+      "source": "rdma-flash/inventory/targets.yaml#tetra-optane-900p",
+      "note": "Guest-owned. kearm holds (ALL) NOPASSWD: ALL sudo per the 2026-12-07 rdma-flash probe receipt, superseding the 2026-11-13 non-sudo record. Devices measured by live probe 2026-12-08. Destructive access remains unauthorized.",
+      "activation_gate": "destructive_access_authorized false in rdma-flash; read-only and fs-scratch tiers only"
     }
   },
   "default_host": "b550"

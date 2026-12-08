@@ -326,7 +326,7 @@ class TestHostSelection(unittest.TestCase):
 
 
 class TestTetra(unittest.TestCase):
-    """Tetra is guest-owned: present and observable, enforced nowhere until probed."""
+    """Tetra is guest-owned but measured: identity and media class are live-probed."""
 
     TETRA_DEVICES = (
         "tetra-data-wd-sn8100-4tb",
@@ -342,34 +342,63 @@ class TestTetra(unittest.TestCase):
         for key in self.TETRA_DEVICES:
             self.assertIn(key, devices)
 
-    def test_every_tetra_device_is_unestablished(self):
+    def test_every_tetra_device_is_established(self):
+        # Measured by live SSH probe on 2026-12-08, corroborated by the 2026-12-07 rdma-flash
+        # receipt that supersedes the earlier non-sudo guest record.
         devices = ap.manifest()["devices"]
         for key in self.TETRA_DEVICES:
-            self.assertEqual(devices[key]["identity"]["status"], "unestablished", key)
+            self.assertEqual(devices[key]["identity"]["status"], "established", key)
 
-    def test_every_tetra_media_identity_is_unverified(self):
+    def test_every_tetra_media_identity_is_measured(self):
         devices = ap.manifest()["devices"]
         for key in self.TETRA_DEVICES:
-            self.assertEqual(devices[key]["media_identity"]["status"], "unverified", key)
+            self.assertEqual(devices[key]["media_identity"]["status"], "measured", key)
 
-    def test_no_tetra_device_is_guarded(self):
+    def test_every_tetra_device_carries_a_numeric_discriminator(self):
+        devices = ap.manifest()["devices"]
         for key in self.TETRA_DEVICES:
-            self.assertFalse(ap.is_guarded(key, host="tetra"), key)
+            disc = devices[key]["media_identity"]["discriminator"]
+            self.assertGreater(disc["qd1_4k_randread_mean_us"], 0, key)
+            self.assertGreater(disc["qd1_4k_randread_iops"], 0, key)
 
-    def test_the_policy_has_no_tetra_row(self):
+    def test_only_the_tetra_optane_is_guarded(self):
+        for key in self.TETRA_DEVICES:
+            guarded = ap.is_guarded(key, host="tetra")
+            if key == "tetra-optane-900p-480g":
+                self.assertTrue(guarded, key)
+            else:
+                self.assertFalse(guarded, key)
+
+    def test_the_tetra_optane_measures_in_the_3d_xpoint_range(self):
+        entry = ap.manifest()["devices"]["tetra-optane-900p-480g"]
+        self.assertEqual(entry["media_class"], "3d-xpoint")
+        disc = entry["media_identity"]["discriminator"]
+        self.assertLessEqual(disc["qd1_4k_randread_p50_us"], 35.0)
+
+    def test_the_tetra_optane_is_faster_than_every_tetra_ssd(self):
+        devices = ap.manifest()["devices"]
+        optane = devices["tetra-optane-900p-480g"]["media_identity"]["discriminator"]
+        for key in self.TETRA_DEVICES:
+            if key == "tetra-optane-900p-480g":
+                continue
+            ssd = devices[key]["media_identity"]["discriminator"]
+            self.assertGreater(
+                ssd["qd1_4k_randread_mean_us"], optane["qd1_4k_randread_mean_us"], key
+            )
+
+    def test_the_policy_still_has_no_tetra_row(self):
+        # The gate no longer blocks a Tetra row; its absence is a deliberate choice, because
+        # rdma-flash records destructive_access_authorized false for this drive.
         allow = ap.policy()["allow"]
         for key in self.TETRA_DEVICES:
             self.assertNotIn(key, allow)
 
-    def test_the_policy_is_clean_with_tetra_present(self):
-        self.assertEqual(ap.policy_errors(), [])
-
-    def test_a_tetra_allow_row_would_be_p3(self):
-        # identity is unestablished, so an allow row for a Tetra device must be refused until
-        # the owner authorizes a fresh probe.
-        doc = {"schema": ap.POLICY_SCHEMA, "allow": {"tetra-optane-900p-480g": ["serving-model"]}}
-        codes = [e.split(" ", 1)[0] for e in ap.policy_errors(doc)]
-        self.assertIn("P3", codes)
+    def test_a_tetra_row_is_no_longer_blocked_by_the_gate(self):
+        doc = {
+            "schema": ap.POLICY_SCHEMA,
+            "allow": {"tetra-optane-900p-480g": ["serving-model"]},
+        }
+        self.assertEqual(ap.policy_errors(doc), [])
 
 
 class TestOptaneManagement(unittest.TestCase):

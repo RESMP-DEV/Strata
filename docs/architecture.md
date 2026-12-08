@@ -4389,3 +4389,86 @@ tree, so a legitimate new class of Optane content would be refused until it is c
   }
 }
 ```
+
+## 2026-12-09 — Correction: the Tetra SSD permission record exists, and the Optane baseline was wrong
+
+Two corrections to the previous entry, both material.
+
+**The permission record exists and the prior "no authority" claim was wrong.** The record is
+`rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md`, dated 2026-12-07, and
+`rdma-flash/inventory/targets.yaml`. The receipt records that "`kearm` already has
+`(ALL) NOPASSWD: ALL` sudo on `tetra` (plus groups `sudo`, `docker`, `infatoshi`, `video`, `render`),
+superseding the earlier 2026-11-13 non-sudo guest receipt", and pins the device exactly: PCI
+`0000:11:00.0`, vendor `0x8086`, device `0x2700`, model `INTEL SSDPED1D480GAH`, serial
+`PHMB833200C5480JGN`, firmware `E201HPS2`. `targets.yaml` registers `tetra-optane-900p` as
+`role: primary-deployment-target` with `allowed_tiers_without_destructive_auth: [read-only, fs-scratch]`
+and `destructive_access_authorized: false`, and enumerates the other four NVMe drives as
+`protected_drives_do_not_touch`. The earlier conclusion that nothing was authorized came from reading
+only the superseded 2026-11-13 record.
+
+**A live probe on 2026-12-08 confirmed the record and corrected it further.** `sudo -n -l` returned
+`(ALL) NOPASSWD: ALL`, matching the receipt. `lsblk`, `lspci -nn`, `smartctl -i`, and `blkid` matched
+the pinned identity byte for byte. Two things the record did not say: the Optane's ext4 filesystem is
+labelled `optane` with partition label **`optane-models`**, and it is **currently unmounted with no
+`/etc/fstab` entry**, so the device is provisioned for models but not wired in.
+
+**The prior chart compared Optane to a rotational USB HDD, which flattered it.** The correct baseline
+is NAND SSD. Measured on Tetra, QD1 4 KiB `O_DIRECT` randread against the raw device, read-only:
+
+| Device | Model | mean | p50 | IOPS | Optane advantage |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `nvme4n1` | Intel Optane 900P 480GB | 8.32 us | 8.03 us | 107,384 | — |
+| `nvme2n1` | Samsung 9100 PRO 1TB (`/`) | 31.03 us | 8.10 us | 31,102 | 3.73x |
+| `nvme1n1` | Samsung 9100 PRO 1TB (`/scratch`) | 52.19 us | 62.72 us | 18,664 | 6.27x |
+| `nvme0n1` | WD_BLACK SN8100 4TB (`/data`) | 78.17 us | 89.60 us | 12,625 | 9.39x |
+| `nvme3n1` | Crucial P310 4TB (`/home`) | 127.14 us | 132.10 us | 7,780 | 15.28x |
+| `sda` | WD Blue SA510 2TB SATA | 179.74 us | 173.06 us | 5,490 | 21.60x |
+
+The honest number is **3.7x to 21.6x depending on which SSD**, not the 277x the HDD comparison implied.
+On B550 the same comparison is Optane P4800X 13.22 us against root NAND `CT4000P3SSD8` 56.85 us, or
+4.30x. `nvme2n1`'s p50 is bimodal at 8.10 us against a 31.03 us mean, so its mean and IOPS are the
+representative figures and the manifest records that caveat.
+
+**Manifest updated to the measured state.** All six Tetra devices moved from
+`identity.status: "unestablished"` / `media_identity.status: "unverified"` to `established` /
+`measured`, with exact `capacity_bytes`, PCI vendor:device IDs, and a numeric QD1 4 KiB discriminator
+from the live probe. The Tetra Optane now carries `placement_enforced: true` and measures in the 3D
+XPoint range at p50 8.03 us, well under the manifest's 35 us bar for that class.
+
+**The policy still carries no Tetra row, by choice rather than by gate.** The gate no longer blocks
+one: an allow row for `tetra-optane-900p-480g` now validates clean. It is absent because
+`destructive_access_authorized` is `false` in `targets.yaml`, so read-only and `fs-scratch` are
+authorized and writing model shards to the drive is not. The row is one decision away, not one probe
+away.
+
+**Non-claims.** The Tetra measurements ran while the host was busy (load average about 26, GPU 2
+holding 76 GB), so they are conservative rather than best-case. Raw-device `fio` was read-only
+`--rw=randread`; nothing was written, mounted, unmounted, or partitioned. The `fs-scratch` tier is
+recorded policy, not something this turn exercised. No verbatim owner-grant sentence exists in local
+records; the authorization trail is the entitlement plus the repo's own gate text, and a literal quote
+would live in Elliot's DMs or on Tetra itself.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "tetra-optane-900p-480g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the Tetra primary deployment target, measured at p50 8.03 us and 107,384 IOPS"
+  }
+}
+```
