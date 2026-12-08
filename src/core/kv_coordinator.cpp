@@ -372,7 +372,7 @@ bool KvTierCoordinator::store_group(int32_t layer, int32_t group, std::string& e
     return true;
 }
 
-bool KvTierCoordinator::load_group(int32_t layer, int32_t group, int32_t slot, std::string& error) {
+KvReadOutcome KvTierCoordinator::load_group(int32_t layer, int32_t group, int32_t slot, std::string& error) {
     const uint64_t bytes = group_bytes();
     KvBlockKey key;
     key.session_id = scope_.session_id;
@@ -397,11 +397,19 @@ bool KvTierCoordinator::load_group(int32_t layer, int32_t group, int32_t slot, s
     ++counters_.l2_reads;
     counters_.l2_read_bytes += bytes;
     if (!store_->get(request, error)) {
+        if (kv_error_is_absent_group(error)) {
+            // An ABSENT group is a cold MISS, not a failure: the group was never published, so there is nothing
+            // to read back and nothing to refuse. It is counted as a cold miss, so a run can tell "the tier had
+            // nothing to give" from "the tier refused". The store's message stays in `error` for the record.
+            ++counters_.l2_cold_misses;
+            return KvReadOutcome::kAbsent;
+        }
+        // A checksum mismatch and an I/O error are REAL failures and stay fatal.
         ++counters_.l2_read_failures;
         if (error.find("checksum") != std::string::npos) ++counters_.checksum_errors;
-        return false;
+        return KvReadOutcome::kFailed;
     }
-    return true;
+    return KvReadOutcome::kReady;
 }
 
 KvBlockKey KvTierCoordinator::operation_key(int32_t layer, int32_t group) const {
@@ -549,27 +557,28 @@ void KvTierCoordinator::worker_loop() {
     }
 }
 
-bool KvTierCoordinator::read(int32_t layer, int32_t group, std::string& error) {
+KvReadOutcome KvTierCoordinator::read_group(int32_t layer, int32_t group, std::string& error) {
     if (store_ == nullptr) {
         error = "kv coordinator: no store is attached";
-        return false;
+        return KvReadOutcome::kFailed;
     }
     if (async_enabled_ && !group_io_ready(layer, group)) {
         error = "kv coordinator: the group still has background I/O in flight";
-        return false;
+        return KvReadOutcome::kFailed;
     }
     const int32_t existing = slot_index(layer, group);
     if (existing >= 0) {
         ++counters_.l1_hits;
         touch(existing);
-        return true;
+        return KvReadOutcome::kReady;
     }
     ++counters_.l1_misses;
     ++counters_.readiness_waits;
 
     const int32_t victim = victim_slot(error);
-    if (victim < 0) return false;
-    if (!load_group(layer, group, victim, error)) return false;
+    if (victim < 0) return KvReadOutcome::kFailed;
+    const KvReadOutcome loaded = load_group(layer, group, victim, error);
+    if (loaded != KvReadOutcome::kReady) return loaded;
 
     KvL1Slot& entry = slots_[(size_t) victim];
     if (entry.group >= 0) ++counters_.l1_evictions;
@@ -578,7 +587,7 @@ bool KvTierCoordinator::read(int32_t layer, int32_t group, std::string& error) {
     entry.epoch = epoch_;
     entry.pins = 0;
     touch(victim);
-    return true;
+    return KvReadOutcome::kReady;
 }
 
 bool KvTierCoordinator::submit_read(KvReadBatch& batch, std::string& error) {
@@ -643,7 +652,11 @@ bool KvTierCoordinator::wait_read(uint64_t operation, int32_t layer, int32_t gro
         std::lock_guard<std::mutex> lock(io_mutex_);
         const auto failed = operations_.find(operation);
         if (failed != operations_.end()) {
-            if (failed->second.kind == AsyncJob::Kind::kRead) ++counters_.l2_read_failures;
+            if (failed->second.kind == AsyncJob::Kind::kRead) {
+                // An absent group is a cold miss, not a refusal, in the background path as well.
+                if (kv_error_is_absent_group(failed->second.error)) ++counters_.l2_cold_misses;
+                else ++counters_.l2_read_failures;
+            }
             clear_slot_locked(failed->second.slot);
             operations_.erase(failed);
         }
@@ -763,7 +776,10 @@ bool KvTierCoordinator::drain_async_completions(std::string& error) {
                 error = record.error;
                 ok = false;
             }
-            if (record.kind == AsyncJob::Kind::kRead) ++counters_.l2_read_failures;
+            if (record.kind == AsyncJob::Kind::kRead) {
+                if (kv_error_is_absent_group(record.error)) ++counters_.l2_cold_misses;
+                else ++counters_.l2_read_failures;
+            }
             if (record.kind == AsyncJob::Kind::kRead) {
                 clear_slot_locked(record.slot);
                 ++it;

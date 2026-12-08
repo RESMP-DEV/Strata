@@ -642,3 +642,224 @@ tier needs a context larger than the resident window, or the layer is fully in
 VRAM and there is no host copy to publish. The receipt, the counters and the
 non-claims are in
 [the cold-tier evidence](../evidence/b550-optane-cold-kv-2026-10-20.json).
+
+## 2026-12-08: L2 policy, identity, and restore path (design, not yet built)
+
+Recorded while the B550 GPUs were busy with RCO layer-wise streaming, so this
+section is architecture only: no engine build, no benchmark, no service change.
+It names the owned paths and the acceptance command for each piece so the work
+can start without the live system.
+
+### Gap 1: block identity is per-process
+
+`KvFileStore::Identity` carries `session_id`, and `session_id` is generated
+randomly per process (`src/core/kv_tier_session.cpp`). A second process
+therefore shares nothing with the first and truncates the store instead of
+reusing it.
+
+Owned path: `src/core/kv_tier_session.cpp`, `include/strata/core/kv_tier_session.hpp`.
+Change: derive `session_id` from a stable tuple rather than a per-process random:
+`sha256(model_id, geometry_id, format_id, kv_format, max_context, system_prompt_hash)`.
+The tuple is already available where `Identity` is built, so this is a hash
+change and not new state.
+
+Acceptance: start two engines against one `--kv-tier` directory, run the same
+prompt through both, and assert the second reports a non-zero reused-group count
+and does not shrink the store. Today the second process truncates it.
+
+### Gap 2: admission and eviction are unspecified at group granularity
+
+The coordinator owns L1 admission and eviction above the device page granularity,
+but the policy is not written down and there is no measured hit-rate curve.
+
+Owned path: `src/core/kv_tier_hooks.cpp`, `src/core/kv_tier_session.cpp`.
+Change: an exact LRU over groups keyed by `(layer, block_range, format_epoch)`,
+with the clock advanced on read and on write, and eviction by lowest last-use
+under a byte watermark. This is the same shape as the MFlashKV planner, applied
+to Strata's existing group rather than a new subsystem.
+
+Acceptance: replay a fixed 200-session trace twice against a store capped below
+the working set and report hit rate, bytes moved, and resumed time to first
+token. The curve, not a single point, is the deliverable.
+
+### Gap 3: no read-ahead
+
+Cold reads are issued at the moment the attention layer names the block, so the
+latency is fully exposed.
+
+Owned path: `src/core/kv_tier_hooks.cpp` (read batch construction).
+Change: issue the next N groups in block order as soon as a group is admitted,
+bounded by a byte budget, and cancel the batch if the layer does not reach them.
+N and the byte budget are the two knobs to measure, not to guess.
+
+Acceptance: at a fixed hit rate, compare resumed time to first token with
+read-ahead off versus on, and report the distribution rather than the median
+alone, since the tail is what a resumed session feels.
+
+### Gap 4: restore is start-order dependent
+
+`serve/server.py` is not wired for per-request restore, so a long-lived replica
+restores before its first request only, and a restart reorders the semantics.
+
+Owned path: `serve/server.py`, `serve/replicas.py`, `serve/runconfig.py`.
+Change: restore on request admission when the request carries a session key,
+using the existing `SAVE`/`RESTORE` handshake, and leave the start-order path as
+the fallback for a cold replica.
+
+Acceptance: two consecutive requests with the same session key against one
+replica must both restore, and the second must report reused groups.
+
+### Gap 5: device identity is path-keyed
+
+The 2026-10-23 PLE stream receipt records the fast device as `nvme1n1`; it is
+`nvme0n1` now, because enumeration is not stable across reboots.
+
+Owned path: any script or config that names the fast device by `nvmeXn1`.
+Change: resolve by model and serial (`ET000750KWJTF`, `PHKS826300DP750BGN`) and
+assert exactly one match.
+
+Acceptance: `lsblk -o NAME,MODEL,SERIAL` resolves to one device on two
+consecutive boots.
+
+### Precondition: the filesystem
+
+`/mnt/optane` is exFAT, which blocks the `O_DIRECT` and POSIX locking the block
+store needs. Nothing in gaps 1 through 4 can be measured honestly until the L2
+directory sits on a filesystem that supports both. Reformatting is destructive
+and holds live work, so it is a deliberate decision, not a side effect of this
+design.
+
+### Order of work
+
+Gap 5 is independent and safe. Gaps 1 and 4 are code-only and testable without
+the GPUs. Gaps 2 and 3 need the L2 directory and therefore wait on the
+filesystem decision. Nothing here requires the RCO streaming work to finish
+except the measurement runs themselves.
+
+## 2026-12-08: the L2 read contract, the session identity, and the store that stayed empty
+
+Measured on B550 lane A (GPU 0, RTX 3090 Ti) with Qwen4-35B-A3B Q4_K_M,
+`--max-context 1048576` and `--kv q4_0`. This section records what the serving path needed
+before the cold tier could answer a request at all, and it separates the two mechanisms that
+appear in the same run: the L2 store on the fast device, and the prefill/decode handoff.
+
+### The read outcome contract was already right; the hook did not honor it
+
+The coordinator's read has three outcomes, not two: a group is ready, a group is absent, or a
+read failed. The distinction is decided in exactly one place,
+`kv_error_is_absent_group` (`include/strata/core/kv_coordinator.hpp:178-181`), because the
+store ABI reports a failure with a message and nothing else. A group that was never written,
+that was invalidated, or that belongs to an older epoch is absent: there is nothing to read
+back, so the read did not fail. A checksum mismatch and an I/O error are real failures and
+stay fatal.
+
+`KvTierCoordinator::load_group` already implemented that contract
+(`src/core/kv_coordinator.cpp:400-412`): an absent group returns `KvReadOutcome::kAbsent` and
+increments `l2_cold_misses` (`include/strata/core/kv_coordinator.hpp:199`), a counter that
+exists so a run can tell "the tier had nothing to give" from "the tier refused". The tier's
+report line prints it (`src/core/kv_tier_session.cpp:172-184`).
+
+The serving hook was the broken part. `kv_tier_resolve` called the boolean read and treated
+any failure as fatal, so an absent group failed the whole window. The hook now calls
+`read_group` and treats `kAbsent` as a cold miss: the error is cleared, nothing is scattered,
+and the window continues on the engine's own pinned host copy
+(`src/core/kv_tier_hooks.cpp:234-246`). The reason the group is absent in a normal run is
+structural rather than exceptional: the
+prompt path writes K/V outside the tier hooks, so the first decode resolve names a group the
+store never saw. Refusing that read failed the request for a group that was never there. The
+observed symptom was HTTP 400 with the store's own message,
+`kv file store: the group is absent` (`src/core/kv_file_store.cpp:308`).
+
+### Session identity is a hash of the stable tuple
+
+`KvFileStore::Identity` carries `session_id`, and the session id is part of the store's
+identity, so a random id per process makes every process a different session: the store
+truncates and rewrites itself because its identity does not match, and a second process
+cannot read the groups the first one published. This was recorded as gap 1 on 2026-12-08; it
+is now closed. The id is an FNV-1a hash over the session's stable tuple, the store path, the
+model's K/V geometry and the K/V format (`include/strata/core/kv_coordinator.hpp:56-88`; the
+caller at `src/program/generate.cpp:5254-5269`). `std::hash` is not used because the C++
+standard does not require it to be stable across processes or implementations. The id is never
+zero, because zero is the "no session" identity.
+
+### The VRAM reserve is a host-side budget the tier does not control
+
+The tier does not own the card's headroom. `--vram-reserve-mib` defaults to 700
+(`src/program/generate.cpp:650`), and when it is not stated the auto-sizing path lowers it
+until `--expert-cache auto` fits, down to 300 MiB (`src/program/generate.cpp:6090`,
+`6093-6107`). The headroom a streamed layer frees then goes to expert slots, and the run
+ends with far less free VRAM than the default reserve names. On lane A the default reserve
+ended with 401 MiB free with the tier on and 404 MiB free with the tier off, so the reserve
+fix applies to the tier-off path as well.
+
+Arithmetic over the measured rows: an explicit reserve moves the free-VRAM figure about one
+for one. 896 - 700 = 196 MiB of extra reserve bought 599 - 401 = 198 MiB of free VRAM at
+load; 832 - 700 = 132 MiB bought 533 - 401 = 132 MiB. The gap between the load figure and
+the post-request figure is that request's own transient use, 599 - 522 = 77 MiB at the 896
+MiB reserve.
+
+`scripts/check_kv_tier_config.py` is the preflight that turns this into a rule before the
+engine starts. It exits 0 when every rule holds and 1 with one
+`FAIL kv-tier-config: <path>:<rule> <message>` line per violation. R1 requires
+`--kv-resident` of at least 20480 cells with the tier on, because the tier publishes a layer's
+host copy and only a streamed layer has one. R2 requires an explicit `--vram-reserve-mib` of
+at least 512 MiB, because an unstated reserve is the shrink path above. R3 requires the tier
+path to be an absolute dedicated subdirectory with no `..` and no mount root. R4 requires
+`--kv-tier-l1` of at least 1 when present. R5 refuses `--batch` above 0 and a layer split,
+which the engine already refuses for the tier (`src/program/generate.cpp:3010-3014`). R6
+refuses a duplicated engine flag, because the engine keeps the last value.
+
+### The lane A measurement
+
+| Run | `--vram-reserve-mib` | `--kv-tier` | Free VRAM (MiB) | Request | Result |
+| --- | ---: | --- | ---: | --- | --- |
+| before | 700 (default, unstated) | on | 401 | short | HTTP 400, `kv file store: the group is absent` |
+| before | 700 (default, unstated) | on | 401 | longer | HTTP 503, the engine exited |
+| before | 700 (default, unstated) | off | 404 | not run | the reserve fix applies with the tier off too |
+| after | 896 | on | 599 at load, 522 after the worst request | 2052 tokens | HTTP 200 in 2.94 s |
+| after | 896 | on | as above | 20052 tokens | HTTP 200 in 9.58 s |
+| after | 896 | on | as above | repeat of the 20052-token request | 20047 of 20052 tokens reused in 0.36 s, no warning |
+| after | 832 | on | 455 to 533 after the requests | the same requests | the engine warned |
+
+The record carries HTTP statuses rather than shell exit codes; the remote commands' exit
+codes were not captured. The 401 MiB figure is the free memory that run ended with, and the
+record does not distinguish whether it was read at load or after a request.
+
+### The store stayed empty, and the repeat is the server's prompt cache
+
+The L2 store ended with 10 files of 156 B each: headers, no payload. The resident window
+holds 32K tokens and the longest request was 20052 tokens, so nothing was ever evicted out
+of the window and nothing was ever published to the store. The tier did not engage on this
+lane, and the 0.36 s repeat is therefore not a tier result.
+
+The repeat is the server's prompt cache: the response's
+`prompt_tokens_details.cached_tokens` reports 20047 of 20052, and the engine's prompt line
+reports `20047 reused + 5 read in 41 ms`. The **warm prefill handoff**,
+`--role prefill|decode`, is a separate mechanism that this lane test did not exercise. Its
+acceptance receipt is `build/reports/disagg-acceptance/receipt.json` on B550, passed on
+2026-12-05: 66321276 bytes restored, restore 82.1 ms, 19 of 19 prompt tokens reused, and
+time to first token 56.3 ms against a 736.4 ms control. The tier is a device-level store of
+K/V that the resident window dropped; the handoff is a process-level prefill-to-decode
+handoff. They are separate mechanisms with separate evidence.
+
+The measured tier-on against tier-off A/B on the same lane is in the operating doc
+(`OPTANE_KV_TIER.md`, "The same lane with the tier off"). The short version: with the L2
+store empty, `--kv-resident 32768` still made the 3052-token cold prefill 1093.4 against
+720.8 tok/s and the warm decode 117.8 against 99.0 tok/s, because the K/V allocation moved
+to host RAM and the expert cache grew. That is the residency split, not the cold tier.
+
+### Non-claims
+
+- No tier hit rate and no tier-resumed time to first token. The store never held a group, so
+  the L2 path has not been measured under a real cold read on this lane; the 56.3 ms time to
+  first token is the handoff's.
+- No lane B change. Nothing here was run, changed, or measured on lane B.
+- The role split is uncommitted on B550, so the handoff is cited by its acceptance receipt
+  and not by a revision.
+- The warning at the 832 MiB reserve is not attributed to a specific message: the engine's
+  own LOW branch needs under 256 MiB free (the 256 MiB threshold at
+  `src/program/generate.cpp:10798`, the LOW message at
+  `src/program/generate.cpp:10814-10816`).
+- The 503 and the engine exit are not attributed to one mechanism. The record shows a longer
+  request failing on a run with 401 MiB free and the engine exiting; it does not separate the
+  absent-group refusal from the exhausted headroom.

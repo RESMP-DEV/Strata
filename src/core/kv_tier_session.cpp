@@ -125,6 +125,7 @@ KvTierCounters KvTierSession::counters() {
         total.l1_evictions += c.l1_evictions;
         total.l2_reads += c.l2_reads;
         total.l2_read_failures += c.l2_read_failures;
+        total.l2_cold_misses += c.l2_cold_misses;
         total.l2_write_bytes += c.l2_write_bytes;
         total.l2_read_bytes += c.l2_read_bytes;
         total.l3_reads += c.l3_reads;
@@ -171,13 +172,15 @@ void KvTierSession::report(const char* tag) {
     const KvReadBatchStats batches = kv_tier_batch_stats();
     std::fprintf(stderr,
                  "strata kv tier (%s): l1_hits=%llu l1_misses=%llu l1_evictions=%llu l2_reads=%llu "
-                 "l2_read_failures=%llu l2_read_bytes=%llu l2_write_bytes=%llu published_groups=%llu "
+                 "l2_read_failures=%llu l2_cold_misses=%llu l2_read_bytes=%llu l2_write_bytes=%llu "
+                 "published_groups=%llu "
                 "checksum_errors=%llu readiness_waits=%llu engine_host_restores=%llu | graph_split: selection=%llu readiness=%llu "
                  "resolve=%llu windows=%llu violations=%llu | batches: batches=%llu groups=%llu requested=%llu "
                  "foreground=%llu\n",
                  tag ? tag : "report", (unsigned long long) c.l1_hits, (unsigned long long) c.l1_misses,
                  (unsigned long long) c.l1_evictions, (unsigned long long) c.l2_reads,
-                 (unsigned long long) c.l2_read_failures, (unsigned long long) c.l2_read_bytes,
+                 (unsigned long long) c.l2_read_failures, (unsigned long long) c.l2_cold_misses,
+                 (unsigned long long) c.l2_read_bytes,
                  (unsigned long long) c.l2_write_bytes, (unsigned long long) c.published_groups,
                  (unsigned long long) c.checksum_errors, (unsigned long long) c.readiness_waits,
                 (unsigned long long) c.engine_host_restores,

@@ -5254,9 +5254,16 @@ int main(int argc, char** argv) {
                 strata::core::kv_tier_geometry(qst, g);
             strata::core::KvTierSessionConfig tier_config;
             tier_config.store_path = o.kv_tier;
-            std::random_device rd;
-            tier_config.session_id = ((uint64_t) rd() << 32) | (uint64_t) rd();
-            if (tier_config.session_id == 0) tier_config.session_id = 1;
+            // The session's identity is a function of its STABLE tuple, not of a random draw. The session id is
+            // part of the store's identity, so a random id made every process a different session: the file
+            // store truncated and rewrote itself because its identity did not match, and a second process could
+            // not read the groups the first one published. The tuple is the store path, the model's K/V
+            // geometry, and the K/V format, so two processes that open the same store with the same geometry
+            // agree on the id and the store survives a restart. The id is never zero: zero is the "no session"
+            // identity, and a store must never be shared with a session that does not exist.
+            tier_config.session_id = strata::core::kv_tier_session_id(o.kv_tier, g.n_head_kv, g.head_dim, g.n_head,
+                                                                     o.max_context,
+                                                                     (int64_t) strata::core::qsa_kv_format(qst));
             // The store's layer identity is the QSA layer INDEX, the same index the serving path passes to the
             // hooks (the QSA ordinal of a layer within the model's QSA layers), so the two agree.
             tier_config.layer = 0;

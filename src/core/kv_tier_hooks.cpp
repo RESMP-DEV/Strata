@@ -232,7 +232,18 @@ bool kv_tier_resolve(int32_t layer, const QsaState& st, const ModelGeometry& g, 
     ++g_batch_stats.foreground;
 
     for (const KvReadItem& item : batch.items()) {
-        if (!coordinator->read(layer, item.group, error)) return false;
+        const KvReadOutcome outcome = coordinator->read_group(layer, item.group, error);
+        if (outcome == KvReadOutcome::kFailed) return false;
+        if (outcome == KvReadOutcome::kAbsent) {
+            // A COLD MISS, not a failure: the group is not in the store because nothing ever published it. The
+            // prompt path writes K/V outside the tier hooks, so the first decode resolve names a group the
+            // store never saw, while the engine's own pinned host copy already holds those cells. Scattering
+            // nothing and continuing leaves that copy in place, which is where the attention reads from;
+            // refusing the read would fail the whole window over a group that was never there. The cold-miss
+            // counter is the record that the tier had nothing to give.
+            error.clear();
+            continue;
+        }
         std::vector<uint8_t> block_bytes;
         block_bytes.resize((size_t) geometry.block_bytes);
         const int64_t first_block = (int64_t) item.group * coordinator->blocks_per_group();

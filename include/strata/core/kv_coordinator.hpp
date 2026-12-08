@@ -53,6 +53,40 @@ struct KvCoordinatorScope {
     }
 };
 
+/// The stable identity of a cold-tier session.
+///
+/// The session id is part of the store's identity, so it decides WHICH groups a store holds: a store of another
+/// session id is a different set of bytes, and the file store truncates and rewrites itself when the identity
+/// does not match. A random id therefore makes every process destroy the previous one's groups, and leaves a
+/// second process unable to read what the first one published.
+///
+/// The id is a hash of the session's STABLE tuple: the store path, the model's K/V geometry, and the K/V
+/// format. Two processes that open the same store with the same geometry then agree on the id, and the store
+/// survives a restart.
+///
+/// The hash is FNV-1a over the tuple's bytes and NOT `std::hash`: the C++ standard does not require `std::hash`
+/// to be stable across processes or implementations, and an id that moved between runs would defeat the whole
+/// point. The result is never zero, because zero is the "no session" identity.
+inline uint64_t kv_tier_session_id(const std::string& store_path, int64_t n_head_kv, int64_t head_dim, int64_t n_head,
+                                    int64_t max_context, int64_t kv_format) {
+    uint64_t hash = 14695981039346656037ull;   // the FNV-1a 64-bit offset basis
+    const auto mix = [&hash](uint8_t byte) {
+        hash ^= byte;
+        hash *= 1099511628211ull;              // the FNV-1a 64-bit prime
+    };
+    for (char c : store_path) mix((uint8_t) c);
+    // The path's LENGTH is mixed as well, so a path can never run into the tuple's bytes.
+    const uint64_t path_bytes = (uint64_t) store_path.size();
+    for (int i = 0; i < 8; ++i) mix((uint8_t) (path_bytes >> (8 * i)));
+    const int64_t tuple[5] = {n_head_kv, head_dim, n_head, max_context, kv_format};
+    for (const int64_t value : tuple) {
+        // The bytes are written little-endian, so the id does not depend on the host's byte order.
+        const uint64_t bits = (uint64_t) value;
+        for (int i = 0; i < 8; ++i) mix((uint8_t) (bits >> (8 * i)));
+    }
+    return hash == 0 ? 1ull : hash;
+}
+
 /// The number of blocks in one immutable group. A group is the unit of a store transfer: it is written whole and
 /// its valid marker is committed only after the entire payload.
 inline constexpr int32_t kKvGroupBlocks = 32;
@@ -135,6 +169,17 @@ public:
     virtual bool invalidate(const KvBlockKey& key, std::string& error) = 0;
 };
 
+/// Is this store error an ABSENT group?
+///
+/// A group that was never written, that was invalidated, or that belongs to an older epoch is ABSENT: there is
+/// nothing to read back, so the read did not fail. A checksum mismatch and an I/O error are REAL failures and
+/// stay fatal. The store ABI reports a failure with a message and nothing else, so the message is what says
+/// which one it was: this helper is the ONE place that decides, so no caller matches the text itself.
+inline bool kv_error_is_absent_group(const std::string& error) {
+    return error.find("the group is absent") != std::string::npos ||
+           error.find("the object is absent") != std::string::npos;
+}
+
 /// Where a block's bytes live right now.
 enum class KvTier : int {
     kNone = 0,   ///< nowhere: it must be read before use
@@ -150,7 +195,8 @@ struct KvTierCounters {
     uint64_t l1_misses = 0;
     uint64_t l1_evictions = 0;
     uint64_t l2_reads = 0;         ///< cold reads ISSUED to the store, successful or not
-    uint64_t l2_read_failures = 0; ///< cold reads the store refused
+    uint64_t l2_read_failures = 0; ///< cold reads the store REFUSED: a checksum mismatch, an I/O error
+    uint64_t l2_cold_misses = 0;   ///< cold reads that found the group ABSENT: nothing was published, nothing failed
     uint64_t l2_write_bytes = 0;
     uint64_t l2_read_bytes = 0;
     uint64_t l3_reads = 0;
@@ -162,6 +208,13 @@ struct KvTierCounters {
     uint64_t async_reads_submitted = 0;
     uint64_t async_writes_submitted = 0;
     uint64_t async_cancellations = 0;
+};
+
+/// The outcome of a cold read of one group.
+enum class KvReadOutcome : int {
+    kReady = 0,   ///< the group is in L1 and its bytes can be read
+    kAbsent = 1,  ///< the group is not in the store: a cold MISS, not a failure
+    kFailed = 2,  ///< a real failure: a checksum mismatch, an I/O error, or a refused request
 };
 
 /// The explicit lifecycle of one background store operation. The store ABI has no hard cancel, so a running
@@ -260,7 +313,17 @@ public:
 
     /// Make a group readable in L1, reading it from the store when it is not there. The call returns only when the
     /// group is ready, so the resolver never waits on a missing slot.
-    bool read(int32_t layer, int32_t group, std::string& error);
+    ///
+    /// An ABSENT group is a cold MISS, not a failure: the group was never published (the prompt path writes K/V
+    /// outside the tier hooks), so there is nothing to read back and nothing to refuse. The outcome says which
+    /// it was, so the caller can keep the engine's own copy instead of failing the whole window.
+    KvReadOutcome read_group(int32_t layer, int32_t group, std::string& error);
+
+    /// The same read as a plain success flag. An absent group is NOT a success: the group is not ready, and a
+    /// caller that only wants to know "is it there" still sees the miss.
+    bool read(int32_t layer, int32_t group, std::string& error) {
+        return read_group(layer, group, error) == KvReadOutcome::kReady;
+    }
 
     /// Submit the missing groups in a foreground batch. A duplicate group maps to one operation and no second
     /// store read. Every missing group owns a reserved L1 slot until its completion is consumed.
@@ -319,7 +382,7 @@ private:
     int32_t slot_index(int32_t layer, int32_t group) const;
     int32_t find_group(int32_t layer, int32_t group) const;
     int32_t victim_slot(std::string& error) const;
-    bool load_group(int32_t layer, int32_t group, int32_t slot, std::string& error);
+    KvReadOutcome load_group(int32_t layer, int32_t group, int32_t slot, std::string& error);
     bool store_group(int32_t layer, int32_t group, std::string& error);
     bool submit_group(int32_t layer, int32_t group, std::string& error);
     void worker_loop();
