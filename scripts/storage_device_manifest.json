@@ -352,7 +352,7 @@
           "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
           "ssh tetra live probe 2026-12-08: lsblk -b, findmnt, lspci -nn, smartctl -i, fio QD1 4K O_DIRECT randread"
         ],
-        "note": "Registered in rdma-flash/inventory/targets.yaml as the primary deployment target with read-only and fs-scratch tiers allowed and destructive_access_authorized false. Measured 2026-12-08: p50 8.03 us, mean 8.32 us, 107,384 IOPS at QD1 4K."
+        "note": "Registered in rdma-flash/inventory/targets.yaml as the primary deployment target. Operator granted blanket capability for this drive on 2026-12-08, superseding destructive_access_authorized false. Mounted at /mnt/optane via fstab UUID=a98732ed-8dd4-42aa-9479-7d9e437476c8 with noatime,nofail on 2026-12-08; holds 130 GiB of prior work (q38-kvcache 32 GiB, rh-lean 99 GiB) alongside a new kearm-bench scratch dir."
       },
       "media_identity": {
         "status": "measured",
@@ -361,7 +361,18 @@
           "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --runtime=12-15s --time_based (raw device, read-only)",
           "qd1_4k_randread_p50_us": 8.03,
           "qd1_4k_randread_mean_us": 8.32,
-          "qd1_4k_randread_iops": 107384
+          "qd1_4k_randread_iops": 107384,
+          "filesystem_benchmark": {
+            "probe": "fio on /mnt/optane/kearm-bench, 256M scratch file, direct=1, libaio, 15s time_based",
+            "qd1_4k_randread_p50_us": 8.26,
+            "qd1_4k_randread_mean_us": 8.54,
+            "qd1_4k_randread_iops": 103515,
+            "qd1_4k_randwrite_p50_us": 9.02,
+            "qd1_4k_randwrite_mean_us": 9.41,
+            "qd1_4k_randwrite_iops": 94092,
+            "qd16_4k_randread_iops": 529583,
+            "qd16_mix_randrw_read_iops": 252563
+          }
         },
         "evidence": [
           "rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md",
@@ -420,8 +431,8 @@
     "tetra": {
       "authority": "registered-measured",
       "source": "rdma-flash/inventory/targets.yaml#tetra-optane-900p",
-      "note": "Guest-owned. kearm holds (ALL) NOPASSWD: ALL sudo per the 2026-12-07 rdma-flash probe receipt, superseding the 2026-11-13 non-sudo record. Devices measured by live probe 2026-12-08. Destructive access remains unauthorized.",
-      "activation_gate": "destructive_access_authorized false in rdma-flash; read-only and fs-scratch tiers only"
+      "note": "Guest-owned. kearm holds (ALL) NOPASSWD: ALL sudo per the 2026-12-07 rdma-flash receipt, and the operator granted blanket capability for the Tetra Optane on 2026-12-08. Devices measured by live probe 2026-12-08.",
+      "activation_gate": "blanket capability granted by the operator 2026-12-08; supersedes destructive_access_authorized false"
     }
   },
   "default_host": "b550"

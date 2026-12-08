@@ -1,6 +1,6 @@
 {
   "schema": "strata-artifact-placement-policy-v1",
-  "note": "Which artifact classes may live on which guarded device. A class absent from an enforced device's allow list may not be placed there. b550-hdd-24tb is rotational (cold bulk only: media, cold-archive, logs). b550-p4800x-750g is fast 3D XPoint (latency-sensitive paths only: serving-model, inference-cache, training-scratch, logs; no cold bulk). Tetra devices carry no policy row until owner-authorized probes establish their identity and media class.",
+  "note": "Which artifact classes may live on which guarded device. A class absent from an enforced device's allow list may not be placed there. b550-hdd-24tb is rotational (cold bulk only: media, cold-archive, logs). b550-p4800x-750g and tetra-optane-900p-480g are fast 3D XPoint (latency-sensitive paths only: serving-model, inference-cache, training-scratch, logs; no cold bulk). The Tetra Optane row exists because the operator granted blanket capability for that drive on 2026-12-08, superseding the earlier destructive_access_authorized false gate in rdma-flash; the other five Tetra drives remain unenforced.",
   "allow": {
     "b550-hdd-24tb": [
       "media",
@@ -8,6 +8,12 @@
       "logs"
     ],
     "b550-p4800x-750g": [
+      "serving-model",
+      "inference-cache",
+      "training-scratch",
+      "logs"
+    ],
+    "tetra-optane-900p-480g": [
       "serving-model",
       "inference-cache",
       "training-scratch",

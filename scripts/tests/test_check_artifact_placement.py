@@ -386,19 +386,40 @@ class TestTetra(unittest.TestCase):
                 ssd["qd1_4k_randread_mean_us"], optane["qd1_4k_randread_mean_us"], key
             )
 
-    def test_the_policy_still_has_no_tetra_row(self):
-        # The gate no longer blocks a Tetra row; its absence is a deliberate choice, because
-        # rdma-flash records destructive_access_authorized false for this drive.
+    def test_the_tetra_optane_row_exists_and_matches_its_role(self):
+        # The operator granted blanket capability for this drive on 2026-12-08, so it carries
+        # the same latency-sensitive allow list as the B550 Optane.
+        allow = ap.policy()["allow"]
+        self.assertEqual(
+            sorted(allow["tetra-optane-900p-480g"]),
+            ["inference-cache", "logs", "serving-model", "training-scratch"],
+        )
+
+    def test_the_other_tetra_drives_still_have_no_row(self):
         allow = ap.policy()["allow"]
         for key in self.TETRA_DEVICES:
+            if key == "tetra-optane-900p-480g":
+                continue
             self.assertNotIn(key, allow)
 
-    def test_a_tetra_row_is_no_longer_blocked_by_the_gate(self):
+    def test_a_tetra_row_validates_clean(self):
         doc = {
             "schema": ap.POLICY_SCHEMA,
             "allow": {"tetra-optane-900p-480g": ["serving-model"]},
         }
         self.assertEqual(ap.policy_errors(doc), [])
+
+    def test_cold_bulk_on_the_tetra_optane_is_refused(self):
+        with tempfile.TemporaryDirectory() as raw:
+            p = Path(raw) / "evidence" / "tetra_bulk.json"
+            p.parent.mkdir(parents=True)
+            p.write_text(
+                json.dumps({"archive": "/mnt/optane/archives/old-model"}), encoding="utf-8"
+            )
+            violations = cap._undeclared(p, p.read_text(encoding="utf-8"), host="tetra")
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0].code, "P1")
+            self.assertIn("tetra-optane-900p-480g", violations[0].detail)
 
 
 class TestOptaneManagement(unittest.TestCase):
