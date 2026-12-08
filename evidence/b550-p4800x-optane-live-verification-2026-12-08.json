@@ -1,0 +1,155 @@
+{
+  "schema": "strata-evidence-v1",
+  "recorded_at": "2026-12-08T07:55:00Z",
+  "title": "Live B550 verification of ET000750KWJTF as Intel Optane DC P4800X (3D XPoint, PCI 8086:2701) via PCI ID and QD1 4 KiB fio discriminator",
+  "supersedes": [
+    "evidence/b550-p4800x-device-identity-2026-10-20.json",
+    "evidence/qwen4-35b-storage-device-attribution-2026-12-08.json#no_true_optane"
+  ],
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread --size=256M --runtime=5",
+    "role": "live media-class discriminator separating 3D XPoint from NAND flash on B550"
+  },
+  "host": {
+    "ssh_alias": "b550-zt",
+    "hostname": "b550",
+    "kernel": "7.0.0-44-generic"
+  },
+  "primary_silicon_identity": {
+    "device_node_observed": "/dev/nvme0n1",
+    "partition_mounted": "/dev/nvme0n1p2 on /mnt/optane (xfs, rw,noatime)",
+    "pci_bdf": "0000:05:00.0",
+    "lspci_line": "05:00.0 Non-Volatile memory controller [0108]: Intel Corporation NVMe Datacenter SSD [Optane] [8086:2701] (prog-if 02 [NVM Express])",
+    "lspci_subsystem": "Subsystem: Hewlett Packard Enterprise Device [1590:025c]",
+    "sysfs": {
+      "model": "ET000750KWJTF",
+      "serial": "PHKS826300DP750BGN",
+      "firmware_rev": "4ICSHPK3",
+      "vendor": "0x8086",
+      "device": "0x2701",
+      "subsystem_vendor": "0x1590",
+      "subsystem_device": "0x025c"
+    },
+    "smartctl_x_highlights": {
+      "capacity_bytes": 750156374016,
+      "ieee_oui": "0x5cd2e4",
+      "power_states": "single state St 0 at 18.00W (no APST sleep states)",
+      "overall_health": "PASSED",
+      "percentage_used": 1,
+      "available_spare": "100%",
+      "data_units_read": "2,020,797,937 [1.03 PB]",
+      "data_units_written": "2,932,865,737 [1.50 PB]",
+      "power_on_hours": 52336,
+      "media_and_data_integrity_errors": 0,
+      "error_information_log_entries": 0
+    }
+  },
+  "control_nand_identity": {
+    "device_node_observed": "/dev/nvme1n1",
+    "partition_mounted": "/dev/nvme1n1p2 on / (ext4, rw,relatime)",
+    "pci_bdf": "0000:01:00.0",
+    "sysfs": {
+      "model": "CT4000P3PSSD8",
+      "serial": "2429E8BBB72E",
+      "firmware_rev": "P9CR40D",
+      "vendor": "0xc0a9",
+      "device": "0x5421",
+      "subsystem_vendor": "0xc0a9",
+      "subsystem_device": "0x5021"
+    }
+  },
+  "empirical_discriminator_fio": {
+    "parameters": "256 MiB temporary scratch file (removed immediately after run), bs=4k, direct=1, ioengine=libaio, runtime=5s, time_based",
+    "b550_p4800x_750g_nvme0": {
+      "qd1_4k_randread": {
+        "iops": 59363.3,
+        "mean_us": 13.22,
+        "p50_us": 12.99,
+        "p99_us": 18.56,
+        "p99_9_us": 40.70,
+        "p99_99_us": 44.29
+      },
+      "qd1_4k_randwrite": {
+        "iops": 53208.2,
+        "mean_us": 14.80,
+        "p50_us": 14.40,
+        "p99_us": 22.40,
+        "p99_9_us": 43.78,
+        "p99_99_us": 47.36
+      },
+      "qd16_4k_randrw_70_30": {
+        "read_iops": 113647.1,
+        "read_mean_us": 93.32,
+        "read_p50_us": 92.67,
+        "read_p99_us": 104.96,
+        "read_p99_9_us": 119.30,
+        "read_p99_99_us": 150.53,
+        "write_iops": 48809.6,
+        "write_mean_us": 93.30,
+        "write_p50_us": 92.67,
+        "write_p99_us": 104.96,
+        "write_p99_9_us": 119.30,
+        "write_p99_99_us": 148.48
+      }
+    },
+    "b550_root_nvme_4tb_nvme1": {
+      "qd1_4k_randread": {
+        "iops": 16462.9,
+        "mean_us": 56.85,
+        "p50_us": 56.58,
+        "p99_us": 59.65,
+        "p99_9_us": 63.74,
+        "p99_99_us": 667.65
+      },
+      "qd1_4k_randwrite": {
+        "iops": 84767.6,
+        "mean_us": 7.83,
+        "p50_us": 7.71,
+        "p99_us": 9.41,
+        "p99_9_us": 14.78,
+        "p99_99_us": 34.05,
+        "note": "Buffered by volatile write-back cache (no fdatasync); contrast with QD16 mixed 70/30 read tail."
+      },
+      "qd16_4k_randrw_70_30": {
+        "read_iops": 117662.1,
+        "read_mean_us": 109.30,
+        "read_p50_us": 101.89,
+        "read_p99_us": 246.78,
+        "read_p99_9_us": 354.30,
+        "read_p99_99_us": 2211.84,
+        "write_iops": 50553.5,
+        "write_mean_us": 46.20,
+        "write_p50_us": 46.85,
+        "write_p99_us": 73.22,
+        "write_p99_9_us": 84.48,
+        "write_p99_99_us": 1990.66
+      }
+    },
+    "split_verdict": "ET000750KWJTF measures 12.99 us p50 QD1 4 KiB direct random read (4.35x faster than the CPU-direct NAND control at 56.58 us) and completely symmetric 93.32/93.30 us mixed 70/30 read/write latency with 150.53 us p99.99 vs 2211.84 us on NAND (14.7x lower tail). Combined with PCI device ID 8086:2701 (Intel Optane DC P4800X controller), single 18.00W power state, write-through cache, and 1% wear after 1.50 PB written, this confirms 3D XPoint Optane media."
+  },
+  "root_cause_of_prior_falsehood": {
+    "origin_date": "2026-10-20",
+    "origin_commit": "1f77eaa6508f9d51bf418e2e03eb113a235b54cf",
+    "origin_rollout": "/Users/kearm/.codex/sessions/2026/10/20/rollout-2026-10-20T07-17-46-01a159ac-e99f-71a2-b659-2a2b9e9d1f0d.jsonl:6438-6535",
+    "mechanism": "nvme id-ctrl failed (nvme not installed), smartctl -x printed no media field, and the agent never ran lspci -nn or a QD1 4 KiB fio discriminator. It fetched one noisy third-party reseller listing (servertechcentral.com) that auto-filled 'Triple-Level Cell' and '10 DWPD', recorded it as 'two independent reseller listings', and asserted 'not 3D XPoint'. On 2026-12-08, a second agent without B550 socket access laundered that stale JSON into a 'verified' receipt and codified D5 banning 'Optane' and '3D XPoint'."
+  },
+  "commands": [
+    {
+      "command": "ssh -o ConnectTimeout=10 b550-zt 'lspci -nn -v -d 8086: | grep -A 15 -i nvme; ... /sys/class/nvme/nvme*'",
+      "exit_code": 0
+    },
+    {
+      "command": "ssh -o ConnectTimeout=10 b550-zt 'sudo -n smartctl -x /dev/nvme0n1; fio 256M 4k direct randread/randwrite/randrw on /mnt/optane and /'",
+      "exit_code": 0,
+      "note": "fio completed all six runs and wrote JSON outputs; parsing ran in the immediately following ssh python3 call (exit 0)."
+    }
+  ],
+  "non_claims": [
+    "This probe verifies the hardware media class of b550-p4800x-750g (3D XPoint) and distinguishes b550-root-nvme-4tb as NAND flash; it did not run an SLC-cache-exhaustion test to empirically separate TLC from QLC on CT4000P3PSSD8, so CT4000P3PSSD8 is recorded honestly as flash-3d-nand.",
+    "This probe does not alter the attribution of where prior Qwen4-35B or FlashNext runs staged their model shards (24 TB USB HDD and root NVMe respectively), and did not run a new model inference benchmark on /mnt/optane."
+  ]
+}

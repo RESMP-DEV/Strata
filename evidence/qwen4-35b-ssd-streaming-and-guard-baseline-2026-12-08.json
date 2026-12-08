@@ -1,0 +1,120 @@
+{
+  "schema": "strata-evidence-v1",
+  "recorded_at": "2026-12-08T06:40:00Z",
+  "title": "Measured SSD streaming is medium-dependent, and the residency guard now baselines by content instead of by file",
+  "question": "Do we already have the SSD streaming math, and can the Neon judgment lane close the guard's prose-only hole?",
+  "direct_answer": "Yes to both, and the measured record corrects the earlier prose. We have two head-to-heads on B550 with opposite winners: on the root NVMe with the 28.8 GiB Flash-Next table, --ple-io direct beat --ple-io ram by 2.52x prefill and 1.89x decode because locking 28.8 GiB evicted the page cache the expert arena reads through; on a rotational disk with the 11.5 GiB Qwen4-35B table, --ple-io ram won by 25% prefill and 4x decode because it removed rotational random reads from the token path. SSD streaming is ideal on NVMe and wrong on rotational, and the 11.5 GiB table on the root NVMe still has no head-to-head. The guard's whole-file grandfathering was replaced, on the judgment lane's recommendation, with a frozen 63-entry per-violation content baseline plus section-scoped declarations, and a third bug in the D3/D4 type guard was closed.",
+  "measured_head_to_head": {
+    "A_flashnext_root_nvme": {
+      "source": "evidence/qwen-b550-longrun-256k.json:22-57, :62, :117",
+      "direct_prefill_tok_s": 4059.5,
+      "direct_decode_tok_s": 117.1,
+      "direct_wall_s": 29.009,
+      "ram_prefill_tok_s": 1609.2,
+      "ram_decode_tok_s": 61.9,
+      "ram_wall_s": 72.233,
+      "ram_lock_startup_s": 18.2,
+      "ratios": "ram was 2.52x slower to prefill and 1.89x slower to decode",
+      "cause": "locking 28.8 GiB on a 91 GiB host evicts the page cache the expert arena and the table are read through",
+      "limit": "one run each with a warm page cache; does not establish the crossover for other hosts, table sizes, or cold-cache starts"
+    },
+    "B_qwen4_35b_rotational": {
+      "source": "loc-infra/evidence/2026-12-03-qwen4-35b-b550-eval.md:388-397",
+      "direct_prefill_tok_s": 3653.9,
+      "direct_decode_tok_s": 29.2,
+      "ram_prefill_tok_s": 4578.9,
+      "ram_decode_tok_s": 116.8,
+      "gain": "25% faster prefill and 4x faster decode",
+      "cause": "removes the rotational-disk random reads from the token path"
+    },
+    "unreconciled": "the same loc-infra file recommends making --ple-io ram the default for this host at :399 and calls it a measured pessimization at :421",
+    "open_gap": "the 11.5 GiB Qwen4-35B table on the root NVMe has no head-to-head measurement"
+  },
+  "measured_ssd_baseline": {
+    "source": "evidence/qwen-b550-storage-read-baseline.json",
+    "nvme_random_4k_qd1_latency_us": 67.473074782,
+    "nvme_random_4k_qd1_iops": 14650.269946,
+    "hdd_random_4k_qd1_latency_us": 4895.252194907,
+    "hdd_random_4k_qd1_iops": 204.118353,
+    "nvme_sequential_1mib_qd1_mib_s": 2480.780579,
+    "note": "fio 3.41 libaio direct_io on B550; the model medium is the HDD at /mnt/weights, the scratch is the NVMe at /"
+  },
+  "per_token_streaming_cost": {
+    "rows_per_token": 16,
+    "bytes_per_row_iq4_nl": 72,
+    "bytes_per_row_bf16": 256,
+    "bytes_per_token_iq4_nl": 1152,
+    "bytes_per_token_bf16": 4096,
+    "pages_per_token_full_miss": 16,
+    "page_bytes": 4096,
+    "page_traffic_per_token_full_miss": 65536
+  },
+  "expert_arena_is_a_separate_axis": {
+    "source": "docs/UNSLOTH_Q4.md:160-163",
+    "budget_24_gib_tok_s": "5.1-5.2",
+    "budget_40_gib_tok_s": "7-8.5 (mean 7.9)",
+    "ssd_read_per_verify_round": "2.2 GB at 24 GiB falling to 1.1 GB at 40 GiB",
+    "conclusion": "on the expert path residency wins monotonically; the n-gram table is the opposite case"
+  },
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {
+        "name": "non-expert tensors (788 of the 911 in shard 1)",
+        "bytes": 2964966912
+      },
+      {
+        "name": "expert pool blk.0-40 after the 25 percent prune",
+        "bytes": 9468624896
+      }
+    ],
+    "streamed_terms": [
+      {
+        "name": "per_layer_token_embd.weight",
+        "bytes": 11520258048
+      }
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "guard_upgrade": {
+    "judgment_lane": {
+      "tool": "agy --model gemini-4-neon-high",
+      "conversation_id": "c893f4cb-9ed3-4fdc-8dab-e9a42a7f8cef",
+      "picked_option": "A",
+      "options_rejected": {
+        "B": "only covers docs/architecture.md, 1 of 31 files, and undated entries bypass it",
+        "C": "a per-file hash trips on the next unrelated edit, and one declaration then disables D1 for the whole file",
+        "D": "subset-sum false-positives on legitimate splits and deltas and misses pre-summed totals",
+        "E": "git-diff gating breaks shallow checkouts and the unit tests; residency-word gating misses the actual incident"
+      }
+    },
+    "change": "GRANDFATHERED frozenset of 31 paths replaced by a frozen per-violation baseline keyed by sha256(path, 'D1', normalized unit), 63 entries, at scripts/resident_budget_baseline.json",
+    "why": "a whole-file exemption cannot see a new paragraph in an old file; a content digest can, and an unrelated edit elsewhere changes nothing",
+    "section_scoping": "declarations_in_section replaces whole-file find_declarations for D1, so one declaration at the top of this append-only work log cannot exempt every later section",
+    "type_loophole_closed": "declaration_errors guarded D3 and D4 on isinstance(value, int), silently skipping floats, bools and numeric strings; _as_int now coerces exact numeric strings, rejects non-whole floats and bools, and reports a missing total as D3 or D4",
+    "no_regeneration_flag": "deliberate; an agent must not be able to rubber-stamp a violation",
+    "tests": 22,
+    "negative_proofs": [
+      "a new ## section appended to docs/architecture.md is caught",
+      "a brand new undeclared artifact is caught",
+      "stripping the declaration from the correction evidence is caught",
+      "float and bool totals now trip D3 and D4"
+    ],
+    "honest_limit": "a paragraph appended inside an already-declared section is not caught, because the section declaration covers it; the normal append-only case is a new ## section, which is caught"
+  },
+  "verification": {
+    "just_quality": "exit 0, aggregate_passed true, 22 checks, resident-budget exit 0, script-tests exit 0",
+    "unit_tests": "python3 -m unittest discover -s scripts/tests -p test_check_resident_budget.py exit 0, 22 tests",
+    "ruff": "ruff check and ruff format --check exit 0 on the three guard files",
+    "guard": "python3 scripts/check_resident_budget.py exit 0"
+  },
+  "non_claims": [
+    "The judgment lane's report is evidence for the parent's decision, not a verdict; the implementation and the negative proofs were run by the parent.",
+    "No quantization, forward pass, build or hardware measurement ran in this turn; every streaming number is read from an existing receipt at the cited file:line.",
+    "The 11.5 GiB Qwen4-35B table on the root NVMe still has no head-to-head, so whether --ple-io ram or direct is better for that exact combination remains unmeasured.",
+    "The two head-to-heads are one run each; neither establishes a crossover point, and the loc-infra file contradicts itself between :399 and :421.",
+    "The 311 -> 1,575 us per token figure at include/strata/kernels/ngram.hpp:154 cites a bench directory absent from the tree and from git history.",
+    "Alias evasion, euphemistic streamed bytes inside a declaration, and artifacts outside evidence/ and docs/ remain outside the guard."
+  ]
+}

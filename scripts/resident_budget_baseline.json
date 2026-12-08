@@ -1,0 +1,321 @@
+{
+  "entries": {
+    "015046e02304d1bf38268251d125327dfae1e78f6dc0fc2f2cde145edd467d4c": {
+      "path": "evidence/qwen-b550-multigpu-optimization-plan.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T22:38:11Z\", \"agent\": \"Codex\", \"source_revision\": \"ee1116cf6b0",
+      "rule": "D1"
+    },
+    "0233d5f9ee535c5167951c3914f4a9f753ea6918602b5af788ed6d22495b37fd": {
+      "path": "evidence/own-coder-288-bf16-perplexity-2026-10-23.txt",
+      "preview": "Command being timed: \"build-cuda-owncoder/bin/llama-perplexity -m /home/kearm/strata-scrat",
+      "rule": "D1"
+    },
+    "1cb789fc869edcb56d97a6ac47bd9da835aac22651a9ab7b2f90c57491bc2cb9": {
+      "path": "docs/architecture.md",
+      "preview": "**The biggest lever is outside both of these.** The engram table `per_layer_token_embd.wei",
+      "rule": "D1"
+    },
+    "1de2ecece941d4e83e16d32dead6b42dcdbc3a25dc9e406e757f397d7cd0b936": {
+      "path": "docs/architecture.md",
+      "preview": "The completed 256\u00d72048 own-data iMatrix fed a real six-shard llama.cpp quantization on B55",
+      "rule": "D1"
+    },
+    "220300555b074f9923bd7cfb26746b1bf86a3accbe6fe686d0b7188f2396d963": {
+      "path": "evidence/quant-aware-rco-ple-stream-2026-10-23.json",
+      "preview": "{ \"comparison_with_layer0\": { \"layer0_all_w3\": 0.05580468103289604, \"layer0_all_w4\": 0.023",
+      "rule": "D1"
+    },
+    "2211277dd2ea9066a374b5a60b22cb16a2ce9caedd98a0a5c442942cfab9617d": {
+      "path": "evidence/qwen-own-coder-calibrated-quantization-2026-10-23.json",
+      "preview": "{ \"schema\": \"strata-work-evidence-v1\", \"recorded_at\": \"2026-10-23T17:41:00Z\", \"agent\": \"Co",
+      "rule": "D1"
+    },
+    "25f554b737feeba7473df6027dd96dea2728e324e15bad90791f6ce6486b7391": {
+      "path": "docs/architecture.md",
+      "preview": "The IST-DASLab Coder release was inspected live and pins the method this track would repro",
+      "rule": "D1"
+    },
+    "2cc4ecb7553f127288bcd8ee845a2228974923eefe9e03ece540e21e9d2abac6": {
+      "path": "docs/architecture.md",
+      "preview": "Sequencing is Qwen first, then DeepSeek. Qwen is executable against artifacts we already h",
+      "rule": "D1"
+    },
+    "2f2014724aba256666fd47d5b6f60818cc454baee124d6bf17ca12a0b3f032c6": {
+      "path": "docs/architecture.md",
+      "preview": "The stage order is prune in BF16, heal in BF16, quantize once at the end, then verify bit-",
+      "rule": "D1"
+    },
+    "349524599691cf2f818cf6f07eb2c77c3652a57a83290442176c952187d604dd": {
+      "path": "evidence/w4a16-resource-plan-2026-10-23.json",
+      "preview": "{ \"blockers\": [ { \"id\": \"host-ram\", \"required_change\": \"a layer-streaming runner that mate",
+      "rule": "D1"
+    },
+    "35aa8e5147a951fab72cbd8e14a24d15fc40a29f76b2ede3a6909b91799039b6": {
+      "path": "docs/UNSLOTH_Q6.md",
+      "preview": "`ffn_down_exps` is Q8_0 (per layer 891.3 MB at 640\u00d72560\u00d7512, against Q6_K's 688.1 MB at 25",
+      "rule": "D1"
+    },
+    "36ab7b88850c9139f0116793cd10d0df55a34e00283976e57aa6e580142b07b7": {
+      "path": "docs/architecture.md",
+      "preview": "**IST-DASLab does have a Qwen4-35B-A3B GSQ-RCO release.** That is the single most useful f",
+      "rule": "D1"
+    },
+    "37cd68934fa807a9dd189fe4a060fc606bfc7458b393da8b71f643f1d675770b": {
+      "path": "docs/architecture.md",
+      "preview": "The measured serving arm is now a real GGUF artifact. The 288-expert BF16 checkpoint was q",
+      "rule": "D1"
+    },
+    "3bc549805990513962952568c955467398cac4df90201953527e3098240be831": {
+      "path": "docs/architecture.md",
+      "preview": "The existing AVX2 kernels are already wired and passed on B550: router BF16 dot parity, th",
+      "rule": "D1"
+    },
+    "4466557582293b745f2d118cc88af406a724bd569fa13c974acc8b4ab25b82b1": {
+      "path": "docs/MODELS.md",
+      "preview": "**Unsloth's 6-bit UD-Q6_K_XL** (experimental, not in setup's menu) trades more bytes per e",
+      "rule": "D1"
+    },
+    "44dbaa1203052d511287b9d3f1f58d6bc8cbba22c4eccc91da79a2327afd6e8a": {
+      "path": "evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json",
+      "preview": "{ \"format\": \"strata-work-evidence-v1\", \"recorded_at\": \"2026-12-08T05:00:00Z\", \"agent\": \"Co",
+      "rule": "D1"
+    },
+    "497a13a0a801298bf1162540e7d700b00704ecba566485842ae9bcbfd1474454": {
+      "path": "docs/architecture.md",
+      "preview": "On the Strix box the model does not fit: 91.4 GiB RAM and 8 GiB VRAM against roughly 475 G",
+      "rule": "D1"
+    },
+    "554ae874a1d32b96493c4459fa317ca909244b068567e7dc29a077a66e224512": {
+      "path": "evidence/deepseek-v41-flash-portability-audit.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T11:28:53Z\", \"agent\": \"Codex\", \"source_revision\": \"4c13571dfc9",
+      "rule": "D1"
+    },
+    "580031ed8a8d33242fe73458dfdb8b36649a4a42067775cd2d5acde196f0f3f8": {
+      "path": "docs/UNSLOTH_Q6.md",
+      "preview": "**Experimental; manual workflow only \u2014 setup does not offer this model yet.** This is Unsl",
+      "rule": "D1"
+    },
+    "58221e56f7b7be3db2bfdf3b11f3bddc0d738f3ae445c065386117b919a73e14": {
+      "path": "docs/architecture.md",
+      "preview": "The budget arithmetic then settles where we can actually work. On one B550 card only the t",
+      "rule": "D1"
+    },
+    "619c980d1a34f296557786dd42a778300a6d580e4d4a0ce436fbde023b21dede": {
+      "path": "evidence/qwen-b550-storage-read-baseline.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T17:16:02Z\", \"agent\": \"Codex\", \"source_revision\": \"2e876cb3656",
+      "rule": "D1"
+    },
+    "62bc456f5811ffb2d8fcb8e59427f474ac1eb1771010a712161c0830cce58470": {
+      "path": "evidence/deepseek-v41-flash-engine-landscape.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T12:14:26Z\", \"agent\": \"Codex\", \"source_revision\": \"e2532ad1394",
+      "rule": "D1"
+    },
+    "62dafa5a31358e05357bf2a3213f2fbb50d3f101b0f39b421f882ed9a80b5476": {
+      "path": "evidence/deepinfer-portable-optimizations-2026-10-20.json",
+      "preview": "{ \"recorded_at\": \"2026-10-20T09:30:00-07:00\", \"platform\": \"macOS host, static audit only\",",
+      "rule": "D1"
+    },
+    "6466bc794e4b54363b3e8a40fa2bdb5b3f8f8adb40cd6dfa092861871989ec83": {
+      "path": "evidence/qwen4-35b-rco-pruning-vs-quantization-plain-text-2026-12-08.json",
+      "preview": "{ \"schema\": \"strata-evidence-v1\", \"recorded_at\": \"2026-12-08T05:05:00Z\", \"title\": \"RCO/GSQ",
+      "rule": "D1"
+    },
+    "68654b5bdc7398a607d06e7710f8f67d677749eed80e003c02b765379b71e760": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "The target is Unsloth's 4-bit quantization of the same model the other packs use: [unsloth",
+      "rule": "D1"
+    },
+    "68f9be62cb4d0655e43bbecda2e2c4dbf31e5e078efe6621ca9e8d939c9f7b50": {
+      "path": "docs/ORCA_Q4_K_S.md",
+      "preview": "The ordinary GGUF quantizes some small projections which Strata reads as BF16. `--compat-b",
+      "rule": "D1"
+    },
+    "6ce5df92e91b3f2e04f821e3427368cbfa897d614d57a614c4052216231f69d5": {
+      "path": "docs/architecture.md",
+      "preview": "**Unsloth's own ladder puts the knee at UD-Q4_K_XL.** Their measured KLD against BF16 bare",
+      "rule": "D1"
+    },
+    "6cf334e01e22604de4d0e15a9e26e014279b773fad4bf7ef121ff7e9411ad61c": {
+      "path": "docs/UNSLOTH_Q6.md",
+      "preview": "Six shards, 169,165,382,688 bytes (169.2 GB) together ([sizes and SHA-256 from the HF tree",
+      "rule": "D1"
+    },
+    "6e1f25baee89a1e13b6f25df394ea578182b983edb9736957a5310dfe6b9872c": {
+      "path": "docs/INTEL.md",
+      "preview": "compile. The start script sets it; if you run llama-server by hand, do too. - **The whole ",
+      "rule": "D1"
+    },
+    "7107bf6225a0e1851462fadbe2726f43be91833268e6af507298e77d3ad38c53": {
+      "path": "docs/AMD_HIP.md",
+      "preview": "Requirements: a working ROCm driver/runtime, HIP development headers and compiler, hipBLAS",
+      "rule": "D1"
+    },
+    "7d34e970abab257114200c513401a1774eb8640723eddab7abe04642efd18e87": {
+      "path": "docs/architecture.md",
+      "preview": "The staged prepared pack was valid for the original unsharded GGUF but not for the publish",
+      "rule": "D1"
+    },
+    "82184e04c10d522562a6fd58fc4c931c5484e4c239be58812717082ce8f2f3f9": {
+      "path": "docs/UNSLOTH_Q6.md",
+      "preview": "> **0.1.40 status.** The Q6_K gate/up kernels are an opt-in build (`-DSTRATA_Q6K_EXPERTS=O",
+      "rule": "D1"
+    },
+    "82846bf80bd9740abf0e82a00ef4ebf1331ade581723d9c23ae1e797c3d1f8c7": {
+      "path": "evidence/gsq-rco-prune-heal-quantize-plan.json",
+      "preview": "{ \"recorded_at\": \"2026-10-19\", \"agent\": \"Codex\", \"source_revision\": \"ad040e0f596bfc481d443",
+      "rule": "D1"
+    },
+    "8686e15b6713392f362a196f760ec7c3c6564373419daf3de7a7ab2a1a6f80a5": {
+      "path": "docs/architecture.md",
+      "preview": "At the same 25 percent sparsity, uniform and non-uniform pruning save identical memory and",
+      "rule": "D1"
+    },
+    "8813c807d080f8a55bbc6f3f1dc5310fdaee2bcb1a45c905894af49cc0de3f13": {
+      "path": "docs/DETAILS.md",
+      "preview": "| `no progress for 60 s ... reading the prompt` on Linux, and the stall report says `threa",
+      "rule": "D1"
+    },
+    "8829403c4e38c387375d06dff6a72bb12825a77208036175dce7b3345f1cf09b": {
+      "path": "docs/architecture.md",
+      "preview": "The practical conclusion is that B550's workable band is IQ3_XXS to IQ4_XS, and the highes",
+      "rule": "D1"
+    },
+    "89301dbed4aa57fef7c7745754d621de50fefe94a9b75c64a5d8cdefb9ef5849": {
+      "path": "evidence/qwen4-35b-rco-as-lever-and-imatrix-2026-12-08.json",
+      "preview": "{ \"schema\": \"strata-evidence-v1\", \"recorded_at\": \"2026-12-08T05:35:00Z\", \"title\": \"RCO all",
+      "rule": "D1"
+    },
+    "8b556852736f4bcce9baaefade0f10f9d1861abd05774ab885bcce29051e2a0d": {
+      "path": "evidence/deepinfer-confidence-varlen-2026-10-20.json",
+      "preview": "{ \"recorded_at\": \"2026-10-20T17:10:00Z\", \"agent\": \"Codex parent after a scoped CCR impleme",
+      "rule": "D1"
+    },
+    "9e8d93339226fbdc2449c07b8c7cf539e30e68ad26741ab8892274dd8bedf9d1": {
+      "path": "evidence/deepseek-v41-b550-avx2-ceiling.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T15:23:00Z\", \"agent\": \"Codex\", \"source_revision\": \"83f67c4fff7",
+      "rule": "D1"
+    },
+    "a48705526c925a9bd4b92e3c3876f14e6276a41ee8d015efa0285c37c3e81d27": {
+      "path": "docs/architecture.md",
+      "preview": "On the recorded B550 machine, an SM86 build with those changes loaded the 34.28-GiB expert",
+      "rule": "D1"
+    },
+    "a62ebdbc61a3192cf140894c069ab7730317181279f8bd945c10558fd3f54fe0": {
+      "path": "docs/ORCA.md",
+      "preview": "Save the following as `strata-orca-iq3_xxs.json` at the repository root, replacing both `/",
+      "rule": "D1"
+    },
+    "a71c66872641be70f42822f81920d946d9ab38b29ebb73e09ce4b3adc98e62cd": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "Save as `strata-ud-q4_k_xl.json` at the repository root (or next to setup's other `strata-",
+      "rule": "D1"
+    },
+    "aa87d18f2899b92545b1409461d410237b3eef23463695c1a17b1e82e69ecab2": {
+      "path": "evidence/own-coder-perplexity-and-throughput-2026-10-23.json",
+      "preview": "{ \"recorded_at\": \"2026-10-24T05:35:00Z\", \"agent\": \"Codex\", \"scope\": \"Run a real held-out e",
+      "rule": "D1"
+    },
+    "b6f9e2e86f5332f9f7ae0e40e5d7aaf8fc17d96764ec441e97815c5b2995fc67": {
+      "path": "docs/architecture.md",
+      "preview": "The layer-0 result was limited by the 95.43 GiB BF16 PLE table, which cannot sit in B550's",
+      "rule": "D1"
+    },
+    "baa056d04165870ff98991edc6790275ffa718e91cbc20147f8676cf4a194a22": {
+      "path": "docs/INTEL.md",
+      "preview": "single `sycl::malloc_host` above a few GB fails on the A750 (`STRATA_MIRROR_MIB` 3,000 wor",
+      "rule": "D1"
+    },
+    "bbc7dbe2d376bb3158b5d4bbfb53062af75316afb65d92f274f950037bea4fc6": {
+      "path": "docs/architecture.md",
+      "preview": "On the question of whether the host's RAM is being used: it should not be, for this worklo",
+      "rule": "D1"
+    },
+    "c621bc36025258f26a8c050f34056752f9f5f137ddbc746159bf8c0fa0549d54": {
+      "path": "docs/architecture.md",
+      "preview": "The Qwen4-35B-A3B RCO search does not fit resident on B550: 105.8 GiB BF16 against 2x 23.5",
+      "rule": "D1"
+    },
+    "c95d2bdd931fadc8e1e8c606982c610700492f1cd44f220684a284f31ea1ea23": {
+      "path": "evidence/own-coder-iq4xs-iq4nl-pack-build-2026-10-23.txt",
+      "preview": "tokenizer/: vocab 248320, merges 247587, pre qwen35, specials {'tokenizer.ggml.eos_token_i",
+      "rule": "D1"
+    },
+    "d19df3622f01fb00adb6737c20112bb36955a6750c98612dc58e8dcdd2408fb7": {
+      "path": "docs/paper/tiers.svg",
+      "preview": "<svg viewBox=\"0 0 700 250\" width=\"100%\" xmlns=\"http://www.w3.org/2000/svg\"> <rect x=\"0\" y=",
+      "rule": "D1"
+    },
+    "d1ebe4bf87f4c6b7dd3f9ba62546c4d0a14ca0fec738b7407be7665ce5cb8c05": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "The routed experts, the token embedding, the output head, the attention and shared-expert ",
+      "rule": "D1"
+    },
+    "d95bc14af658b0a48cd940f42c6a76768efc2e952368403975ab383c159734d3": {
+      "path": "docs/architecture.md",
+      "preview": "The fetch-only DeepInfer clone is pinned at `774ce244b87cc0eb8d4b94ab9f5de2ab22049f01`, wi",
+      "rule": "D1"
+    },
+    "e0375243509164481a03bea38559fb2617285bc1c6bf0344017b94b00cb31fab": {
+      "path": "evidence/qwen4-35b-pruning-shape-math-and-flashnext-recovery-2026-12-08.json",
+      "preview": "{ \"format\": \"strata-work-evidence-v1\", \"recorded_at\": \"2026-12-08T04:00:00Z\", \"agent\": \"Co",
+      "rule": "D1"
+    },
+    "e16466fd5cdfe0ce17b2198c6b46acdfc25cab7163efa8784c9a7ca9a2ca8c88": {
+      "path": "evidence/qwen-b550-longrun-256k.json",
+      "preview": "{ \"recorded_at\": \"2026-10-20T01:44:31Z\", \"agent\": \"Codex\", \"source_revision\": \"ac795e7d6a3",
+      "rule": "D1"
+    },
+    "e4d15058402033bdfc62115e9bd288338f91966bb8af79cd27a6bb7dad6c2351": {
+      "path": "docs/architecture.md",
+      "preview": "Three read-only research sweeps then mapped the engine landscape. DeepSeek's own `inferenc",
+      "rule": "D1"
+    },
+    "e5060830fa09efe1f67cbcfed33190643c90ec0f055c4fd1f3eeb98ef650c2cc": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "files at start). A 30-token prompt then took 5-6 s. - Long prompts (engine 0.1.32): a 16K ",
+      "rule": "D1"
+    },
+    "e50f5882098513f570a23ba125c28d576ebe9dcacc85658ae4ad0100c3889a95": {
+      "path": "docs/DETAILS.md",
+      "preview": "draft layer, the KV cache (from 64K: only its most-read part, the rest streams from RAM), ",
+      "rule": "D1"
+    },
+    "e82198addb80700d813db363c48b2955e1c0cf72e140a36eaef223317d2ef797": {
+      "path": "docs/ORCA_Q4_K_S.md",
+      "preview": "This path uses the three original `orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF` Q4_K_S s",
+      "rule": "D1"
+    },
+    "ee024cf933ef3384bfff07fb291e675b8e56b1504df3618a8a9270182841c176": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "Unsloth's `UD-IQ4_XS` at the same revision is in setup too, as a regular choice (not exper",
+      "rule": "D1"
+    },
+    "ef9780dfc6cbc04385f1e34d1d1482d2ebb7066308caaf01c7a7f4136afd3c03": {
+      "path": "evidence/qwen4-35b-checkpoint-moe-incompatibility-2026-12-07.json",
+      "preview": "{ \"format\": \"strata-work-evidence-v1\", \"recorded_at\": \"2026-12-07T11:10:00Z\", \"agent\": \"Co",
+      "rule": "D1"
+    },
+    "f3b2a09dbabdf9122cc2c34975d6a760a54a9968c52d8820005ae1f11b21d9b5": {
+      "path": "docs/HOW_IT_WORKS.md",
+      "preview": "MTP draft layer, the KV cache (from 64K: only its most-read part, the rest streams from RA",
+      "rule": "D1"
+    },
+    "f57eb20c51c8c2aa23d45f9a4964517bbeca0d051025a8cf5d4053c44c1f8e59": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "A plain `llama-quantize` Q4_0 file of this model runs the same way: pack shard 1 with `--c",
+      "rule": "D1"
+    },
+    "fc2753490b6763d401d5b9b55a7a9ed3ceb1c7821562eda90a6fbcd7bebc4e6d": {
+      "path": "docs/PREFILLER.md",
+      "preview": "Initially share the token embedding, output head, norms and scalar parameters, routers, an",
+      "rule": "D1"
+    },
+    "ff5358455a0d9d03259035448d3c5bb07a536b9846dd509969ca82e7e15724aa": {
+      "path": "docs/architecture.md",
+      "preview": "**Several community builds were validated on exactly our hardware class.** Avesed's INT4-W",
+      "rule": "D1"
+    }
+  },
+  "note": "Frozen at guard introduction (2026-12-08). One entry per historical unit that named the n-gram table before the guard existed. A unit is exempt ONLY while its content digest matches; editing its wording or adding a new paragraph produces a new digest and must carry a strata_resident_budget declaration. There is no flag that regenerates this file: an agent must not be able to rubber-stamp a violation. Update it only by hand, in review, and record the reason in the work log.",
+  "schema": "strata-resident-budget-baseline-v1"
+}

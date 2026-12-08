@@ -1,0 +1,131 @@
+{
+  "schema": "strata-storage-device-manifest-v1",
+  "note": "One entry per physical block device this machine's measurements have run on. Keyed by model + serial because the /dev enumeration path is not stable across reboots (evidence/b550-p4800x-device-identity-2026-10-20.json:46 records the P4800X moving between /dev/nvme1n1 and /dev/nvme0n1). Every streaming, bandwidth, latency or tok/s measurement must cite one of these keys in a strata_storage_measurement declaration. Specific solid-state media classes require live primary silicon ID plus an empirical discriminator measurement in media_identity.",
+  "devices": {
+    "b550-hdd-24tb": {
+      "host": "b550",
+      "model": "ST24000DM001-3Y7103",
+      "vendor": "Seagate",
+      "serial": "ZXA0LXNV",
+      "capacity_bytes": 24000179261440,
+      "interface": "usb-bridge-sata",
+      "bridge_model": "Sabrent Disk Dev",
+      "bridge_serial": "0000V2993TP6",
+      "media_class": "hdd-rotational",
+      "rotational": true,
+      "mounts": ["/mnt/resmp-24tb"],
+      "device_nodes_seen": ["/dev/sda1"],
+      "enumeration_stable": false,
+      "aliases": ["the 24 TB", "/mnt/resmp-24tb", "/mnt/weights"],
+      "identity": {
+        "status": "established",
+        "evidence": ["loc-infra/inventory/verified.yaml:253-262"]
+      },
+      "media_identity": {
+        "status": "measured",
+        "primary_id": "lsblk ROTA=1 ST24000DM001-3Y7103 behind Sabrent USB bridge 0000V2993TP6",
+        "discriminator": {
+          "probe": "fio random 4 KiB QD1 direct",
+          "qd1_4k_randread_mean_us": 4895.25,
+          "qd1_4k_randread_iops": 204.12
+        },
+        "evidence": ["evidence/qwen4-35b-storage-device-attribution-2026-12-08.json"]
+      }
+    },
+    "b550-root-nvme-4tb": {
+      "host": "b550",
+      "model": "CT4000P3PSSD8",
+      "vendor": "Crucial",
+      "serial": "2429E8BBB72E",
+      "pci_bdf": "0000:01:00.0",
+      "pci_vendor_device": "c0a9:5421",
+      "capacity_bytes": 4000787030016,
+      "interface": "nvme",
+      "media_class": "flash-3d-nand",
+      "rotational": false,
+      "mounts": ["/"],
+      "device_nodes_seen": ["/dev/nvme0n1p2", "/dev/nvme1n1p2"],
+      "enumeration_stable": false,
+      "aliases": ["the root NVMe", "/dev/nvme0n1p2", "/dev/nvme1n1p2"],
+      "identity": {
+        "status": "established",
+        "evidence": [
+          "loc-infra/inventory/verified.yaml:264-276",
+          "evidence/b550-p4800x-optane-live-verification-2026-12-08.json"
+        ]
+      },
+      "media_identity": {
+        "status": "measured",
+        "primary_id": "pci c0a9:5421 Crucial/Micron CT4000P3PSSD8 (NAND flash; TLC vs QLC not empirically split by SLC-exhaustion test)",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
+          "qd1_4k_randread_p50_us": 56.58,
+          "qd1_4k_randread_mean_us": 56.85,
+          "qd16_mix70_30_read_p99_us": 246.78,
+          "qd16_mix70_30_read_p9999_us": 2211.84
+        },
+        "evidence": ["evidence/b550-p4800x-optane-live-verification-2026-12-08.json"]
+      }
+    },
+    "b550-p4800x-750g": {
+      "host": "b550",
+      "model": "ET000750KWJTF",
+      "vendor": "Intel/HPE",
+      "serial": "PHKS826300DP750BGN",
+      "pci_bdf": "0000:05:00.0",
+      "pci_vendor_device": "8086:2701",
+      "pci_subsystem": "1590:025c",
+      "capacity_bytes": 750156374016,
+      "interface": "nvme",
+      "media_class": "3d-xpoint",
+      "rotational": false,
+      "mounts": ["/mnt/optane"],
+      "device_nodes_seen": ["/dev/nvme0n1p2", "/dev/nvme1n1p2"],
+      "enumeration_stable": false,
+      "aliases": ["/mnt/optane", "the P4800X", "Optane", "Optane P4800X", "3D XPoint"],
+      "identity": {
+        "status": "established",
+        "evidence": [
+          "evidence/b550-p4800x-optane-live-verification-2026-12-08.json"
+        ],
+        "note": "HPE OEM Intel Optane DC P4800X 750 GB (3D XPoint, PCI 8086:2701, subsystem 1590:025c). Earlier 2026-10-20 notes mislabeled this part as TLC flash from a single third-party reseller listing without running lspci -nn or a QD1 4 KiB latency discriminator."
+      },
+      "media_identity": {
+        "status": "measured",
+        "primary_id": "pci 8086:2701 Intel Corporation NVMe Datacenter SSD [Optane], subsystem 1590:025c (HPE OEM P4800X 750 GB)",
+        "discriminator": {
+          "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
+          "qd1_4k_randread_p50_us": 12.99,
+          "qd1_4k_randread_mean_us": 13.22,
+          "qd1_4k_randwrite_p50_us": 14.40,
+          "qd16_mix70_30_read_p99_us": 104.96,
+          "qd16_mix70_30_read_p9999_us": 150.53
+        },
+        "evidence": ["evidence/b550-p4800x-optane-live-verification-2026-12-08.json"]
+      }
+    },
+    "b550-usb-enclosure": {
+      "host": "b550",
+      "model": "J9X101N",
+      "vendor": "unknown",
+      "serial": null,
+      "capacity_bytes": null,
+      "interface": "usb",
+      "media_class": "unknown",
+      "rotational": false,
+      "mounts": [],
+      "device_nodes_seen": ["/dev/sdb"],
+      "enumeration_stable": false,
+      "aliases": [],
+      "identity": {
+        "status": "unestablished",
+        "note": "lsblk reports no serial for this enclosure; the model and serial must be captured before any measurement may cite it.",
+        "evidence": ["loc-infra/evidence/2026-11-20-ac-cinematic-shortlist-and-b550-game-prep.md:146"]
+      },
+      "media_identity": {
+        "status": "unverified",
+        "note": "No live media probe or PCI/SMART identity capture exists; media_class stays unknown until probed."
+      }
+    }
+  }
+}

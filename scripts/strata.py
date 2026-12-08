@@ -22,7 +22,8 @@ SCOPE = (
     "Validates repository governance, ten selected setup regressions, the host-safe "
     "accelerator-plugin ABI test, the disaggregated KV coordinator's state-machine and "
     "store-refusal contract tests, the host-safe native dump path/EOS guard test, the "
-    "KV tier acceptance gate's own decision tests, DeepSeek manifest and host C++ "
+    "KV tier acceptance gate's own decision tests, the KV tier config preflight's own "
+    "contract cases, DeepSeek manifest and host C++ "
     "contract tests, "
     "custom Coder token and variant-planning contracts, "
     "the DeepSeek-V4.1-Flash RCO budget planner's own unit tests, "
@@ -162,12 +163,24 @@ def quality() -> int:
                     [sys.executable, "scripts/check_native_dump_guard.py"],
                 ),
                 run_logged(
+                    "resident-budget",
+                    [sys.executable, "scripts/check_resident_budget.py"],
+                ),
+                run_logged(
+                    "storage-device",
+                    [sys.executable, "scripts/check_storage_device.py"],
+                ),
+                run_logged(
                     "deepseek-contracts",
                     [sys.executable, "scripts/check_deepseek_contracts.py"],
                 ),
                 run_logged(
                     "kv-coordinator",
                     [sys.executable, "scripts/check_kv_coordinator.py"],
+                ),
+                run_logged(
+                    "kv-tier-config",
+                    [sys.executable, "scripts/check_kv_tier_config.py", "--self-test"],
                 ),
                 run_logged(
                     "kv-tier-acceptance",

@@ -1,0 +1,131 @@
+{
+  "entries": {
+    "12680dceedc5bd18ffb3da37df317fc49113277e32dcf33254bded942b4f30d5": {
+      "path": "evidence/strix-heatsink-mitigation.json",
+      "preview": "{ \"recorded_at\": \"2026-10-13T12:29:00Z\", \"agent\": \"Codex\", \"source_revision\": \"c9acd117bc9",
+      "rule": "D1"
+    },
+    "1343f01ce07c34ee94b61b9a750bdf27d0d1aff00d4ecd122cb9e6ed8059ff12": {
+      "path": "evidence/deepseek-v41-rco-materialization-plan-2026-10-22.json",
+      "preview": "{ \"schema\": \"strata-work-evidence-v1\", \"recorded_at\": \"2026-10-22T23:32:27Z\", \"updated_at\"",
+      "rule": "D1"
+    },
+    "1a7c2bbedd9972f70952f23aa2bb7f86a75fe6f25b4912f4d97cd9f1884f9f1a": {
+      "path": "docs/KV_DISAGGREGATION.md",
+      "preview": "``` For the current Qwen geometry: | KV format | Bytes per 4-cell block | Blocks/group | G",
+      "rule": "D1"
+    },
+    "1c165bd513c61148c3dd9a8171b7d37a18473485f6c4d6c641c49d5c3d090421": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "| 40 GiB | **7-8.5 tok/s** (6 runs: 6.7-8.6, mean 7.9) | 1.1 GB read from the SSD per veri",
+      "rule": "D1"
+    },
+    "2305958eaba6d2c8875acbb4d16a23051d0e31ac49346fc487794a7389e5c5da": {
+      "path": "docs/AMD_HIP.md",
+      "preview": "Tested against upstream `c1e903310f211e6630780c3bd2038778c071c68d` (0.1.20), with pinned l",
+      "rule": "D1"
+    },
+    "28d633ec4e974e1afa53a10c4f0a5c61121eefae1c47e81453f93d43be717f9a": {
+      "path": "docs/INTEL.md",
+      "preview": "Measured through the OpenAI API with those sampling defaults: 36 tok/s decode on a first t",
+      "rule": "D1"
+    },
+    "2db60fed03a2a28eca4095d1367760487c56c1cfef78b8d7c2d3dba699686c5b": {
+      "path": "evidence/standard-iq2xs-deterministic.json",
+      "preview": "{ \"recorded_at\": \"2026-10-13T14:01:00Z\", \"agent\": \"Codex\", \"source_revision\": \"bcb17c4293f",
+      "rule": "D1"
+    },
+    "32f73724a503796a4b71c6c9c0d1db6b4d93d8f05b31288a30b1428256ff9742": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "| `STRATA_LOOKAHEAD=0` | Turns off the routing-aware prefetch (on by default in this mode)",
+      "rule": "D1"
+    },
+    "3a0684dc41439ec1f51c990048cb193ce9960f67ab5232f0990770f1233d4c0c": {
+      "path": "docs/INTEL.md",
+      "preview": "| the PLE row reader's default queue depth 16 -> 64 blocking O_DIRECT threads (`STRATA_IO_",
+      "rule": "D1"
+    },
+    "3e5a11150f21509783e025418766ea366deb2abb604170cc17eb167e041da28f": {
+      "path": "docs/OPTANE_KV_TIER.md",
+      "preview": "4 KiB and copy-on-write cannot interpose on a direct write. ext4 without a journal is the ",
+      "rule": "D1"
+    },
+    "587599fde3a76983357175c7de2e319e106448a5a60ddc812f46e10b5f39937b": {
+      "path": "evidence/b550-p4800x-device-identity-2026-10-20.json",
+      "preview": "{ \"recorded_at\": \"2026-10-20T19:40:00Z\", \"agent\": \"Codex parent\", \"scope\": \"Records the id",
+      "rule": "D1"
+    },
+    "699d0dbc1175db61425054712b2174cdc42d1638c9fbcc3cdd4911d7e5926f1a": {
+      "path": "docs/DETAILS.md",
+      "preview": "To have the model up at logon, people start the serve from **Task Scheduler** (or a servic",
+      "rule": "D1"
+    },
+    "7107bf6225a0e1851462fadbe2726f43be91833268e6af507298e77d3ad38c53": {
+      "path": "docs/AMD_HIP.md",
+      "preview": "Requirements: a working ROCm driver/runtime, HIP development headers and compiler, hipBLAS",
+      "rule": "D1"
+    },
+    "796ad5e16022b83591dc26f7be86270ebbfbdbddb1b800808fd9285665cc782d": {
+      "path": "evidence/qdq-method-selection-2026-10-23.json",
+      "preview": "{ \"block_level_comparison\": { \"budget_per_expert\": 2457600, \"calibration\": \"1 x 512 tokens",
+      "rule": "D1"
+    },
+    "7a2168194ca823f2c8e6d90cc6c73b559f09865e4e47bb415706a0170b585f1d": {
+      "path": "docs/architecture.md",
+      "preview": "| B550 long-session serving | At 256K context with KV streaming (32,768 hot cells per QSA ",
+      "rule": "D1"
+    },
+    "94453a7c9862e94490f6a95b8c337ba93a032144ee2fa7012d64aad85be63de5": {
+      "path": "docs/DETAILS.md",
+      "preview": "**Stager threads for a GGUF read in place (0.1.41, #1353):** a native pack read from its G",
+      "rule": "D1"
+    },
+    "99ba26eb31dd71cb293803ffb15a9df7f995762d5e6b04f06c5562c67a6de851": {
+      "path": "docs/architecture.md",
+      "preview": "Compared with the failing run, peak observed NVMe temperature fell by 45.00 \u00b0C, throughput",
+      "rule": "D1"
+    },
+    "a1a53a8277e2a239269357f596da8e5572b146467ec25a585bb5ede526387f18": {
+      "path": "docs/architecture.md",
+      "preview": "Two low-bit paths on one base were then measured rather than assumed. Qwen3.8-27B at base ",
+      "rule": "D1"
+    },
+    "a4d05fe398ee8d8f4b26a11be0a010c6809db0b9dcf6662b7f42745dc63c16d9": {
+      "path": "docs/OPTANE_KV_TIER.md",
+      "preview": "It is **not** 3D XPoint and it is **not** an Optane-class device. It is a conventional TLC",
+      "rule": "D1"
+    },
+    "ab4ef2ffc4753dcebd5ac40659c9123070095da0aebb17ff15e93ba1378b61b5": {
+      "path": "docs/OPTANE_KV_TIER.md",
+      "preview": "The device is an **HPE P4800X 750 GB NVMe Gen3 write-intensive TLC SSD**: model `ET000750K",
+      "rule": "D1"
+    },
+    "af69c2456fdf4b8253da3d8b183bd1cc2d4296b2efe119401007f103f9a9409c": {
+      "path": "docs/architecture.md",
+      "preview": "| Qwen B550 storage placement | The HDD source store sustains 202 MiB/s sequential reads b",
+      "rule": "D1"
+    },
+    "bbc7dbe2d376bb3158b5d4bbfb53062af75316afb65d92f274f950037bea4fc6": {
+      "path": "docs/architecture.md",
+      "preview": "On the question of whether the host's RAM is being used: it should not be, for this worklo",
+      "rule": "D1"
+    },
+    "c070ffd597472f491b665bf328efa294920f72d946ae1d178de99c699a05d89d": {
+      "path": "evidence/deepseek-v41-rco-header-verification-2026-10-23.json",
+      "preview": "{ \"agent\": \"Codex parent\", \"command\": \"python3 tools/verify_deepseek_v41_headers.py CHECKP",
+      "rule": "D1"
+    },
+    "d3a47bf598933a6b4386cdc02a27995b729b6c49aa8c1564c8a01aa5daed151d": {
+      "path": "docs/architecture.md",
+      "preview": "B550's `/mnt/weights` is a 21.8-TB rotational ext4 device and the root is a 3.6-TB NVMe wi",
+      "rule": "D1"
+    },
+    "e690777fc29f5ccaa0ab8efc676c1d95e33c00bbacfec491983a28ca928f1f98": {
+      "path": "docs/UNSLOTH_Q4.md",
+      "preview": "| 24 GiB | 5.1-5.2 tok/s (2 runs, before the routing prefetch below) | 2.2 GB read from th",
+      "rule": "D1"
+    }
+  },
+  "note": "Frozen historical baseline (updated 2026-12-08 after live B550 Optane verification). One entry per historical unit that stated a storage metric without naming a manifest device. Bogus D5 entries that had retired 'Optane' for the 3D XPoint P4800X were removed. A unit is exempt ONLY while its content digest matches; rewording it or adding a new unit produces a new digest and must cite a device_key. There is no flag that regenerates this file.",
+  "schema": "strata-storage-device-baseline-v1"
+}

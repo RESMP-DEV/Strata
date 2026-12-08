@@ -79,8 +79,9 @@ efficient: only 10 of 512 experts are active per token, which changes the
 compute-to-load ratio. Hot-expert coverage must come from real agent routing
 traces.
 
-The B550 device is an HPE P4800X TLC SSD. `/mnt/optane` is a legacy operational
-mount name, not a media claim.
+The B550 `/mnt/optane` device is an HPE OEM Intel Optane DC P4800X 750 GB
+(3D XPoint, model `ET000750KWJTF`, PCI `8086:2701`; verified in
+`evidence/b550-p4800x-optane-live-verification-2026-12-08.json`).
 
 ## Planner
 
