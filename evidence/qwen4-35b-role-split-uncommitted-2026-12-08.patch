@@ -1,0 +1,955 @@
+diff --git a/include/strata/core/conversation_snapshot.hpp b/include/strata/core/conversation_snapshot.hpp
+index dcee29f..67f1a51 100644
+--- a/include/strata/core/conversation_snapshot.hpp
++++ b/include/strata/core/conversation_snapshot.hpp
+@@ -52,6 +52,11 @@ bool conversation_kv_part_sizes(const QsaState& state, const ModelGeometry& g, i
+ // Disk sessions: the read limits this session can ever restore - its geometry and layer range, at most
+ // min(max_tokens, its cells) tokens, `max_checkpoints` checkpoints, the exact running-state sizes and the K/V part
+ // sizes at that many tokens - so session_file_read refuses an oversized or foreign file before it allocates.
++// `draft == nullptr`: no draft layer (no MTP drafter): the limits cover the session's own QSA layers only, so a
++// file that also holds a draft layer is refused by its K/V layer count.
++bool conversation_session_read_limits(SessionReadLimits& limits, const SessionState& session, const ModelGeometry& g,
++                                      const QsaState* draft, uint64_t max_tokens, uint64_t max_checkpoints,
++                                      std::string& error);
+ bool conversation_session_read_limits(SessionReadLimits& limits, const SessionState& session, const ModelGeometry& g,
+                                       const QsaState& draft, uint64_t max_tokens, uint64_t max_checkpoints,
+                                       std::string& error);
+@@ -101,6 +106,12 @@ bool conversation_snapshot_save(SavedConversation& image, const ConversationView
+ // Disk save without capturing the K/V on the host: `meta` gets everything but the K/V (running state copied,
+ // checkpoints as given by the view), `sources` one streamed source per QSA layer then the draft.  Caller has
+ // synchronized and must not run the session until the file is written.
++// `draft == nullptr`: there is no draft layer (no MTP drafter): the file holds the session's own QSA layers
++// only.  A file is saved and restored with the same shape (its K/V layer count decides), so an engine without a
++// drafter restores a file without a draft layer and refuses one that has it.
++bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
++                                   const ConversationView& view, const SessionState& session,
++                                   const ModelGeometry& g, const QsaState* draft, std::string& error);
+ bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
+                                    const ConversationView& view, const SessionState& session,
+                                    const ModelGeometry& g, const QsaState& draft, std::string& error);
+diff --git a/serve/server.py b/serve/server.py
+index 2e80577..5485e87 100644
+--- a/serve/server.py
++++ b/serve/server.py
+@@ -4926,6 +4926,31 @@ def _is_json(text: str) -> bool:
+         return False
+ 
+ 
++
++def _coerce_boolean_strings(arguments: str) -> str:
++    """Coerce Python-style boolean strings to JSON booleans in tool arguments.
++
++    The model emits "True"/"False" for boolean-typed tool parameters, which is a
++    type error against the declared schema and fails strict clients. Only those
++    two exact strings are coerced, so any other string value is left untouched.
++    """
++    try:
++        value = json.loads(arguments)
++    except ValueError:
++        return arguments
++    if not isinstance(value, dict):
++        return arguments
++    changed = False
++    for key, item in value.items():
++        if item == "True":
++            value[key] = True
++            changed = True
++        elif item == "False":
++            value[key] = False
++            changed = True
++    return json.dumps(value, ensure_ascii=False) if changed else arguments
++
++
+ def openai_collect(chunks) -> dict:
+     content, reasoning, by_index, last, mcp = [], [], {}, None, []
+     for c in chunks:
+@@ -4947,6 +4972,8 @@ def openai_collect(chunks) -> dict:
+     calls = [by_index[i] for i in sorted(by_index)]
+     if last["choices"][0]["finish_reason"] != "tool_calls":
+         calls = [c for c in calls if _is_json(c["function"]["arguments"])]   # a call the output ended inside (#211)
++    for _c in calls:
++        _c["function"]["arguments"] = _coerce_boolean_strings(_c["function"]["arguments"])
+     msg = {"role": "assistant", "content": "".join(content) or None}
+     if "".join(reasoning):
+         msg["reasoning_content"] = "".join(reasoning)
+diff --git a/src/core/conversation_state.cpp b/src/core/conversation_state.cpp
+index c64e09d..abad21d 100644
+--- a/src/core/conversation_state.cpp
++++ b/src/core/conversation_state.cpp
+@@ -329,7 +329,7 @@ bool conversation_snapshot_save(SavedConversation& image, const ConversationView
+ 
+ bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
+                                    const ConversationView& view, const SessionState& ss, const ModelGeometry& g,
+-                                   const QsaState& draft, std::string& error) {
++                                   const QsaState* draft, std::string& error) {
+     if (!view_validate(view, ss, g, error) || !sync(error)) return false;
+     SavedConversation captured;
+     captured.geometry = geometry_key(g);
+@@ -339,17 +339,25 @@ bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionK
+     if (!conversation_checkpoint_save(captured.live, ss, g, error)) return false;
+     const int64_t upto = (int64_t) view.ids.size();
+     const size_t layers = owned_qsa(ss);
+-    std::vector<SessionKvSource> out(layers + 1);
++    // no draft layer (no MTP drafter): the file holds the session's own QSA layers only.  A file is saved and
++    // restored with the same shape - the K/V layer count decides - so an engine without a drafter restores a file
++    // without a draft layer and refuses one that has it.
++    std::vector<SessionKvSource> out(layers + (draft ? 1 : 0));
+     for (size_t j = 0; j < layers; ++j)
+         if (!conversation_kv_source(out[j], owned(ss, j), g, upto, true, error)) return false;
+-    if (!conversation_kv_source(out.back(), draft, g, upto, false, error)) return false;
++    if (draft && !conversation_kv_source(out.back(), *draft, g, upto, false, error)) return false;
+     meta = std::move(captured);
+     sources = std::move(out);
+     return true;
+ }
++bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
++                                   const ConversationView& view, const SessionState& ss, const ModelGeometry& g,
++                                   const QsaState& draft, std::string& error) {
++    return conversation_snapshot_sources(meta, sources, view, ss, g, &draft, error);
++}
+ 
+ bool conversation_session_read_limits(SessionReadLimits& limits, const SessionState& ss, const ModelGeometry& g,
+-                                      const QsaState& draft, uint64_t max_tokens, uint64_t max_checkpoints,
++                                      const QsaState* draft, uint64_t max_tokens, uint64_t max_checkpoints,
+                                       std::string& error) {
+     ConversationStateSizes z;
+     if (!conversation_session_sizes(g, ss, z, error)) return false;
+@@ -363,21 +371,30 @@ bool conversation_session_read_limits(SessionReadLimits& limits, const SessionSt
+     SessionReadLimits l = limits;   // keeps the caller's admit / progress / max_file_bytes
+     l.max_tokens = tokens;
+     l.max_checkpoints = max_checkpoints;
+-    l.max_kv_layers = layers + 1;
++    // no draft layer (no MTP drafter): the file holds the session's own QSA layers only, and a file with a draft
++    // layer is refused by its K/V layer count before anything is allocated.
++    l.max_kv_layers = (uint64_t) layers + (draft ? 1 : 0);
+     l.geometry = geometry_key(g);
+     l.layer_range = std::make_pair(ss.layer_lo, ss.layer_hi);
+     l.max_state_bytes = {z.gdn, ss.ple_hist ? z.ple : 0, tails, dead, block_pos};
+-    l.max_kv_bytes.assign(layers + 1, {});
++    l.max_kv_bytes.assign((size_t) l.max_kv_layers, {});
+     for (size_t j = 0; j < layers; ++j) {
+         const auto& st = owned(ss, j);
+         const int64_t upto = (int64_t) std::min<uint64_t>(tokens, (uint64_t) std::max<int64_t>(st.max_cells, 0));
+         if (!conversation_kv_part_sizes(st, g, upto, true, l.max_kv_bytes[j], error)) return false;
+     }
+-    const int64_t dupto = (int64_t) std::min<uint64_t>(tokens, (uint64_t) std::max<int64_t>(draft.max_cells, 0));
+-    if (!conversation_kv_part_sizes(draft, g, dupto, false, l.max_kv_bytes.back(), error)) return false;
++    if (draft) {
++        const int64_t dupto = (int64_t) std::min<uint64_t>(tokens, (uint64_t) std::max<int64_t>(draft->max_cells, 0));
++        if (!conversation_kv_part_sizes(*draft, g, dupto, false, l.max_kv_bytes.back(), error)) return false;
++    }
+     limits = std::move(l);
+     return true;
+ }
++bool conversation_session_read_limits(SessionReadLimits& limits, const SessionState& ss, const ModelGeometry& g,
++                                      const QsaState& draft, uint64_t max_tokens, uint64_t max_checkpoints,
++                                      std::string& error) {
++    return conversation_session_read_limits(limits, ss, g, &draft, max_tokens, max_checkpoints, error);
++}
+ 
+ bool conversation_snapshot_validate(const SavedConversation& image, const SessionState& ss,
+                                     const ModelGeometry& g, const QsaState* draft, std::string& error) {
+diff --git a/src/program/generate.cpp b/src/program/generate.cpp
+index f71a094..bc1cdaf 100644
+--- a/src/program/generate.cpp
++++ b/src/program/generate.cpp
+@@ -444,6 +444,11 @@ bool resident_stage_swaps(strata::core::FileExpertSource& src, const std::vector
+     return true;
+ }
+ 
++/// The engine's disaggregated role (--role): the whole runtime path (full, the default), the prefill half
++/// (read the prompt, save the session to --handoff-file, generate nothing) or the decode half (restore the
++/// session from --handoff-file before the first request, then generate from it).
++enum class EngineRole { full, prefill, decode };
++
+ struct Options {
+     std::string pack = "pack/full";
+     std::vector<int64_t> tokens;      // the prompt, PRE-TOKENIZED
+@@ -520,6 +525,13 @@ struct Options {
+     std::string kv_tier;
+     int32_t kv_tier_l1 = 0;
+     bool kv_tier_async = false;
++    /// The disaggregated role (docs/KV_DISAGGREGATION.md): "full" (the default: today's whole runtime path, byte
++    /// for byte), "prefill" (read the prompt, save the session to --handoff-file, generate nothing) or "decode"
++    /// (restore the session from --handoff-file before the first request, then generate from it).  The role is NOT
++    /// part of the session fingerprint: both roles must produce the SAME identity, or the restore refuses the file.
++    EngineRole role = EngineRole::full;
++    /// The session file the two roles share: the prefill role writes it, the decode role reads it.
++    std::string handoff_file;
+     bool kv_grow = false;              ///< the elastic K/V (--kv-grow, STRATA_KV_GROW=1; kvg_ensure)
+     std::string dump_residual;
+     /// The head input, `bb.mixed`.  It exists so the head can be SPLIT: steps 1-4 (the per-stream norm, the two
+@@ -863,6 +875,14 @@ void usage() {
+                  "  --kv-tier PATH       opt-in cold KV store directory (needs --kv-resident; one file per QSA\n"
+                  "                       layer). --kv-tier-l1 N bounds the group cache; --kv-tier-async opts into\n"
+                  "                       the tested background store worker (default: synchronous I/O)\n"
++                 "  --role full|prefill|decode  the disaggregated role (default full: today's whole path,\n"
++                 "                       unchanged). prefill reads the prompt, saves the session to --handoff-file\n"
++                 "                       and generates nothing; decode restores that file before its first request\n"
++                 "                       and generates from it. Both roles need the same --max-context, --kv,\n"
++                 "                       --kv-resident, --mtp and rope settings\n"
++                 "  --handoff-file PATH  the session file the two roles share (--role prefill writes it,\n"
++                 "                       --role decode reads it); the role manifest next to it names the\n"
++                 "                       setting that differs when the two roles disagree\n"
+                  "  --kv-grow            the K/V takes VRAM only for the cells the requests reach and the expert\n"
+                  "                       cache holds the rest, giving slots back as the context grows (one GPU, with\n"
+                  "                       --expert-profile; STRATA_KV_GROW=1/0 also). Default: the whole --max-context\n"
+@@ -2499,6 +2519,17 @@ int main(int argc, char** argv) {
+         else if (a == "--kv-tier") o.kv_tier = next("--kv-tier");
+         else if (a == "--kv-tier-l1") o.kv_tier_l1 = (int32_t) std::atoll(next("--kv-tier-l1"));
+         else if (a == "--kv-tier-async") o.kv_tier_async = true;
++        else if (a == "--role") {
++            const std::string v = next("--role");
++            if (v == "full") o.role = EngineRole::full;
++            else if (v == "prefill") o.role = EngineRole::prefill;
++            else if (v == "decode") o.role = EngineRole::decode;
++            else {
++                std::fprintf(stderr, "--role must be full, prefill or decode (got %s)\n", v.c_str());
++                return 2;
++            }
++        }
++        else if (a == "--handoff-file") o.handoff_file = next("--handoff-file");
+         else if (a == "--kv-grow") o.kv_grow = true;
+         else if (a == "--no-kv-grow") o.kv_grow = false;
+         else if (a == "--stream-token") o.stream_token = true;
+@@ -2802,6 +2833,22 @@ int main(int argc, char** argv) {
+         }
+         }
+     }
++    // ---- the disaggregated roles (docs/KV_DISAGGREGATION.md).  --role full is today's whole runtime path and
++    // changes nothing; the other two need a handoff file and the request path (--serve).
++    if (o.role != EngineRole::full && o.handoff_file.empty()) {
++        std::fprintf(stderr, "--role %s needs --handoff-file PATH\n",
++                     o.role == EngineRole::prefill ? "prefill" : "decode");
++        return 2;
++    }
++    if (o.role == EngineRole::full && !o.handoff_file.empty()) {
++        std::fprintf(stderr, "--handoff-file belongs to --role prefill and --role decode; --role full ignores it\n");
++        return 2;
++    }
++    if (o.role != EngineRole::full && !o.serve) {
++        std::fprintf(stderr, "--role %s needs --serve: the role works on the request path\n",
++                     o.role == EngineRole::prefill ? "prefill" : "decode");
++        return 2;
++    }
+ #if defined(STRATA_USE_HIP)
+     {   // gfx1151 (Strix Halo): the switches that are exact there are on by default (strata/core/arch_defaults.hpp); before
+         // any engine code reads its switches (they are read at first use), and the user's own settings are kept
+@@ -10870,6 +10917,411 @@ int main(int argc, char** argv) {
+                     }
+                 }).detach();
+         }
++        // The MTP drafter's K/V state, when there is one.  Without --mtp the drafter is never loaded, so its state
++        // is the default one (max_cells 0) and no snapshot can read it: the K/V extent would be invalid.  A session
++        // saved without a drafter holds the main layers' K/V only, and a file is restored with the same shape it was
++        // saved with (its K/V layer count decides).  This is the RAM snapshot path's own rule: no --mtp, no draft K/V.
++        const strata::core::QsaState* draft_state = use_mtp ? &mtp.kv_state() : nullptr;
++        // ---- the session file's two directions, factored out of the SAVE/RESTORE command so that the
++        // disaggregated roles use the same code: one save path, one restore path, one set of rules (the RAM
++        // preflight, the fingerprint, the file format, the error kinds).  The command answers the protocol
++        // (SAVED / RESTORED / SERR); these two only report what happened.
++        //   ok: the file was written / read.  refused: the engine's state is unchanged and the caller may go on.
++        //   fatal: the device state was touched, so the engine must not go on from a half-restored session.
++        enum class SessionOp { ok, refused, fatal };
++        auto session_save = [&](const std::string& path, std::string& e, size_t& tokens, size_t& bytes, double& ms,
++                                strata::core::SessionError& kind, bool& published) -> SessionOp {
++            tokens = 0;
++            bytes = 0;
++            ms = 0;
++            published = false;
++            kind = strata::core::SessionError::invalid;
++            if (path.empty()) { e = "missing path"; return SessionOp::refused; }
++            if (!stages.empty() || multi_gpu) {
++                e = "session files do not support --layer-split";
++                return SessionOp::refused;
++            }
++            if (o.peer_device >= 1) { e = "session files do not support --peer-device"; return SessionOp::refused; }
++            if (o.batch > 0) {
++                e = "session files do not support --batch (parallel requests)";
++                return SessionOp::refused;
++            }
++            if (o.prompt_cache <= 0) { e = "session files need --prompt-cache > 0"; return SessionOp::refused; }
++            const auto t0 = Clock::now();
++            auto elapsed = [&] { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
++            auto moving = [&](uint64_t done, uint64_t total) {
++                strata::core::progress_at("writing a session file, MiB", (int64_t) (done >> 20));
++                strata::core::progress_allow(0);   // a block moved: the ordinary watchdog limit again, and a beat
++                std::printf("SESSION %llu %llu\n", (unsigned long long) done, (unsigned long long) total);
++                std::fflush(stdout);
++            };
++            // a step that blocks in one call: its explicit allowance, announced before it starts
++            auto blocking = [&](const char* phase, uint64_t nbytes) {
++                const int64_t s = strata::core::session_phase_limit_s(nbytes);
++                strata::core::progress_at(phase);
++                strata::core::progress_allow(s);
++                std::printf("SWAIT %s %lld\n", phase, (long long) s);
++                std::fflush(stdout);
++            };
++            strata::core::progress_at("saving a session");
++            strata::core::SessionFileIdentity id;
++            try {
++                if (!session_identity(id, e, [&] { blocking("fingerprint", 2u << 20); })) {
++                    kind = strata::core::SessionError::io;
++                    return SessionOp::refused;
++                }
++            } catch (const std::bad_alloc&) {
++                e = "session identity: out of memory";
++                kind = strata::core::SessionError::memory;
++                return SessionOp::refused;
++            } catch (const std::exception& ex) {
++                e = std::string("session identity: ") + ex.what();
++                kind = strata::core::SessionError::io;
++                return SessionOp::refused;
++            }
++            if (!live_ok || live.empty()) { e = "no complete session to save"; return SessionOp::refused; }
++            size_t written = 0, kept = 0;
++            double capture_ms = 0;
++            try {
++                // RAM PREFLIGHT for the save (not a reservation), BEFORE anything is copied: the deepest
++                // checkpoint is chosen by reference, and the copies it will take (the list below and the one
++                // in `meta`), the copied live running state with its tokens and images, the K/V source
++                // directory and the 16 MiB write buffer are asked for above the parking floor.  Only the
++                // deepest checkpoint goes to disk (the next turn's resume point); the K/V is streamed from
++                // the authoritative pools straight into the file, without a full host capture.
++                strata::core::SessionSaveLive sl;
++                {
++                    strata::core::ConversationStateSizes z;
++                    std::string why;
++                    uint64_t state = UINT64_MAX;   // unknown sizes: the preflight refuses rather than guesses
++                    if (strata::core::conversation_session_sizes(g, ss, z, why)) {
++                        const uint64_t q = (uint64_t) std::max<int64_t>(ss.qsa_alloc, 0);
++                        const uint64_t per = (uint64_t) z.tail + z.dead + z.block_pos;
++                        if (q == 0 || per <= (UINT64_MAX - z.gdn - z.ple) / q) state = z.gdn + z.ple + q * per;
++                    }
++                    sl.state_bytes = state;
++                    sl.tokens = live.size();
++                    sl.images = live_imgs.size();
++                    sl.kv_layers = (uint64_t) std::max<int64_t>(ss.qsa_alloc, 0) + 1;
++                }
++                const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
++                if (o.session_save_reclaim) {
++                    const auto freed = strata::core::session_save_reclaim(
++                        checks, conversations, sl, floor, strata::core::available_host_bytes);
++                    if (freed.bytes || freed.checkpoints || freed.parked) {
++                        // A removed tail must not mark a later checkpoint at this length as a tail.
++                        if (tail_ckpt_len >= 0 && std::none_of(checks.begin(), checks.end(), [&](const auto& c) {
++                                return int64_t(c.ids.size()) == tail_ckpt_len;
++                            })) tail_ckpt_len = -1;
++                        std::fprintf(stderr, "strata serve: save reclaimed %zu checkpoints, %zu parked, "
++                                             "%zu host bytes; checking RAM again\n",
++                                     freed.checkpoints, freed.parked, freed.bytes);
++                    }
++                }
++                auto admit = [&](uint64_t need, std::string& why) {
++                    const auto mem = strata::core::sample_host_memory();
++                    const std::optional<uint64_t> avail = mem ? std::optional<uint64_t>(mem->available) : std::nullopt;
++                    if (strata::core::conversation_memory_admit(avail, need, floor)) return true;
++                    why = "not enough RAM to save the session (" +
++                          (need == UINT64_MAX ? std::string("unknown") : std::to_string(need >> 20)) +
++                          " MiB plus a floor of " + std::to_string((long long) o.conversation_cache_min_free_mib) +
++                          " MiB needed, " + ram_note(mem) + ")";
++                    return false;
++                };
++                std::vector<ConvCheckpoint> disk_checks;
++                std::string why;
++                if (!strata::core::session_save_checkpoints(checks, sl, admit, disk_checks, why)) {
++                    e = why;
++                    kind = strata::core::SessionError::memory;
++                    return SessionOp::refused;
++                }
++                kept = disk_checks.size();
++                const strata::core::ConversationView view{live, live_imgs, disk_checks, cvec_cached};
++                strata::core::SavedConversation meta;
++                std::vector<strata::core::SessionKvSource> sources;
++                // the live running state comes off the device in one synchronous copy
++                blocking("capture", sl.state_bytes == UINT64_MAX ? 0 : sl.state_bytes);
++                if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, draft_state, e)) {
++                    kind = strata::core::SessionError::io;
++                    return SessionOp::refused;
++                }
++                capture_ms = elapsed();
++                strata::core::SessionWriteOptions wo;
++                wo.min_free_bytes = (uint64_t) o.session_min_free_mib << 20;
++                wo.progress = moving;
++                wo.phase = blocking;
++                strata::core::SessionStatus st;
++                if (!strata::core::session_file_write(path, meta, sources, id, written, e, wo, &st)) {
++                    kind = st.error;
++                    published = st.published;
++                    return SessionOp::refused;
++                }
++                if (st.dir_flush_unsupported)
++                    std::fprintf(stderr, "strata serve: session saved to %s; this filesystem cannot flush a "
++                                         "folder, so the new name is not flushed\n", path.c_str());
++            } catch (const std::bad_alloc&) {
++                e = "not enough RAM to save the session";
++                kind = strata::core::SessionError::memory;
++                return SessionOp::refused;
++            }
++            tokens = live.size();
++            bytes = written;
++            ms = elapsed();
++            std::fprintf(stderr, "strata serve: session saved %zu tokens, %zu of %zu checkpoints, %zu bytes to %s "
++                         "in %.1f ms (state %.1f ms)\n", live.size(), kept, checks.size(), written, path.c_str(), ms,
++                         capture_ms);
++            return SessionOp::ok;
++        };
++        auto session_restore = [&](const std::string& path, std::string& e, size_t& tokens, size_t& bytes, double& ms,
++                                   strata::core::SessionError& kind) -> SessionOp {
++            tokens = 0;
++            bytes = 0;
++            ms = 0;
++            kind = strata::core::SessionError::invalid;
++            if (path.empty()) { e = "missing path"; return SessionOp::refused; }
++            if (!stages.empty() || multi_gpu) {
++                e = "session files do not support --layer-split";
++                return SessionOp::refused;
++            }
++            if (o.peer_device >= 1) { e = "session files do not support --peer-device"; return SessionOp::refused; }
++            if (o.batch > 0) {
++                e = "session files do not support --batch (parallel requests)";
++                return SessionOp::refused;
++            }
++            if (o.prompt_cache <= 0) { e = "session files need --prompt-cache > 0"; return SessionOp::refused; }
++            const auto t0 = Clock::now();
++            auto elapsed = [&] { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
++            auto moving = [&](uint64_t done, uint64_t total) {
++                strata::core::progress_at("reading a session file, MiB", (int64_t) (done >> 20));
++                strata::core::progress_allow(0);   // a block moved: the ordinary watchdog limit again, and a beat
++                std::printf("SESSION %llu %llu\n", (unsigned long long) done, (unsigned long long) total);
++                std::fflush(stdout);
++            };
++            // a step that blocks in one call: its explicit allowance, announced before it starts
++            auto blocking = [&](const char* phase, uint64_t nbytes) {
++                const int64_t s = strata::core::session_phase_limit_s(nbytes);
++                strata::core::progress_at(phase);
++                strata::core::progress_allow(s);
++                std::printf("SWAIT %s %lld\n", phase, (long long) s);
++                std::fflush(stdout);
++            };
++            strata::core::progress_at("restoring a session");
++            strata::core::SessionFileIdentity id;
++            try {
++                if (!session_identity(id, e, [&] { blocking("fingerprint", 2u << 20); })) {
++                    kind = strata::core::SessionError::io;
++                    return SessionOp::refused;
++                }
++            } catch (const std::bad_alloc&) {
++                e = "session identity: out of memory";
++                kind = strata::core::SessionError::memory;
++                return SessionOp::refused;
++            } catch (const std::exception& ex) {
++                e = std::string("session identity: ") + ex.what();
++                kind = strata::core::SessionError::io;
++                return SessionOp::refused;
++            }
++            strata::core::SavedConversation image;
++            size_t written = 0;
++            try {
++                // bounds this session can ever restore (geometry, layer range, tokens, checkpoints, every
++                // state and K/V part), checked as the file is parsed and before each array is allocated; the
++                // file size follows from them.  The RAM the parse needs at its peak is asked first.
++                strata::core::SessionReadLimits limits;
++                limits.progress = moving;
++                const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
++                limits.admit = [floor, &o](uint64_t need, std::string& why) {
++                    const auto mem = strata::core::sample_host_memory();
++                    const std::optional<uint64_t> avail = mem ? std::optional<uint64_t>(mem->available) : std::nullopt;
++                    if (strata::core::conversation_memory_admit(avail, need, floor)) return true;
++                    why = "not enough RAM to read it (" + std::to_string(need >> 20) + " MiB plus a floor of " +
++                          std::to_string((long long) o.conversation_cache_min_free_mib) + " MiB needed, " +
++                          ram_note(mem) + ")";
++                    return false;
++                };
++                if (!strata::core::conversation_session_read_limits(
++                        limits, ss, g, draft_state, (uint64_t) o.max_context,
++                        (uint64_t) std::max(o.prompt_cache, 1), e)) {
++                    kind = strata::core::SessionError::io;
++                    return SessionOp::refused;
++                }
++                strata::core::SessionStatus st;
++                if (!strata::core::session_file_read(path, id, image, written, e, limits, &st)) {
++                    kind = st.error;
++                    return SessionOp::refused;
++                }
++            } catch (const std::bad_alloc&) {
++                e = "not enough RAM to read the session";
++                kind = strata::core::SessionError::memory;
++                return SessionOp::refused;
++            }
++            const double read_ms = elapsed();
++            // the whole image against this engine, still without any device write
++            blocking("validate", written);
++            if (!strata::core::conversation_snapshot_validate(image, ss, g, draft_state, e)) {
++                kind = strata::core::SessionError::invalid;
++                return SessionOp::refused;
++            }
++            // the elastic K/V (--kv-grow) maps only the cells it has grown to: make room for the file's cells
++            if (!kvg_ensure((int64_t) image.live.ids.size() + 256, adapt_quiesce)) {
++                e = "the K/V cannot grow to the saved conversation: no VRAM is left";
++                kind = strata::core::SessionError::memory;
++                return SessionOp::refused;
++            }
++            conversations.take_reuse();   // retained K/V described the outgoing session
++            live_ok = false;
++            // host -> device in synchronous copies of the whole state: one bounded allowance
++            blocking("transfer", written);
++            if (strata::core::conversation_snapshot_restore(image, ss, g, draft_state, e) !=
++                strata::core::ConversationRestore::restored) {
++                // validated above: a failure here is a transfer failure, after device writes began - never
++                // decode from a partial state; the server starts the engine again
++                std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n", path.c_str(),
++                             e.c_str());
++                e = "restoring the session file failed after the device state was changed: " + e;
++                return SessionOp::fatal;
++            }
++            live = std::move(image.live.ids);
++            live_imgs = std::move(image.live.imgs);
++            checks = std::move(image.checkpoints);
++            for (const ConvCheckpoint& c : checks) check_clock = std::max(check_clock, c.used);
++            cvec_cached = image.cvec;
++            live_ok = true;
++            if (nan_flush) {   // #879: the file replaced the poisoned session; the parked ones go (no slots here)
++                nan_flush = false;
++                const size_t n_parked = conversations.clear();
++                std::fprintf(stderr, "strata serve: after non-finite logits (#879): the restored session "
++                                     "replaces the live one; dropped %zu parked conversation%s\n", n_parked,
++                             n_parked == 1 ? "" : "s");
++            }
++            tokens = live.size();
++            bytes = written;
++            ms = elapsed();
++            std::fprintf(stderr, "strata serve: session restored %zu tokens, %zu checkpoints, %zu bytes from %s "
++                         "in %.1f ms (read+check %.1f ms)\n", live.size(), checks.size(), written, path.c_str(), ms,
++                         read_ms);
++            return SessionOp::ok;
++        };
++        // ---- the role manifest: the settings the two roles must agree on, written next to the handoff file by
++        // the prefill role and read by the decode role.  The session file's own fingerprint already refuses a
++        // mismatch (the config fingerprint covers --max-context, --kv, --kv-resident, --mtp and the rope); this
++        // names the setting that differs.  A missing manifest only means the fingerprint check stands alone.
++        auto role_manifest_path = [](const std::string& handoff) { return handoff + ".role"; };
++        auto role_settings = [&]() {
++            // the settings that must be equal on both sides, as text: the same text on both sides compares equal
++            std::vector<std::pair<std::string, std::string>> v;
++            v.emplace_back("max_context", std::to_string(o.max_context));
++            v.emplace_back("kv", o.kv);
++            v.emplace_back("kv_resident", std::to_string(o.kv_resident));
++            v.emplace_back("mtp", o.mtp.empty() ? "0" : "1");
++            v.emplace_back("mtp_window", o.mtp.empty() ? "-1" : std::to_string(o.mtp_window));
++            char buf[64];
++            v.emplace_back("rope_type", std::to_string((int64_t) rope_cfg.type));
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.freq_base);
++            v.emplace_back("rope_freq_base", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.factor);
++            v.emplace_back("rope_factor", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.freq_scale());
++            v.emplace_back("rope_freq_scale", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.orig_ctx);
++            v.emplace_back("rope_orig_ctx", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.ext_factor);
++            v.emplace_back("rope_ext_factor", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.attn_factor);
++            v.emplace_back("rope_attn_factor", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.beta_fast);
++            v.emplace_back("rope_beta_fast", buf);
++            std::snprintf(buf, sizeof buf, "%.17g", rope_cfg.beta_slow);
++            v.emplace_back("rope_beta_slow", buf);
++            return v;
++        };
++        auto role_manifest_write = [&](const std::string& handoff) -> bool {
++            const std::string mp = role_manifest_path(handoff);
++            std::FILE* f = std::fopen(mp.c_str(), "wb");
++            if (!f) return false;
++            for (const auto& p : role_settings()) std::fprintf(f, "%s=%s\n", p.first.c_str(), p.second.c_str());
++            std::fclose(f);
++            return true;
++        };
++        auto role_manifest_check = [&](const std::string& handoff, std::string& why) -> bool {
++            const std::string mp = role_manifest_path(handoff);
++            std::FILE* f = std::fopen(mp.c_str(), "rb");
++            if (!f) return true;   // no manifest: the session file's own fingerprint is the check
++            std::vector<std::pair<std::string, std::string>> theirs;
++            char line[512];
++            while (std::fgets(line, sizeof line, f) != nullptr) {
++                std::string s(line);
++                while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
++                const size_t eq = s.find('=');
++                if (eq == std::string::npos) continue;
++                theirs.emplace_back(s.substr(0, eq), s.substr(eq + 1));
++            }
++            std::fclose(f);
++            static const struct { const char* key; const char* flag; } names[] = {
++                {"max_context", "--max-context"}, {"kv", "--kv"}, {"kv_resident", "--kv-resident"},
++                {"mtp", "--mtp"}, {"mtp_window", "--mtp-window"}, {"rope_type", "the rope settings"},
++                {"rope_freq_base", "the rope settings"}, {"rope_factor", "the rope settings"},
++                {"rope_freq_scale", "the rope settings"}, {"rope_orig_ctx", "the rope settings"},
++                {"rope_ext_factor", "the rope settings"}, {"rope_attn_factor", "the rope settings"},
++                {"rope_beta_fast", "the rope settings"}, {"rope_beta_slow", "the rope settings"}};
++            for (const auto& p : role_settings()) {
++                std::string theirs_value;
++                bool found = false;
++                for (const auto& t : theirs)
++                    if (t.first == p.first) {
++                        theirs_value = t.second;
++                        found = true;
++                        break;
++                    }
++                if (!found) continue;   // an older manifest: the fingerprint is the check
++                if (theirs_value == p.second) continue;
++                std::string flag = p.first;
++                for (const auto& n : names)
++                    if (p.first == n.key) {
++                        flag = n.flag;
++                        break;
++                    }
++                why = std::string(flag) + " is " + p.second + " here and " + theirs_value +
++                      " in the prefill role's manifest: the two roles must run with the same --max-context, --kv, "
++                      "--kv-resident, --mtp and rope settings";
++                return false;
++            }
++            return true;
++        };
++        // ---- the decode role: the handoff file is restored BEFORE the engine says READY, so a missing or
++        // unreadable file is a refusal to serve (the engine exits non-zero) and never a generation from an empty
++        // state.  The decode engine then continues from the restored session through the ordinary
++        // conversation-resume path: the request carries the same prompt ids and the prefix match skips the read.
++        if (o.role == EngineRole::decode) {
++            std::string e;
++            if (!ver.wait_commit(e)) {
++                std::fprintf(stderr, "strata serve: the decode role cannot serve: %s\n", e.c_str());
++                std::printf("ERR decode: %s\n", e.c_str());
++                std::fflush(stdout);
++                return 1;
++            }
++            std::string mismatch;
++            if (!role_manifest_check(o.handoff_file, mismatch)) {
++                std::fprintf(stderr, "strata serve: the decode role refuses the handoff file %s: %s\n",
++                             o.handoff_file.c_str(), mismatch.c_str());
++                std::printf("ERR decode: %s\n", mismatch.c_str());
++                std::fflush(stdout);
++                return 1;
++            }
++            size_t tokens = 0, bytes = 0;
++            double ms = 0;
++            strata::core::SessionError kind = strata::core::SessionError::invalid;
++            const auto op = session_restore(o.handoff_file, e, tokens, bytes, ms, kind);
++            if (op != SessionOp::ok) {
++                std::fprintf(stderr, "strata serve: the decode role refuses to serve: the handoff file %s could not be "
++                                     "restored: %s\n", o.handoff_file.c_str(), e.c_str());
++                std::printf("%s %s\n", op == SessionOp::fatal ? "FATAL" : "ERR", e.c_str());
++                std::fflush(stdout);
++                return 1;
++            }
++            std::printf("RESTORED %zu %zu %.1f\n", tokens, bytes, ms);
++            std::fflush(stdout);
++        }
+         std::printf("READY %lld stop\n", (long long) o.max_context);   // "stop": this engine honours STOP
+         std::fflush(stdout);
+         std::string line;
+@@ -11763,224 +12215,40 @@ int main(int argc, char** argv) {
+             if (line.rfind("SAVE ", 0) == 0 || line.rfind("RESTORE ", 0) == 0) {
+                 const bool save = line[0] == 'S';
+                 const std::string path = line.substr(save ? 5 : 8);
+-                const auto t0 = Clock::now();
+-                auto ms = [&] { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+-                auto refuse = [&](const std::string& why, strata::core::SessionError kind = strata::core::SessionError::invalid,
+-                                  bool published = false) {
++                // The two directions live above (session_save / session_restore): the disaggregated roles use the
++                // same code, so there is one save path and one restore path.  The command answers the protocol:
++                // SAVED / RESTORED <tokens> <bytes> <ms>, SERR <kind> <published> <reason> for a refusal that
++                // left the engine in step, and FATAL for one that did not.
++                std::string e;
++                size_t tokens = 0, bytes = 0;
++                double ms = 0;
++                strata::core::SessionError kind = strata::core::SessionError::invalid;
++                bool published = false;
++                if (!ver.wait_commit(err)) {
++                    std::printf("ERR %s\n", err.c_str());
++                    return 1;
++                }
++                const auto op = save ? session_save(path, e, tokens, bytes, ms, kind, published)
++                                     : session_restore(path, e, tokens, bytes, ms, kind);
++                if (op == SessionOp::ok) {
++                    std::printf("%s %zu %zu %.1f\n", save ? "SAVED" : "RESTORED", tokens, bytes, ms);
++                    std::fflush(stdout);
++                } else if (op == SessionOp::refused) {
+                     std::fprintf(stderr, "strata serve: session %s %s: %s\n", save ? "save" : "restore", path.c_str(),
+-                                 why.c_str());
+-                    std::string one = why;   // one protocol line
++                                 e.c_str());
++                    std::string one = e;   // one protocol line
+                     for (char& c : one) if (c == '\n' || c == '\r') c = ' ';
+                     std::printf("SERR %s %d %s\n", strata::core::session_error_name(kind), published ? 1 : 0, one.c_str());
+                     std::fflush(stdout);
+                     err.clear();
+-                };
+-                auto moving = [&](uint64_t done, uint64_t total) {
+-                    strata::core::progress_at(save ? "writing a session file, MiB" : "reading a session file, MiB",
+-                                              (int64_t) (done >> 20));
+-                    strata::core::progress_allow(0);   // a block moved: the ordinary watchdog limit again, and a beat
+-                    std::printf("SESSION %llu %llu\n", (unsigned long long) done, (unsigned long long) total);
+-                    std::fflush(stdout);
+-                };
+-                // a step that blocks in one call: its explicit allowance, on both sides, announced before it starts
+-                auto blocking = [&](const char* phase, uint64_t bytes) {
+-                    const int64_t s = strata::core::session_phase_limit_s(bytes);
+-                    strata::core::progress_at(phase);
+-                    strata::core::progress_allow(s);
+-                    std::printf("SWAIT %s %lld\n", phase, (long long) s);
++                } else {
++                    // the device state was touched: never go on from a half-restored session
++                    std::fprintf(stderr, "strata serve: session %s %s: %s\n", save ? "save" : "restore", path.c_str(),
++                                 e.c_str());
++                    std::printf("FATAL %s\n", e.c_str());
+                     std::fflush(stdout);
+-                };
+-                strata::core::progress_at(save ? "saving a session" : "restoring a session");
+-                if (path.empty()) { refuse("missing path"); continue; }
+-                if (!stages.empty() || multi_gpu) { refuse("session files do not support --layer-split"); continue; }
+-                if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
+-                if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
+-                if (o.prompt_cache <= 0) { refuse("session files need --prompt-cache > 0"); continue; }
+-                if (!ver.wait_commit(err)) {
+-                    std::printf("ERR %s\n", err.c_str());
+                     return 1;
+                 }
+-                strata::core::SessionFileIdentity id;
+-                try {
+-                    if (!session_identity(id, err, [&] { blocking("fingerprint", 2u << 20); })) {
+-                        refuse(err, strata::core::SessionError::io);
+-                        continue;
+-                    }
+-                } catch (const std::bad_alloc&) {
+-                    refuse("session identity: out of memory", strata::core::SessionError::memory);
+-                    continue;
+-                } catch (const std::exception& e) {
+-                    refuse(std::string("session identity: ") + e.what(), strata::core::SessionError::io);
+-                    continue;
+-                }
+-                if (save) {
+-                    if (!live_ok || live.empty()) { refuse("no complete session to save"); continue; }
+-                    size_t bytes = 0, kept = 0;
+-                    double capture_ms = 0;
+-                    try {
+-                        // RAM PREFLIGHT for the save (not a reservation), BEFORE anything is copied: the deepest
+-                        // checkpoint is chosen by reference, and the copies it will take (the list below and the one
+-                        // in `meta`), the copied live running state with its tokens and images, the K/V source
+-                        // directory and the 16 MiB write buffer are asked for above the parking floor.  Only the
+-                        // deepest checkpoint goes to disk (the next turn's resume point); the K/V is streamed from
+-                        // the authoritative pools straight into the file, without a full host capture.
+-                        strata::core::SessionSaveLive sl;
+-                        {
+-                            strata::core::ConversationStateSizes z;
+-                            std::string why;
+-                            uint64_t state = UINT64_MAX;   // unknown sizes: the preflight refuses rather than guesses
+-                            if (strata::core::conversation_session_sizes(g, ss, z, why)) {
+-                                const uint64_t q = (uint64_t) std::max<int64_t>(ss.qsa_alloc, 0);
+-                                const uint64_t per = (uint64_t) z.tail + z.dead + z.block_pos;
+-                                if (q == 0 || per <= (UINT64_MAX - z.gdn - z.ple) / q) state = z.gdn + z.ple + q * per;
+-                            }
+-                            sl.state_bytes = state;
+-                            sl.tokens = live.size();
+-                            sl.images = live_imgs.size();
+-                            sl.kv_layers = (uint64_t) std::max<int64_t>(ss.qsa_alloc, 0) + 1;
+-                        }
+-                        const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
+-                        if (o.session_save_reclaim) {
+-                            const auto freed = strata::core::session_save_reclaim(
+-                                checks, conversations, sl, floor, strata::core::available_host_bytes);
+-                            if (freed.bytes || freed.checkpoints || freed.parked) {
+-                                // A removed tail must not mark a later checkpoint at this length as a tail.
+-                                if (tail_ckpt_len >= 0 && std::none_of(checks.begin(), checks.end(), [&](const auto& c) {
+-                                        return int64_t(c.ids.size()) == tail_ckpt_len;
+-                                    })) tail_ckpt_len = -1;
+-                                std::fprintf(stderr, "strata serve: save reclaimed %zu checkpoints, %zu parked, "
+-                                                     "%zu host bytes; checking RAM again\n",
+-                                             freed.checkpoints, freed.parked, freed.bytes);
+-                            }
+-                        }
+-                        auto admit = [&](uint64_t need, std::string& why) {
+-                            const auto mem = strata::core::sample_host_memory();
+-                            const std::optional<uint64_t> avail = mem ? std::optional<uint64_t>(mem->available) : std::nullopt;
+-                            if (strata::core::conversation_memory_admit(avail, need, floor)) return true;
+-                            why = "not enough RAM to save the session (" +
+-                                  (need == UINT64_MAX ? std::string("unknown") : std::to_string(need >> 20)) +
+-                                  " MiB plus a floor of " + std::to_string((long long) o.conversation_cache_min_free_mib) +
+-                                  " MiB needed, " + ram_note(mem) + ")";
+-                            return false;
+-                        };
+-                        std::vector<ConvCheckpoint> disk_checks;
+-                        std::string why;
+-                        if (!strata::core::session_save_checkpoints(checks, sl, admit, disk_checks, why)) {
+-                            refuse(why, strata::core::SessionError::memory);
+-                            continue;
+-                        }
+-                        kept = disk_checks.size();
+-                        const strata::core::ConversationView view{live, live_imgs, disk_checks, cvec_cached};
+-                        strata::core::SavedConversation meta;
+-                        std::vector<strata::core::SessionKvSource> sources;
+-                        // the live running state comes off the device in one synchronous copy
+-                        blocking("capture", sl.state_bytes == UINT64_MAX ? 0 : sl.state_bytes);
+-                        if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, mtp.kv_state(),
+-                                                                         err)) {
+-                            refuse(err, strata::core::SessionError::io);
+-                            continue;
+-                        }
+-                        capture_ms = ms();
+-                        strata::core::SessionWriteOptions wo;
+-                        wo.min_free_bytes = (uint64_t) o.session_min_free_mib << 20;
+-                        wo.progress = moving;
+-                        wo.phase = blocking;
+-                        strata::core::SessionStatus st;
+-                        if (!strata::core::session_file_write(path, meta, sources, id, bytes, err, wo, &st)) {
+-                            refuse(err, st.error, st.published);
+-                            continue;
+-                        }
+-                        if (st.dir_flush_unsupported)
+-                            std::fprintf(stderr, "strata serve: session saved to %s; this filesystem cannot flush a "
+-                                                 "folder, so the new name is not flushed\n", path.c_str());
+-                    } catch (const std::bad_alloc&) {
+-                        refuse("not enough RAM to save the session", strata::core::SessionError::memory);
+-                        continue;
+-                    }
+-                    std::fprintf(stderr, "strata serve: session saved %zu tokens, %zu of %zu checkpoints, %zu bytes to %s "
+-                                 "in %.1f ms (state %.1f ms)\n", live.size(), kept, checks.size(), bytes,
+-                                 path.c_str(), ms(), capture_ms);
+-                    std::printf("SAVED %zu %zu %.1f\n", live.size(), bytes, ms());
+-                } else {
+-                    strata::core::SavedConversation image;
+-                    size_t bytes = 0;
+-                    try {
+-                        // bounds this session can ever restore (geometry, layer range, tokens, checkpoints, every
+-                        // state and K/V part), checked as the file is parsed and before each array is allocated; the
+-                        // file size follows from them.  The RAM the parse needs at its peak is asked first.
+-                        strata::core::SessionReadLimits limits;
+-                        limits.progress = moving;
+-                        const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
+-                        limits.admit = [floor, &o](uint64_t need, std::string& why) {
+-                            const auto mem = strata::core::sample_host_memory();
+-                            const std::optional<uint64_t> avail = mem ? std::optional<uint64_t>(mem->available) : std::nullopt;
+-                            if (strata::core::conversation_memory_admit(avail, need, floor)) return true;
+-                            why = "not enough RAM to read it (" + std::to_string(need >> 20) + " MiB plus a floor of " +
+-                                  std::to_string((long long) o.conversation_cache_min_free_mib) + " MiB needed, " +
+-                                  ram_note(mem) + ")";
+-                            return false;
+-                        };
+-                        if (!strata::core::conversation_session_read_limits(
+-                                limits, ss, g, mtp.kv_state(), (uint64_t) o.max_context,
+-                                (uint64_t) std::max(o.prompt_cache, 1), err)) {
+-                            refuse(err, strata::core::SessionError::io);
+-                            continue;
+-                        }
+-                        strata::core::SessionStatus st;
+-                        if (!strata::core::session_file_read(path, id, image, bytes, err, limits, &st)) {
+-                            refuse(err, st.error);
+-                            continue;
+-                        }
+-                    } catch (const std::bad_alloc&) {
+-                        refuse("not enough RAM to read the session", strata::core::SessionError::memory);
+-                        continue;
+-                    }
+-                    const double read_ms = ms();
+-                    // the whole image against this engine, still without any device write
+-                    blocking("validate", bytes);
+-                    if (!strata::core::conversation_snapshot_validate(image, ss, g, mtp.kv_state(), err)) {
+-                        refuse(err);
+-                        continue;
+-                    }
+-                    // the elastic K/V (--kv-grow) maps only the cells it has grown to: make room for the file's cells
+-                    if (!kvg_ensure((int64_t) image.live.ids.size() + 256, adapt_quiesce)) {
+-                        refuse("the K/V cannot grow to the saved conversation: no VRAM is left", strata::core::SessionError::memory);
+-                        continue;
+-                    }
+-                    conversations.take_reuse();   // retained K/V described the outgoing session
+-                    live_ok = false;
+-                    // host -> device in synchronous copies of the whole state: one bounded allowance
+-                    blocking("transfer", bytes);
+-                    if (strata::core::conversation_snapshot_restore(image, ss, g, mtp.kv_state(), err) !=
+-                        strata::core::ConversationRestore::restored) {
+-                        // validated above: a failure here is a transfer failure, after device writes began - never
+-                        // decode from a partial state; the server starts the engine again
+-                        std::fprintf(stderr, "strata serve: session restore %s: transfer failed: %s\n", path.c_str(),
+-                                     err.c_str());
+-                        std::printf("FATAL restoring the session file failed after the device state was changed: %s\n",
+-                                    err.c_str());
+-                        std::fflush(stdout);
+-                        return 1;
+-                    }
+-                    live = std::move(image.live.ids);
+-                    live_imgs = std::move(image.live.imgs);
+-                    checks = std::move(image.checkpoints);
+-                    for (const ConvCheckpoint& c : checks) check_clock = std::max(check_clock, c.used);
+-                    cvec_cached = image.cvec;
+-                    live_ok = true;
+-                    if (nan_flush) {   // #879: the file replaced the poisoned session; the parked ones go (no slots here)
+-                        nan_flush = false;
+-                        const size_t n_parked = conversations.clear();
+-                        std::fprintf(stderr, "strata serve: after non-finite logits (#879): the restored session "
+-                                             "replaces the live one; dropped %zu parked conversation%s\n", n_parked,
+-                                     n_parked == 1 ? "" : "s");
+-                    }
+-                    std::fprintf(stderr, "strata serve: session restored %zu tokens, %zu checkpoints, %zu bytes from %s "
+-                                 "in %.1f ms (read+check %.1f ms)\n", live.size(), checks.size(), bytes, path.c_str(),
+-                                 ms(), read_ms);
+-                    std::printf("RESTORED %zu %zu %.1f\n", live.size(), bytes, ms());
+-                }
+-                std::fflush(stdout);
+                 continue;
+             }
+             const bool geni = line.rfind("GENI ", 0) == 0;
+@@ -13892,6 +14160,54 @@ int main(int argc, char** argv) {
+             std::vector<int32_t> consumed;
+             consumed.reserve((size_t) (n + max_new + S));
+             for (int64_t i = 0; i < p; ++i) consumed.push_back((int32_t) ids[(size_t) i]);
++            // ---- the prefill role: the prompt is read, the session goes to the handoff file, and no token is
++            // generated.  The handoff carries the prefix the prompt read computed: the last prompt token's K/V is
++            // the first decode window's (the read covers [0, n-1)), so the decode role reads that one token itself
++            // and continues from there - the same first window the control engine runs.
++            if (o.role == EngineRole::prefill) {
++                if (cancelled) {
++                    std::fprintf(stderr, "strata serve: the prefill role does not save a cancelled prompt\n");
++                    std::printf("ERR prefill: the prompt read was cancelled\n");
++                    std::fflush(stdout);
++                    return 1;
++                }
++                live = consumed;
++                live_imgs = imgs_below(req_imgs, (int64_t) live.size());
++                live_ok = true;
++                // A checkpoint longer than the live prefix is not a prefix of it, and the handoff file would
++                // refuse the pair ("a checkpoint is not a live token prefix").  Such a checkpoint was taken at a
++                // position the prompt read did not reach (a merged first window), so it goes with the state.
++                checks.erase(std::remove_if(checks.begin(), checks.end(), [&](const ConvCheckpoint& c) {
++                                 return (int64_t) c.ids.size() > (int64_t) live.size();
++                             }), checks.end());
++                if (tail_ckpt_len > (int64_t) live.size()) tail_ckpt_len = -1;
++                std::string e;
++                if (!ver.wait_commit(e)) {
++                    std::fprintf(stderr, "strata serve: the prefill role cannot serve: %s\n", e.c_str());
++                    std::printf("ERR prefill: %s\n", e.c_str());
++                    std::fflush(stdout);
++                    return 1;
++                }
++                size_t tokens = 0, bytes = 0;
++                double ms = 0;
++                strata::core::SessionError kind = strata::core::SessionError::invalid;
++                bool published = false;
++                const auto op = session_save(o.handoff_file, e, tokens, bytes, ms, kind, published);
++                if (op != SessionOp::ok) {
++                    std::fprintf(stderr, "strata serve: the prefill role could not save the handoff file %s: %s\n",
++                                 o.handoff_file.c_str(), e.c_str());
++                    std::printf("ERR prefill: %s\n", e.c_str());
++                    std::fflush(stdout);
++                    return 1;
++                }
++                if (!role_manifest_write(o.handoff_file))
++                    std::fprintf(stderr, "strata serve: the prefill role could not write the role manifest %s: the "
++                                         "decode role has only the session file's own fingerprint\n",
++                                 role_manifest_path(o.handoff_file).c_str());
++                std::printf("PREFILLED %zu %zu %.1f\n", tokens, bytes, ms);
++                std::fflush(stdout);
++                continue;   // no token, no DONE: the decode role takes it from here
++            }
+             const char* finish = "length";
+             const Clock::time_point d0 = Clock::now();
+             // STRATA_DECODE_TIMING=1: where a request's decode time goes (one line per request)

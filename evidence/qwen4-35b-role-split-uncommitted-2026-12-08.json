@@ -1,0 +1,42 @@
+{
+ "recorded_at": "2026-12-08T07:05:00Z",
+ "agent": "codex",
+ "scope": "The Strata engine's --role prefill|decode disaggregation. It exists only as uncommitted work in the B550 compute machine's checkout; no committed revision of it exists in this repository or on the remote.",
+ "source": {
+  "host": "b550-zt (the B550 compute machine)",
+  "checkout": "/home/kearm/src/strata-port",
+  "base_revision": "ddbfd39357bcb15b85fea727324841156516a274",
+  "patch_file": "evidence/qwen4-35b-role-split-uncommitted-2026-12-08.patch",
+  "patch_bytes": 62489,
+  "patch_sha256": "0fd8c4ad85b1482bd135be5591c03aff6f676e37a6f5508b68d6292740bdf095",
+  "capture_command": "git diff > /tmp/b550-pre-kvtier-rolework.patch, taken before the KV cold-tier fix was applied to the same checkout",
+  "apply_command": "git apply --check evidence/qwen4-35b-role-split-uncommitted-2026-12-08.patch"
+ },
+ "findings": [
+  "The patch adds the engine's --role full|prefill|decode split with --handoff-file: the prefill role reads the prompt and saves the session state to the handoff file without generating a token, and the decode role restores that file before it serves, refusing to serve when the file is missing or unreadable.",
+  "The patch touches four files: src/program/generate.cpp (the role enum, the argument parsing, the prefill save path and the decode restore path), serve/server.py, src/core/conversation_state.cpp and include/strata/core/conversation_snapshot.hpp.",
+  "The acceptance gate for this work is tools/disagg_acceptance.py on B550, whose receipt at build/reports/disagg-acceptance/receipt.json passed on 2026-12-05: 66321276 bytes restored, an 82.1 ms restore, 19 of 19 prompt tokens reused, a decode time to first token of 56.3 ms against a 736.4 ms control, and a refusal arm that exited 2 and generated nothing.",
+  "This is the mechanism that keeps a cold prefill warm for the dictation correction path. The KV cold tier does not do this: it pages K/V beyond the resident window and its L2 store stayed header-only on lane A."
+ ],
+ "commands": [
+  {
+   "command": "ssh b550-zt 'cd /home/kearm/src/strata-port && git diff > /tmp/b550-pre-kvtier-rolework.patch'",
+   "exit_code": 0
+  },
+  {
+   "command": "scp b550-zt:/tmp/b550-pre-kvtier-rolework.patch evidence/qwen4-35b-role-split-uncommitted-2026-12-08.patch",
+   "exit_code": 0
+  },
+  {
+   "command": "ssh b550-zt 'cd /home/kearm/src/strata-port && git rev-parse HEAD'",
+   "exit_code": 0
+  }
+ ],
+ "result": "The only copy of the role split is now a tracked file in the main machine's Git authority. The patch applies to the recorded base revision, which is what the B550 checkout was built from.",
+ "non_claims": [
+  "The patch is not compiled or tested here: the CUDA build of this work ran on B550, and this repository's tree does not contain it.",
+  "The acceptance receipt cited above is B550's own build output at a different revision; it is the evidence for the role split's behaviour, not a receipt for this capture.",
+  "This capture does not merge the role split onto the main branch, and it does not put the role split into the serving path of either lane.",
+  "The patch predates the KV cold-tier fix, so applying it to a tree that already carries that fix conflicts in src/program/generate.cpp."
+ ]
+}
