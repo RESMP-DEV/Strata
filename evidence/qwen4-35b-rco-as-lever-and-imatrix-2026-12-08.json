@@ -1,0 +1,279 @@
+{
+  "schema": "strata-evidence-v1",
+  "recorded_at": "2026-12-08T05:35:00Z",
+  "title": "RCO allocation as a lever on our own reduction: the Unsloth imatrix is per-expert, and the composed byte budget",
+  "question": "Can we use the RCO number to reduce our own model, working differently from ISTA-DASLab, and combine it with the Unsloth data?",
+  "direct_answer": "Yes, and the three levers compose. (1) The published RCO per-tensor bit allocation is usable as the budget and the block-level prior: adopting IQ3_XXS verbatim gives 12,561,940,480 B (11.6992 GiB) of expert weights. (2) Layering our own 25% expert pruning mask on top gives 9,468,624,896 B (8.8183 GiB), a 2.8809 GiB saving, 24.62% of the expert pool rather than 25% because blk.40 is the MTP head and is outside our 40-row mask. (3) The Unsloth importance matrix imatrix_unsloth.gguf_file carries PER-EXPERT statistics for the expert tensors, not per-tensor: each expert tensor has in_sum2 [n_in, 256], counts [1, 256] and in_sum [n_in, 256] where the 256 is the expert axis. That is finer-grained than RCO's published map, which assigns one type to all 256 experts of a block. The consequence is that the imatrix can drive the pruning decision and the within-tensor importance weighting, but it cannot drive per-expert bit widths, because the Strata native pack stores one gate/up type and one down type per layer.",
+  "imatrix_artifact": {
+    "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "path": "imatrix_unsloth.gguf_file",
+    "bytes": 389173984,
+    "sha256_lfs_oid": "47db5944ed3727c94f750061785bdb5949f34e77e8e5ecc715f313d9e5e96694",
+    "git_oid": "308b1af4ee525afb2e248a566472e05f009d792b",
+    "xet_hash": "07c15d3248719b847c62fdb4033e9ffb44a9e75889a9511883fbbc70df0aadd3",
+    "header": {
+      "magic": "GGUF",
+      "version": 3,
+      "tensor_count": 2528,
+      "kv_count": 5,
+      "general.type": "imatrix",
+      "imatrix.datasets": "array(type=8, n=1)",
+      "imatrix.chunk_count": 93,
+      "imatrix.chunk_size": 4096,
+      "imatrix.stats_schema": "array(type=8, n=12)"
+    },
+    "structure": "2528 tensors = 632 entries x 4 statistics per entry: .in_sum2, .counts, .in_sum, .stats[12]. The 632 matches the GGUF KV quantize.imatrix.entries_count = 632 recorded on the Unsloth UD-Q4_K_M shard.",
+    "per_expert_statistics": {
+      "ffn_gate_exps.weight": {
+        "in_sum2": [
+          2048,
+          256
+        ],
+        "counts": [
+          1,
+          256
+        ],
+        "in_sum": [
+          2048,
+          256
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "ffn_up_exps.weight": {
+        "in_sum2": [
+          2048,
+          256
+        ],
+        "counts": [
+          1,
+          256
+        ],
+        "in_sum": [
+          2048,
+          256
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "ffn_down_exps.weight": {
+        "in_sum2": [
+          512,
+          256
+        ],
+        "counts": [
+          1,
+          256
+        ],
+        "in_sum": [
+          512,
+          256
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "note": "the trailing 256 is the expert axis, so each of the 256 experts carries its own input-energy vector and its own token count"
+    },
+    "per_tensor_statistics_examples": {
+      "attn_qkv_gate.weight": {
+        "in_sum2": [
+          2048
+        ],
+        "counts": [
+          1
+        ],
+        "in_sum": [
+          2048
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "ffn_gate_inp.weight": {
+        "in_sum2": [
+          2048
+        ],
+        "counts": [
+          1
+        ],
+        "in_sum": [
+          2048
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "hc_ffn_up.weight": {
+        "in_sum2": [
+          256
+        ],
+        "counts": [
+          1
+        ],
+        "in_sum": [
+          256
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "hc_ffn_down_inject.weight": {
+        "in_sum2": [
+          8192
+        ],
+        "counts": [
+          1
+        ],
+        "in_sum": [
+          8192
+        ],
+        "stats": [
+          12
+        ]
+      },
+      "ssm_out.weight": {
+        "in_sum2": [
+          4096
+        ],
+        "counts": [
+          1
+        ],
+        "in_sum": [
+          4096
+        ],
+        "stats": [
+          12
+        ]
+      }
+    },
+    "block_coverage": {
+      "expert_and_adjacent_tensors": "40 blocks, blk.0..blk.39; blk.40 (the 30-tensor MTP head) is NOT covered",
+      "gdn_blocks": "30 blocks carry attn_qkv_gate, ssm_beta_alpha, ssm_out",
+      "full_attention_blocks": "10 blocks carry attn_q, attn_k, attn_v, attn_output, indexer.q_proj, indexer.k_proj",
+      "ple": "ple_key and ple_value appear once, at blk.1 only",
+      "arithmetic_check": "30 GDN + 10 full attention = 40 decoder blocks, matching block_count 41 minus n_mtp_layers 1"
+    },
+    "bracketed_or_expert_indexed_names": 0,
+    "provenance": "parsed by a torch-free struct GGUF v3 reader over a 1 MiB HTTP Range read of bytes 0-1048575 from us.aws.cdn.hf.co (status 206, content-range bytes 0-1048575/389173984); all 2528 tensor infos parsed"
+  },
+  "byte_budget": {
+    "authority": "/Users/kearm/Archives/upstream/llama.cpp/ggml/src/ggml-common.h at 01d8eaa28d57bfc6d06e30072085ed0ef12e06c5; every block size re-verified by compiling _Static_assert(sizeof(block_X) == N) with clang, exit 0",
+    "bpw_constants": {
+      "IQ1_M": 1.75,
+      "IQ1_S": 1.5625,
+      "IQ2_XXS": 2.0625,
+      "IQ2_XS": 2.3125,
+      "IQ2_S": 2.5625,
+      "IQ3_XXS": 3.0625,
+      "IQ3_S": 3.4375,
+      "IQ4_XS": 4.25,
+      "IQ4_NL": 4.5,
+      "Q2_K": 2.625,
+      "Q3_K": 3.4375,
+      "Q4_K": 4.5,
+      "Q5_K": 5.5,
+      "Q6_K": 6.5625,
+      "Q8_0": 8.5,
+      "BF16": 16,
+      "F32": 32
+    },
+    "validation_1_bpw_reproduced": {
+      "IQ2_S": {
+        "published": 2.7505,
+        "computed": 2.7505
+      },
+      "Q2_K_XL": {
+        "published": 2.9999,
+        "computed": 2.9999
+      },
+      "IQ3_XXS": {
+        "published": 3.249,
+        "computed": 3.249
+      },
+      "IQ3_S": {
+        "published": 3.4983,
+        "computed": 3.4983
+      }
+    },
+    "validation_2_bytes_plus_header_equals_published_file_size": {
+      "header_bytes": 11006752,
+      "IQ2_S": {
+        "computed": 13386391840,
+        "published": 13386391840
+      },
+      "Q2_K_XL": {
+        "computed": 14462927136,
+        "published": 14462927136
+      },
+      "IQ3_XXS": {
+        "computed": 15537914144,
+        "published": 15537914144
+      },
+      "IQ3_S": {
+        "computed": 16613949728,
+        "published": 16613949728
+      }
+    },
+    "three_cases_expert_tensors_only": {
+      "a_allocation_plus_our_prune": {
+        "bytes": 9468624896,
+        "gib": 8.8183,
+        "breakdown": "9,015,640,064 trunk blk.0-39 + 452,984,832 MTP blk.40"
+      },
+      "b_allocation_all_256_experts": {
+        "bytes": 12561940480,
+        "gib": 11.6992
+      },
+      "c_prune_with_bf16_experts": {
+        "bytes": 49928994816,
+        "gib": 46.5
+      },
+      "pruning_saving": {
+        "bytes": 3093315584,
+        "gib": 2.8809,
+        "percent_of_expert_pool": 24.62,
+        "why_not_25": "24.62% = (2560/10240) x (10,530,955,648 / 12,561,940,480); the MTP block's Q4_K bytes sit in the published denominator and in no numerator"
+      },
+      "quantization_saving_a_vs_c": {
+        "bytes": 40460369920,
+        "gib": 37.6817
+      },
+      "a_is_percent_of_c": 18.96
+    },
+    "engram_table_outside_both_levers": {
+      "tensor": "per_layer_token_embd.weight dims=[128, 160003584]",
+      "elements": 20480458752,
+      "bf16_bytes": 40960917504,
+      "bf16_gib": 38.1478,
+      "iq4_nl_bytes": 11520258048,
+      "iq4_nl_gib": 10.7291,
+      "delta_gib": 27.4187,
+      "note": "this single tensor is larger than the entire expert pool at IQ3_XXS and is excluded from both our pruning decision and our bit plan; the Unsloth release ships it at IQ4_NL (shard 2 is 11,520,258,240 B, computed tensor bytes 11,520,258,048 B, 192 B header gap)"
+    }
+  },
+  "where_we_differ": {
+    "a_fused_gate_up_proj": "Byte-neutral for their published map because ffn_gate_exps type == ffn_up_exps type in 41/41 blocks across all four variants. Non-neutral for any map we derive: a fused tensor forces one type onto 2x the elements, so their 3 type decisions per block become our 2 (123 -> 82 over 41 blocks). Their GGUF names are exactly what our reader expects at include/strata/core/family_layout.hpp:180-182, so consuming their GGUF needs no change; building our own from the fused checkpoint requires splitting gate_up_proj back into two [2048,512,K] tensors because the reader wants two.",
+    "b_blk40_mtp": "Held at Q4_K in all four variants, 452,984,832 B = 0.4219 GiB, 4.78% of case (a). Our 40-row mask cannot express a per-expert decision there, and include/strata/artifact/gguf_reader.hpp:686-697 does g.n_layers -= g.n_mtp_layers (41-1=40), so any tool iterating blk.0..blk.40 as 41 layers over-counts by one block.",
+    "c_engram_ple": "38.1478 GiB BF16 versus 10.7291 GiB at IQ4_NL. Distinct from the per-block PLE tables at blk.1 (42,106,880 B total) which ARE inside their 911 and inside their bpw.",
+    "d_calibration": "Theirs is fineweb_edu at 256 samples seq 2048 (rco_search_quant.py:74-81 and scripts/run_search_quant.sh:15-37). Ours was calibration_256x1024.pt. Only the BUDGET transfers from their release (2.75 / 3.00 / 3.25 / 3.50 bpw over their denominator); the per-block placement does not, because ISTA publishes no calibration data, no imatrix and no mask."
+  },
+  "consumability_findings": {
+    "rco_config_loader_rejects_published_file": "run_build_checkpoint.py:51-60 does int(bw.strip()), so int('IQ2_XXS') raises ValueError; its expert regex at :38 is per-expert HF names, not llama.cpp blk.N.ffn_*_exps.weight names. The published allocation is not readable by RCO's own --config loader.",
+    "rco_takes_no_imatrix": "Zero matches for 'imatrix' and 'importance matrix' across the whole pinned tree (rg -c -i imatrix -g '!.git' . -> exit 1). RCO instead computes a GPTQ Hessian online at src/quant/fast_obq.py:65-97, self.H.addmm_(input.T, input, beta=beta, alpha=alpha) at :95, and derives act_order from diag(H) at :143-146.",
+    "the_actual_combination_hook": "Because the imatrix stores per-tensor (and per-expert) input sums of squares, it is a precomputed substitute for the Hessian RCO accumulates online. Seeding FastOBQ.H at src/quant/fast_obq.py:75-76 from the imatrix instead of accumulating it would let RCO's bit-allocation search run on Unsloth's calibration statistics with no calibration forward passes.",
+    "strata_has_no_per_tensor_type_override": "Types come only from the GGUF header (include/strata/artifact/gguf_reader.hpp:233-244) into native_experts.txt (tools/iq_pack.py:748, written :753-755), read back at src/kernels/cpu/expert_layout.cpp:387-438. Missing hooks: tools/iq_pack.py:719 expert_layout and expert_layout_load.",
+    "strata_type_support": "tools/iq3_qdq.py:11-14 and tools/ggml/iq_qdq.c:64-67 expose only IQ3_S, IQ3_XXS, IQ4_NL, IQ4_XS. src/kernels/cuda/iq_kernels.cu:2715-2722 is_iq excludes 19 (IQ1_S) entirely; :646-654 make IQ1_M (29) gate/up-only. Consequence: the IQ2_S variant (IQ1_M, IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S) is unreachable for us; IQ3_XXS and IQ3_S are reachable after clamping IQ1_M on down and IQ1_S anywhere.",
+    "calibration_substitution": "tools/qwen4moe_rco_prune.py:892 --calibration is forwarded at :981-984 as --calibration-data; src/data.py:217-219 routes a .pt file to a local-file branch expecting a list of (1, seq_length) int64 rows, which tools/build_rco_tokens.py:215-217 produces. Caveat: the branch is torch.load of a .pt, not .npy, so tools/calibration_npy.py output is not directly usable."
+  },
+  "non_claims": [
+    "The imatrix header was parsed from a 1 MiB range read covering all 2528 tensor infos; the 371 MiB of statistic payloads were not downloaded, so no activation value was read.",
+    "No quantization, no forward pass, no build and no test ran; every byte figure is arithmetic over the literal allocation files plus compiled block-size asserts.",
+    "The 24.62% pruning saving is computed at IQ3_XXS prices; at other variants the same mask yields a different absolute saving.",
+    "The claim that seeding FastOBQ.H from an imatrix would work is read from the code shape (a d_col x d_col Hessian accumulated from input.T @ input), not from running it; it is a design hook, not a validated implementation.",
+    "The Q2_K_XL variant name is a release label only; that file contains no Q2_K tensor and the string does not exist in any local llama.cpp checkout.",
+    "Whether our own corpus produces a better per-block map than fineweb_edu is unmeasured; only the budget is claimed to transfer."
+  ]
+}

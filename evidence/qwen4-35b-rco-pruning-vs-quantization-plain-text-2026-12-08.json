@@ -1,0 +1,314 @@
+{
+  "schema": "strata-evidence-v1",
+  "recorded_at": "2026-12-08T05:05:00Z",
+  "title": "RCO/GSQ pruning vs mixed-precision quantization: literal plain-text artifacts and the exact survivor-set contract",
+  "question": "Can we see which experts are pruned and which are not from the RCO output, and how does inference run if the survivor set is unknown?",
+  "direct_answer": "Yes. Two different artifact classes exist and they answer the question differently. (1) The released ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF prunes nothing: its tensor-allocation/*.rco-allocation.txt files are per-TENSOR bit allocations over all 41 blocks and all 256 experts, with no Section 2, no '# Experts:' line, and zero occurrences of prune/mask/keep/drop/surviv/remov. (2) The sibling expert-pruned release ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF publishes an explicit per-expert section keyed by the ORIGINAL expert index, with the empty string marking a pruned expert, so every survivor is individually readable and the mask is reapplicable to the original weights. (3) Our own RCO run stores the decision as a (40, 256) torch.bool tensor with True = prune, which is a complete survivor set by itself; Strata's materializer then writes it to expert-id-map.json as physical_to_source, so the mapping survives into the packed artifact. Inference does not need the original IDs because the router is sliced to the compacted physical ID space.",
+  "artifacts": {
+    "qwen4_35b_not_pruned": {
+      "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+      "files": {
+        "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ2_S.rco-allocation.txt": {
+          "bytes": 30314,
+          "lines": 924,
+          "sha256": "a58b27ab0c14050a9bd78f0633cab2dc82d6f3f49e0a3a23b3ad9bbe6951051a"
+        },
+        "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ3_S.rco-allocation.txt": {
+          "bytes": 30196,
+          "lines": 924,
+          "sha256": "7c754776afd1fee0f43916985d34f0efe4013b36318bdae89247a855ddf1ead1"
+        },
+        "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.rco-allocation.txt": {
+          "bytes": 30231,
+          "lines": 924,
+          "sha256": "2aa6449494848b7ed101e593c808d0b67f7c213b243a5b0253d4cc16ef4b4dc8"
+        },
+        "tensor-allocation/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.rco-allocation.txt": {
+          "bytes": 30278,
+          "lines": 924,
+          "sha256": "9d316e90878bd19d7c800ceb08b66bad7466b68c905c8eca4b9461c104ec41cc"
+        }
+      },
+      "verbatim_header_IQ3_XXS": [
+        "# RCO per-tensor GGUF allocation",
+        "# Repository: ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+        "# GGUF: Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+        "# Target bpw (all tensors except token_embd, the n-gram table and the MTP layer): 3.25 (measured: 3.2490)",
+        "# GGUF version: 3",
+        "# GGUF metadata entries: 68",
+        "# Tensor count: 911",
+        "# Quant-type counts: BF16=78, F32=335, IQ1_M=2, IQ2_S=22, IQ2_XS=9, IQ2_XXS=11, IQ3_S=66, IQ3_XXS=10, IQ4_XS=20, Q4_K=31, Q5_K=37, Q6_K=10, Q8_0=280",
+        "# Format: <GGUF tensor name>: <GGML quantization/storage type>",
+        "# Includes fixed non-RCO tensors (e.g. F32/BF16) so the released GGUF is fully reproducible.",
+        "# Includes the 30-tensor MTP head (blk.40) for speculative decoding, not counted in the bpw"
+      ],
+      "verbatim_example_lines_IQ3_XXS": [
+        "blk.0.ffn_down_exps.weight: IQ3_S",
+        "blk.0.ffn_gate_exps.weight: IQ2_XXS",
+        "blk.0.ffn_up_exps.weight: IQ2_XXS",
+        "blk.16.ffn_down_exps.weight: IQ2_XS",
+        "blk.16.ffn_gate_exps.weight: IQ3_S",
+        "blk.16.ffn_up_exps.weight: IQ3_S",
+        "blk.40.ffn_down_exps.weight: Q4_K",
+        "blk.40.ffn_gate_exps.weight: Q4_K",
+        "blk.40.ffn_up_exps.weight: Q4_K"
+      ],
+      "pruning_strings_present": [],
+      "grep_command": "rg -n -i 'prune|mask|drop|keep|surviv|remov' tensor-allocation/*.rco-allocation.txt",
+      "grep_result": "no matches in any of the 4 files",
+      "expert_tensor_names_per_file": 123,
+      "expert_tensor_shape_in_file": "41 blocks x 3 tensors (ffn_gate_exps, ffn_up_exps, ffn_down_exps); each is one 3D tensor covering all 256 experts",
+      "block_count": 41,
+      "experts_per_block": 256,
+      "target_bpw_by_variant": {
+        "IQ2_S": "2.75 (measured 2.7505)",
+        "Q2_K_XL": "3.00 (measured 2.9999)",
+        "IQ3_XXS": "3.25 (measured 3.2490)",
+        "IQ3_S": "3.50 (measured 3.4983)"
+      },
+      "quant_type_counts_by_variant": {
+        "IQ2_S": "BF16=78, F32=335, IQ1_M=6, IQ1_S=6, IQ2_S=15, IQ2_XS=28, IQ2_XXS=33, IQ3_S=30, IQ3_XXS=2, IQ4_XS=36, Q4_K=36, Q5_K=24, Q6_K=2, Q8_0=280",
+        "Q2_K_XL": "BF16=78, F32=335, IQ1_S=3, IQ2_S=28, IQ2_XS=19, IQ2_XXS=21, IQ3_S=44, IQ3_XXS=5, IQ4_XS=34, Q4_K=32, Q5_K=29, Q6_K=3, Q8_0=280",
+        "IQ3_XXS": "BF16=78, F32=335, IQ1_M=2, IQ2_S=22, IQ2_XS=9, IQ2_XXS=11, IQ3_S=66, IQ3_XXS=10, IQ4_XS=20, Q4_K=31, Q5_K=37, Q6_K=10, Q8_0=280",
+        "IQ3_S": "BF16=78, F32=335, IQ1_M=2, IQ2_S=5, IQ2_XS=2, IQ2_XXS=4, IQ3_S=91, IQ3_XXS=16, IQ4_XS=10, Q4_K=29, Q5_K=39, Q6_K=14, Q8_0=286"
+      },
+      "file_bytes_by_variant": {
+        "IQ2_S": 13386391840,
+        "Q2_K_XL": 14462927136,
+        "IQ3_XXS": 15537914144,
+        "IQ3_S": 16613949728
+      },
+      "invariants": {
+        "gate_type_equals_up_type_in_every_block": {
+          "IQ2_S": "0 of 41 blocks differ",
+          "Q2_K_XL": "0 of 41",
+          "IQ3_XXS": "0 of 41",
+          "IQ3_S": "0 of 41"
+        },
+        "blocks_where_gate_up_down_differ_within_block": {
+          "IQ2_S": 34,
+          "Q2_K_XL": 30,
+          "IQ3_XXS": 20,
+          "IQ3_S": 15
+        },
+        "per_block_expert_types": "see evidence/qwen4-35b-gsq-rco-allocation-block-table-2026-12-08.txt"
+      }
+    },
+    "flashnext_coder_pruned": {
+      "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+      "file": "tensor-allocation/Qwen3.8-Flash-Next-GSQ-RCO-IQ1_M-00001-of-00002.rco-allocation.txt",
+      "bytes": 2749680,
+      "lines": 74967,
+      "sha256": "9a04497b9133f76682550981772de8cdcde52ee89b164fa0d1cc18efdd30ef31",
+      "verbatim_header": [
+        "# RCO per-tensor GGUF allocation (expert-pruned release)",
+        "# Repository: ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF",
+        "# Target whole-file bpw: 1.89",
+        "# Tensor count: 1223",
+        "# Experts: 256 of 512 retained per layer, 48 layers (12288 of 24576 total)",
+        "# Quant-type counts: BF16=484, F16=1, F32=292, IQ2_S=40, IQ3_S=20, IQ3_XXS=34, IQ4_NL=86, IQ4_XS=45, Q2_0=9, Q4_K=47, Q5_K=35, Q6_K=129, Q8_0=1",
+        "# Section 1, per tensor: <GGUF tensor name>: <GGML type>",
+        "# Section 2, per expert: <GGUF tensor name>[<original expert index>]: <GGML type>",
+        "#   A pruned expert carries the empty string. Indices are those of the",
+        "#   unpruned model, so the mask can be reapplied to the original weights."
+      ],
+      "verbatim_example_pruned_lines": [
+        "blk.47.ffn_down_exps.weight[506]: IQ4_NL",
+        "blk.47.ffn_down_exps.weight[507]: ",
+        "blk.47.ffn_down_exps.weight[508]: IQ4_NL",
+        "blk.47.ffn_down_exps.weight[510]: "
+      ],
+      "structure_check": {
+        "section1_lines": 1223,
+        "section2_lines": 73728,
+        "layers": 48,
+        "unique_pruned_per_layer": 256,
+        "unique_kept_per_layer": 256,
+        "total_pruned": 12288,
+        "total_kept": 12288,
+        "union_is_0_to_511": true,
+        "pruned_and_kept_disjoint": true
+      },
+      "survivor_set_file": "/Users/kearm/.cache/agent-briefs/qwen4rc/ista-alloc/coder-iq1m-pruned-original-expert-ids.json"
+    },
+    "flashnext_not_pruned_sibling": {
+      "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+      "file": "tensor-allocation/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.rco-allocation.txt",
+      "bytes": 39445,
+      "lines": 1235,
+      "sha256": "3cf652c8d832d84cabe9900148ab0b5857f5c59acb1e102be9e18537684bdf87",
+      "verbatim_header": [
+        "# RCO per-tensor GGUF allocation",
+        "# Target whole-file bpw: 3.00",
+        "# GGUF metadata entries: 67",
+        "# Tensor count: 1223"
+      ]
+    },
+    "our_rco_run_b550": {
+      "host": "b550-zt (10.243.130.224, hostname b550)",
+      "mask_path": "/home/kearm/strata-scratch/qwen4-35b/qwen4-35b-a3b-rco-mask-25pct-20step.pt",
+      "mask_sha256_of_loadable_object": "n/a (torch.save container); torch.bool shape (40, 256)",
+      "mask_semantics": "True = prune",
+      "counts": {
+        "total": 10240,
+        "true_pruned": 2560,
+        "false_kept": 7680,
+        "sparsity": 0.25
+      },
+      "per_layer_pruned_counts": [
+        56,
+        50,
+        31,
+        61,
+        56,
+        51,
+        50,
+        55,
+        40,
+        58,
+        52,
+        55,
+        50,
+        54,
+        31,
+        53,
+        51,
+        58,
+        33,
+        90,
+        63,
+        41,
+        52,
+        62,
+        79,
+        59,
+        63,
+        66,
+        76,
+        85,
+        86,
+        88,
+        89,
+        87,
+        97,
+        75,
+        94,
+        95,
+        81,
+        87
+      ],
+      "literal_pruned_ids_dump": "/Users/kearm/.cache/agent-briefs/qwen4rc/b550-our-rco-mask.txt",
+      "metrics_json": "/home/kearm/strata-scratch/qwen4-35b/rco-25pct-metrics-20step.json",
+      "metrics": {
+        "kl_search": 0.05463791633514598,
+        "kl_freq_baseline": 0.045100349077148286,
+        "n_pruned": 2560,
+        "time_s": 15952.538187265396,
+        "n_steps": 20,
+        "calibration": "calibration_256x1024.pt, 4 samples, seq 2048"
+      }
+    }
+  },
+  "inference_mechanism": {
+    "rco_source": {
+      "tree": "/Users/kearm/.local/share/strata-tools/RCO",
+      "rev": "9a1e09c07d468109cbe60a1b87d5036034a79d10",
+      "mask_producer": "rco_search_prune.py:191-193 torch.save(search_mask.cpu(), args.save_mask)",
+      "mask_semantics": "src/search/prune.py:793-801 final_asgn = budget_assignment(alpha.detach(), target_budget); final_mask = final_asgn.view(n_layers, n_experts).bool()",
+      "mask_contract": "src/search/prune.py:297-305 apply_hard_pruning_mask(model, prune_mask) documented 'True = pruned'",
+      "materializer_slice": "run_build_checkpoint.py:521-532 _shrink_param_dim0 does p.data[kept_idx]",
+      "materializer_kept_derivation": "run_build_checkpoint.py:672-683 kept_mask = ~prune_mask[l]; kept_idx = kept_mask.nonzero(as_tuple=True)[0]",
+      "materializer_metadata": "run_build_checkpoint.py:685-698 uniform writes num_experts/original_num_experts; heterogeneous writes per_layer_num_experts",
+      "vllm_patch_assumes_dense_ids": "loaders/vllm_pruned_patch.py:72-74 'The saved checkpoint always has expert ids 0..max-1 across layers (each layer is re-indexed densely in run_build_checkpoint.py)'"
+    },
+    "strata_source": {
+      "tree": "/Users/kearm/Strata",
+      "json_mask_contract": "tools/custom_coder_plan.py:78-99 load_own_mask requires format strata-reap-mask-v1 with keep_ids: list[list[int]] over N_LAYERS",
+      "materializer": "tools/materialize_pruned_qwen4exp.py:189-218 tensor.index_select(0, selection_index[layer])",
+      "survivor_map_written": "tools/materialize_pruned_qwen4exp.py:243-250 writes expert-id-map.json with schema strata-expert-id-map-v1 and physical_to_source = ordered_keep_rows",
+      "survivor_map_reader": "tools/prefiller_plan.py:180-186 read_expert_id_map(path, physical_count) validates physical_to_source[layer][physical_id] -> source expert ID",
+      "engine_routing": "src/core/layer.cpp:417-429 router_top10 / native_router_topk over g.n_expert (compacted physical IDs)",
+      "engine_expert_count_source": "include/strata/core/family_layout.hpp:39-54 num(\"expert_count\", g.n_expert)"
+    },
+    "conclusion": "Inference needs only the compacted expert count and the compacted physical ID space. The original survivor identity is a separate, explicit artifact (the bool mask, the keep_ids JSON, or expert-id-map.json physical_to_source); it is never required by the forward pass, and it is never lost as long as the mask or map file is kept."
+  },
+  "gguf_header_probe": {
+    "method": "torch-free struct GGUF v3 header parse",
+    "tool": "/Users/kearm/.cache/agent-briefs/qwen4rc/ggufhdr.py",
+    "unsloth_ud_q4_km_cached_on_b550": {
+      "path": "/mnt/resmp-24tb/cold-storage/b550-cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/baa46a43ed24a6d0a8f058087cab2cae7f4e84cd/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "magic": "GGUF",
+      "version": 3,
+      "tensor_count": 911,
+      "kv_count": 70,
+      "architecture": "qwen4exp",
+      "size_label": "256x23B",
+      "context_length": 1048576,
+      "embedding_length": 2048,
+      "expert_count": 256,
+      "expert_used_count": 8,
+      "expert_feed_forward_length": 512,
+      "expert_shared_feed_forward_length": 512,
+      "block_count": 41,
+      "nextn_predict_layers": 1,
+      "attention.recurrent_layers": "41 entries, pattern [true,true,true,false,...] with full_attention_interval=4",
+      "attention.compress_ratios": "41 entries, pattern [0,0,0,4,...]",
+      "attention.indexer.top_k": 2048,
+      "hyper_connection.count": 4,
+      "hyper_connection.low_rank": 256,
+      "ple.head_vocab_sizes": "16 heads, 10000019..10000339 per head",
+      "expert_tensor_dims": {
+        "ffn_gate_exps": [
+          2048,
+          512,
+          256
+        ],
+        "ffn_up_exps": [
+          2048,
+          512,
+          256
+        ],
+        "ffn_down_exps": [
+          512,
+          2048,
+          256
+        ]
+      },
+      "expert_tensor_ggml_types": {
+        "blk.0-7 gate/up": 23,
+        "blk.8-31 gate/up": 12,
+        "blk.32-40 gate/up": 13,
+        "blk.0-31 down": 13,
+        "blk.32-39 down": 14,
+        "blk.40 down": 13
+      },
+      "note": "dim-2 is 256 for every expert tensor in every one of the 41 blocks; no expert tensor is truncated and no per-expert type exists"
+    },
+    "ista_daslab_header_range_read": "attempted via CDN Range (us.aws.cdn.hf.co, 206 honored for a 64-byte probe) but the multi-MiB header read did not complete within the bounded timeout; the .rco-allocation.txt files are the authoritative artifact and were fetched byte-for-byte with SHA-256 above",
+    "status": "unsloth header verified; ISTA-DASLab header read blocked on transfer time, allocation text verified"
+  },
+  "worker_runs": {
+    "w1_ista_literal": {
+      "run": "20261207-202752-7y66dndi",
+      "outcome": "cancelled (130) after evidence sufficient; partial events harvested",
+      "key_partial_finding": "reported the Coder allocation header '# RCO per-tensor GGUF allocation (expert-pruned release)' and '# Experts: 256 of 512 retained per layer', confirmed independently here"
+    },
+    "w2_pool_math": {
+      "run": "20261207-202752-tel8d36l",
+      "outcome": "cancelled (130); dymoo sensitivity artifacts enumerated but not printed verbatim; this lane is incomplete",
+      "incomplete": true
+    },
+    "w3_local_rcocode": {
+      "run": "20261207-202752-57p707zs",
+      "outcome": "completed",
+      "report": "/Users/kearm/.cache/agent-briefs/qwen4rc/w3-out.txt",
+      "bytes": 30689
+    }
+  },
+  "non_claims": [
+    "The dymoo sensitivity JSONs (qwen4_35b_a3b_sensitivity_v3_c4096.json, e2e_band_calibration_v31.json, non_expert_empirical_calibration.json) were NOT printed verbatim; that pooling lane was cancelled and remains open.",
+    "The ISTA-DASLab Qwen4 GGUF tensor-info header was not byte-parsed; the per-tensor types come from the published .rco-allocation.txt, which is the same information in plain text.",
+    "No model forward, no quality evaluation, and no pruning run was executed in this turn.",
+    "That the released Qwen4 artifact prunes nothing is a statement about the released allocation files and GGUF tensor counts, not about the GSQ or RCO methods in general; the sibling Coder release proves the method can prune."
+  ]
+}

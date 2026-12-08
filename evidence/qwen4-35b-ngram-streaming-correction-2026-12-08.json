@@ -1,0 +1,164 @@
+{
+  "schema": "strata-evidence-v1",
+  "recorded_at": "2026-12-08T05:55:00Z",
+  "title": "Correction: the n-gram table is streamed, so the 19.55 GiB composed figure is withdrawn",
+  "supersedes_claim_in": "evidence/qwen4-35b-rco-as-lever-and-imatrix-2026-12-08.json and docs/architecture.md (2026-12-08 RCO-as-lever entry)",
+  "question": "Redo the budget under the correct premise that the n-gram table is always streamed.",
+  "direct_answer": "The prior composed figure of about 19.55 GiB is withdrawn. It summed a streamed table into a VRAM number and dropped the 2.7613 GiB of non-expert tensors. The correct resident figure for the IQ3_XXS allocation plus our 25% expert prune is 12,433,591,808 B (11.5797 GiB). The n-gram table is streamed from the SSD row by row, never resident, so neither its 38.1478 GiB BF16 form nor its 10.7291 GiB IQ4_NL form ever enters a VRAM budget. What its quantization buys is streaming bytes per lookup and page-cache footprint, not capacity.",
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {
+        "name": "non-expert tensors (788 of the 911 in shard 1)",
+        "bytes": 2964966912
+      },
+      {
+        "name": "expert pool blk.0-40 after the 25 percent prune",
+        "bytes": 9468624896
+      }
+    ],
+    "streamed_terms": [
+      {
+        "name": "per_layer_token_embd.weight",
+        "bytes": 11520258048
+      }
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "streaming_proof": {
+    "default_io_mode": "include/strata/kernels/ngram.hpp:159 `PleIo mode = PleIo::Direct;`",
+    "direct_mode_releases_the_mapping": "src/kernels/ngram.cpp:327-331 `if (io.mode == PleIo::Direct) { ... delete impl_->file; impl_->file = nullptr; impl_->data = nullptr; ... }` with the comment at :329-330 'the mapping itself is not kept, so no page of the table can enter this process's working set or the file cache through it'",
+    "row_reader": "include/strata/ngram/ple_reader.hpp:3 'never held in RAM: every row comes from an unbuffered 4 KiB read'; issue()/collect() at :70-73; row_bytes at :61 'one row's size in the file (90 IQ4_NL, 160 FP8), at most one page'",
+    "resident_state_is_a_bounded_row_cache": "include/strata/kernels/ngram.hpp:161-162 `cache_rows = 1u << 20` = 1,048,576 rows, '95 MB (IQ4_NL), ~160 MB (FP8), ~335 MB (BF16)'",
+    "max_inflight_ssd_reads": "include/strata/kernels/ngram.hpp:160 `max_inflight = 256`",
+    "even_the_ram_mode_is_host_ram": "include/strata/kernels/ngram.hpp:164-166 'Mmap mode only (--ple-io ram): lock the whole mapped table in RAM ... Needs RAM for the full table (28.8 GB IQ4_NL, 51.2 GB FP8)'",
+    "keepalive_for_ssd_power_states": "include/strata/ngram/ple_reader.hpp:76-81 'Some SSDs drop into a power state after ~250 ms without a command and stall the next reads 50-150 ms'",
+    "geometry": "include/strata/kernels/ngram.hpp:33 PLE_HEAD_DIM = 128 for STRATA_GEOMETRY_QWEN4_35B; :52 PLE_TABLE_ROWS = 160003086; :56 PLE_ROW_BYTES = (128/32)*18 = 72; :60 PLE_ROW_BYTES_BF16 = 256; :40 PLE_N_HEADS = (3-1)*8 = 16"
+  },
+  "per_token_streaming_cost": {
+    "rows_per_token": 16,
+    "why_16_not_8": "PLE_N_HEADS = (NGRAM_SIZE - 1) * HEADS_PER_NGRAM = (3-1)*8 = 16, that is 8 bigram-prefix heads plus 8 trigram heads, head-slowest flattened to 16*128 = 2048 = n_embd. include/strata/ngram/ple_reader.hpp:3 states 'A token needs 16 rows on 16 different pages'.",
+    "bytes_per_row_iq4_nl": 72,
+    "bytes_per_row_bf16": 256,
+    "bytes_per_token_iq4_nl": 1152,
+    "bytes_per_token_bf16": 4096,
+    "ratio": 3.5556
+  },
+  "what_quantizing_the_table_buys": {
+    "buys": "streaming bytes per lookup, 3.5556x fewer (72 B versus 256 B per head row, 1152 B versus 4096 B per token), and page-cache or --ple-io ram footprint, 38.1478 GiB down to 10.7291 GiB, a 27.4187 GiB saving against 91 GiB of host RAM",
+    "does_not_buy": "VRAM capacity. The table is streamed and never resident, so no part of the resident budget moves.",
+    "constraint_that_does_not_move": "SSD read latency. The read granularity stays one 4 KiB page per row and the read count per token stays 16, so the table's bit width does not change the number of I/O operations."
+  },
+  "corrected_resident_budget": {
+    "note": "per_layer_token_embd.weight is absent from all four allocation files (rg per_layer_token_embd over all four returns exit 1) and lives in its own shard",
+    "variants": {
+      "IQ2_S": {
+        "resident_bytes": 13375385088,
+        "resident_gib": 12.4568
+      },
+      "Q2_K_XL": {
+        "resident_bytes": 14451920384,
+        "resident_gib": 13.4594
+      },
+      "IQ3_XXS": {
+        "resident_bytes": 15526907392,
+        "resident_gib": 14.4606
+      },
+      "IQ3_S": {
+        "resident_bytes": 16602942976,
+        "resident_gib": 15.4627
+      }
+    },
+    "iq3_xxs_resident_split": {
+      "expert_trunk_blk_0_39": 12108955648,
+      "expert_mtp_blk_40": 452984832,
+      "non_expert": 2964966912
+    },
+    "composed_iq3_xxs_plus_25pct_prune": {
+      "resident_bytes": 12433591808,
+      "resident_gib": 11.5797
+    },
+    "composed_by_variant": {
+      "IQ2_S": {
+        "resident_bytes": 10786729472,
+        "resident_gib": 10.0459
+      },
+      "Q2_K_XL": {
+        "resident_bytes": 11625385472,
+        "resident_gib": 10.827
+      },
+      "IQ3_XXS": {
+        "resident_bytes": 12433591808,
+        "resident_gib": 11.5797
+      },
+      "IQ3_S": {
+        "resident_bytes": 13286575616,
+        "resident_gib": 12.3741
+      }
+    },
+    "fits_one_3090_ti": {
+      "usable_gib": 23.55,
+      "headroom_gib": 11.9703
+    },
+    "pruning_buys_resident": {
+      "bytes": 3093315584,
+      "gib": 2.8809,
+      "percent_of_resident_total": 19.92,
+      "percent_of_expert_pool": 24.62
+    },
+    "allocation_buys_resident": {
+      "IQ3_S_to_IQ2_S": {
+        "bytes": 3227557888,
+        "gib": 3.0059,
+        "bpw_drop": 0.7478
+      },
+      "IQ3_XXS_to_IQ2_S": {
+        "bytes": 2151522304,
+        "gib": 2.0038,
+        "bpw_drop": 0.4985
+      }
+    },
+    "bf16_experts_with_same_mask": {
+      "resident_bytes": 48318382080,
+      "resident_gib": 45.0,
+      "plus_non_expert_gib": 47.7613,
+      "fits_one_card": false
+    }
+  },
+  "validation": {
+    "published_bpw_reproduced": {
+      "IQ2_S": 2.7505,
+      "Q2_K_XL": 2.9999,
+      "IQ3_XXS": 3.249,
+      "IQ3_S": 3.4983
+    },
+    "computed_plus_header_equals_published_file_size": {
+      "header_bytes": 11006752,
+      "IQ3_XXS": "15,526,907,392 + 11,006,752 = 15,537,914,144"
+    },
+    "composed_expert_pool_reproduced": "9,468,624,896 B matches the prior evidence exactly"
+  },
+  "guard_installed": {
+    "module": "scripts/resident_budget.py",
+    "check": "scripts/check_resident_budget.py",
+    "test": "scripts/tests/test_check_resident_budget.py",
+    "wired_into": "scripts/strata.py quality() as the 'resident-budget' run_logged entry; scripts/check_structure.py REQUIRED_FILES",
+    "rules": [
+      "D1 new artifact names the table without a declaration",
+      "D2 streamed tensor in resident_terms",
+      "D3 resident_total_bytes is not the sum of resident_terms",
+      "D4 total_bytes is not resident_total_bytes plus streamed_terms",
+      "D5 names the table but omits streamed_terms"
+    ],
+    "grandfathered_files": 31,
+    "blind_spot": "new bad arithmetic appended to one of the 31 grandfathered files is not caught by D1; only the declaration rules D2-D5 still apply there"
+  },
+  "non_claims": [
+    "No quantization, forward pass, build or hardware measurement ran; every figure is arithmetic over the four literal allocation files, the Unsloth shard headers and ggml-common.h block sizes.",
+    "The streaming proof is read from source, not from a live run; the row cache size, max_inflight and IO mode are the code's defaults and a runtime flag could change them.",
+    "The per-token PCIe times are not reported here because PCIe is not the constraint; the constraint is SSD read latency at one 4 KiB page per row.",
+    "Whether --ple-io ram is worth 11.52 GiB of the 91 GiB host RAM is unmeasured.",
+    "The 31 grandfathered artifacts were reviewed for this failure at guard introduction and their residency claims were found to separate the table correctly, except the 19.55 GiB figure this record withdraws."
+  ]
+}

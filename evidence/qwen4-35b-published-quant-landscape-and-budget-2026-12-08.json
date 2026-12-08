@@ -1,0 +1,124 @@
+{
+  "format": "strata-work-evidence-v1",
+  "recorded_at": "2026-12-08T05:00:00Z",
+  "agent": "Codex parent",
+  "task": "Aggregate other people's published Qwen4-35B-A3B quantizations instead of spending compute rediscovering them, and map each against B550 and Tetra memory",
+  "scope": "Read-only aggregation of published artifacts and one arithmetic budget model. No payload downloaded, no model run.",
+  "hardware": {
+    "b550": {"gpus": "2x RTX 3090 Ti", "vram_gib_usable_per_card": 23.55, "vram_gib_total": 47.1, "ram_gib": 91.0, "kv_mib_per_1k_ctx": 7.14},
+    "tetra": {"gpus": "4x RTX PRO 6000 Blackwell", "vram_gib_per_card": 96.0, "vram_gib_total": 384, "note": "guest-owned by Elliot, unprivileged, storage tight, ephemeral, and the user must be asked before any use"}
+  },
+  "unsloth": {
+    "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "variants_published": 24,
+    "has_imatrix": true,
+    "imatrix_file": "imatrix_unsloth.gguf_file",
+    "separate_assets": ["BF16", "MTP", "engram", "mmproj-BF16.gguf", "mmproj-F16.gguf", "mmproj-F32.gguf"],
+    "recommendation": "Unsloth's own guidance is to start with UD-IQ4_XS on 24GB devices.",
+    "measured_ladder": {
+      "source": "HF community discussion on the Unsloth repo, measured on RTX PRO 6000 with llama.cpp, IQ4_NL engram, KV q4_0, KLD vs BF16 over 7 text types about 200K tokens",
+      "rows": [
+        {"variant": "Q8_0", "trunk_gb": 38.2, "mean_kld": 0.043, "same_top1_pct": 95.3},
+        {"variant": "UD-Q5_K_XL", "trunk_gb": 27.8, "mean_kld": 0.045, "same_top1_pct": 95.1},
+        {"variant": "UD-Q4_K_XL", "trunk_gb": 24.7, "mean_kld": 0.050, "same_top1_pct": 94.6},
+        {"variant": "UD-IQ4_XS", "trunk_gb": 20.5, "mean_kld": 0.063, "same_top1_pct": 93.9},
+        {"variant": "UD-Q3_K_XL", "trunk_gb": 19.4, "mean_kld": 0.067, "same_top1_pct": 93.4},
+        {"variant": "UD-IQ3_XXS", "trunk_gb": 17.2, "mean_kld": 0.080, "same_top1_pct": 92.8},
+        {"variant": "UD-IQ2_M", "trunk_gb": 15.1, "mean_kld": 0.110, "same_top1_pct": 91.1},
+        {"variant": "UD-IQ2_XXS", "trunk_gb": 11.9, "mean_kld": 0.198, "same_top1_pct": 88.0}
+      ],
+      "knee": "The knee is at UD-Q4_K_XL: Q5 and Q8 barely improve on it, and IQ2_XXS falls off a cliff.",
+      "bf16_task_reference": {"long_context_16_docs_99_111k": 100, "mmlu_pro_en_280": 83.9, "mmlu_prox_fr_280": 82.5, "aime_24_25_60": 80.0, "humaneval_plus_164": 90.2},
+      "engram_table_gb_at_iq4_nl": 11.5,
+      "note": "Trunk sizes exclude the engram table. Our current UD-Q4_K_M deployment is 35.18 GB total, which is 23.66 trunk plus 11.52 engram, confirming the split."
+    }
+  },
+  "ist_daslab": {
+    "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+    "revision": "44ffdcf79f095f919c39039aec829d7591813fe9",
+    "created": "2026-12-05",
+    "last_modified": "2026-12-07",
+    "headline": "IST-DASLab DOES publish a Qwen4-35B-A3B GSQ-RCO release. It is a four-variant non-uniform GGUF, not a plain quant. This means we can consume their RCO allocation instead of running our own search.",
+    "variants": [
+      {"variant": "IQ2_S", "bpw": 2.7505, "main_gb": 13.386, "with_bf16_ngram_gb": 55.250, "with_q8_ngram_gb": 36.050, "task_avg": 72.31, "recovery_pct": 95.3},
+      {"variant": "Q2_K_XL", "bpw": 2.9999, "main_gb": 14.463, "with_bf16_ngram_gb": 56.327, "with_q8_ngram_gb": 37.126, "task_avg": 72.88, "recovery_pct": 96.0},
+      {"variant": "IQ3_XXS", "bpw": 3.2490, "main_gb": 15.538, "with_bf16_ngram_gb": 57.402, "with_q8_ngram_gb": 38.201, "task_avg": 76.08, "recovery_pct": 100.2},
+      {"variant": "IQ3_S", "bpw": 3.4983, "main_gb": 16.614, "with_bf16_ngram_gb": 58.478, "with_q8_ngram_gb": 39.277, "task_avg": 74.67, "recovery_pct": 98.4}
+    ],
+    "bf16_reference_task_avg": 75.91,
+    "ngram_tables": [
+      {"file": "ngram/Qwen4-35B-A3B-ngram-BF16.gguf", "gb": 40.961, "note": "recommended; all card benchmarks used this table"},
+      {"file": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", "gb": 21.760, "note": "explicitly NOT benchmarked"}
+    ],
+    "method": "GSQ performs the low-bit scalar quantization and RCO assigns a quantization type per tensor under a total size budget. Dynamic here means dynamic per-tensor precision allocation, not runtime dynamic quantization.",
+    "artifacts_not_published": ["no mask", "no imatrix", "no calibration data"],
+    "allocation_manifests": "tensor-allocation/*.rco-allocation.txt per variant, recording 911 tensors, measured bpw and the quant-type histogram",
+    "quality_caveat": "ISTA-DASLab publishes no perplexity or KL table for this model, only task benchmarks, and they treat the above-100 percent recoveries as benchmark variance rather than improvement."
+  },
+  "community": {
+    "derivative_repos_tagged": 521,
+    "directly_tested_on_2x_rtx_3090": [
+      {"publisher": "Avesed", "repo": "Avesed/Qwen4-35B-A3B-INT4-W4A16-Engram-NVFP4", "total_gb": 37.95, "gib_per_gpu": 12.0, "throughput": "~128 tok/s without MTP", "quality": "GSM8K 98.0%, MMLU-Pro 83.0%, BF16 KL 0.117, top-1 90.5%"},
+      {"publisher": "Tech2wild", "repo": "Tech2wild/Qwen4-35B-A3B-W4A16-FP8PLE", "total_gb": 45.76, "gib_peak_per_gpu": 22.4, "quality": "NLL 0.979/PPL 2.66 vs FP8 0.987/2.68, top-1 92.7%"},
+      {"publisher": "chimingw", "repo": "chimingw/Qwen4-35B-A3B-GPTQ-MIX48-FP8PLE", "total_gb": 49.65, "gib_per_gpu": 13.51, "quality": "NLL 0.482598, top-1 96.4094%, Top-20 KLD 0.035196 over 46,900 positions"},
+      {"publisher": "quant-mind", "repo": "quant-mind/Qwen4-35B-A3B-SM86-Fast", "gib_per_gpu_at_tp2": 11.78, "quality": "PPL 2.2545 vs 2.2504 (+0.18%), 96.7% top-1, decode +24%"}
+    ],
+    "single_24gb_blackwell": [
+      {"publisher": "Integral-Inference", "repo": "Integral-Inference/Qwen4-35B-A3B-NVFP4", "total_gb": 46.91, "quality": "W4A4 88.2% top-1 and PPL 7.869 vs BF16 7.969 over 528,235 held-out positions; validated on one 24 GB Blackwell GPU"}
+    ],
+    "small_gpu_resident": [
+      {"publisher": "Mia-AiLab", "repo": "Mia-AiLab/Qwen4-35B-A3B-EXL3-16GB", "gpu_resident_gib": 12.99, "quality": "KL 0.04855, top-1 93.38%"},
+      {"publisher": "Mia-AiLab", "repo": "Mia-AiLab/Qwen4-35B-A3B-EXL3-24GB", "gpu_resident_gib": 18.51, "quality": "KL 0.01561, top-1 96.53% over 128,266 assistant tokens"}
+    ],
+    "official_and_vendor": [
+      {"publisher": "Qwen", "repo": "Qwen/Qwen4-35B-A3B-FP8", "total_gb": 60.20, "quality": "PPL 7.928, 91.0% top-1"},
+      {"publisher": "Intel", "repo": "intel-ai/Qwen4-35B-A3B-MXFP4-AutoRound", "total_gb": 46.54, "quality": "average recovery 99.25%"},
+      {"publisher": "RadixArk", "repo": "RadixArk/Qwen4-35B-A3B-NVFP4", "total_gb": 46.92, "quality": "GSM8K 98.5% vs BF16 99.0%, AIME 2025 equal at 88.33%"}
+    ],
+    "our_own_published": [
+      {"publisher": "strata-engine", "repo": "strata-engine/Qwen4-35B-A3B-Strata", "packs": {"Ultra": {"gb": 11.49, "same_next_token_pct": 97.622, "kl": 0.013379}, "Balanced": {"gb": 22.64, "same_next_token_pct": 96.788, "kl": 0.026649}, "Compact": {"gb": 28.08, "same_next_token_pct": 89.288, "kl": 0.213052}}, "ple_gb": "11.52 to 21.76", "caveat": "measured on only 36 prompts / 5,760 tokens"}
+    ]
+  },
+  "independent_sensitivity_cross_check": {
+    "source": "dymoo Qwen4-35B-A3B Quantization Sensitivity Study v3/v3.1, open Apache-2.0, ctx=4096 plus end-to-end band calibration",
+    "methodological_finding": "Single-layer probes are misleading for this architecture: perturbing L00 alone gives KL 0.051 while L39 gives 0.0008, a 64x spread caused by tiny residual perturbations cascading through 39 downstream discrete top-8 routers, creating a roughly 0.045 routing-flip floor. True simultaneous end-to-end band calibration is the trustworthy measurement.",
+    "band_sensitivity": [
+      {"band": "L00-09", "relative": 1.00, "note": "least sensitive"},
+      {"band": "L30-39", "relative": 1.86},
+      {"band": "L10-19", "relative": 1.98},
+      {"band": "L20-29", "relative": 2.53, "note": "most sensitive, peak of the inverted U"}
+    ],
+    "implication": "For bit-width allocation, protect L20-29 hardest and spend bits on L00-09. This is an independent measurement we can use instead of running our own sensitivity sweep.",
+    "relation_to_our_pruning_mask": "Our RCO 20-step pruning mask prunes late layers hardest (L29-39 at 81-97 of 256) while this study says L20-29 is the most quantization-sensitive band. Pruning sensitivity and bit-width sensitivity are different operations, so these are not contradictory, but the disagreement is worth resolving before committing to a joint prune-plus-quantize plan."
+  },
+  "budget_model": {
+    "b550_one_card_23_55_gib": {
+      "rule": "Only the trunk can be GPU-resident; the engram table goes to host RAM. With about 4 GiB reserved for KV and activations the trunk must be 19.5 GiB or less.",
+      "fits": ["Mia-AiLab EXL3-16GB (12.99 GiB)", "Strata Ultra (11.49 GB)", "IST-DASLab IQ3_XXS main (15.54 GB)", "Unsloth UD-IQ3_XXS trunk (17.2 GB)", "Mia-AiLab EXL3-24GB (18.51 GiB)"],
+      "just_over": ["Unsloth UD-IQ4_XS trunk (20.5 GB)"],
+      "does_not_fit": ["Unsloth UD-Q4_K_XL trunk (24.7 GB)", "Qwen FP8 (60.2 GB)"]
+    },
+    "b550_both_cards_47_1_gib": {
+      "rule": "Everything up to about 43 GiB fits across two cards.",
+      "fits": ["Unsloth UD-Q4_K_XL (36.2 GB)", "Avesed INT4-W4A16 (37.95 GB)", "IST-DASLab IQ3_S plus Q8 n-gram (38.37 GB)", "Tech2wild W4A16 (45.76 GB, at 22.4 GiB peak per GPU)"],
+      "does_not_fit": ["chimingw GPTQ-MIX48 (49.65 GB) across two cards at its measured 13.51 GiB/GPU it does fit, but the 49.65 GB tree needs host staging", "Qwen FP8 (60.2 GB)", "Integral NVFP4 (46.91 GB) on Ampere"]
+    },
+    "b550_host_ram_91_gib": {
+      "fits": ["Q8_0 trunk plus BF16 engram (79.2 GB)", "UD-Q4_K_M current (35.18 GB)", "IST IQ3_XXS plus Q8 n-gram (37.30 GB)"],
+      "does_not_fit": ["BF16 full checkpoint (105.84 GiB), which is exactly why we stream"]
+    },
+    "tetra_4x96_gib": {
+      "rule": "Everything fits including BF16, and MXFP4 and NVFP4 are native on Blackwell rather than emulated.",
+      "fits": ["BF16 (105.84 GiB)", "Qwen FP8 (60.2 GB)", "RadixArk NVFP4 (46.92 GB)", "Intel MXFP4 (46.54 GB)", "Integral NVFP4 (46.91 GB)"],
+      "constraint": "Guest-owned, unprivileged, storage tight, ephemeral, and the user must be asked before any use."
+    }
+  },
+  "verdict": "For B550 the workable band is IQ3_XXS to IQ4_XS. IST-DASLab IQ3_XXS plus the Q8_0 n-gram at 37.3 GB gives a non-uniform RCO allocation with 100.2 percent task recovery for about the same bytes as our current UD-Q4_K_M, which means we can consume their RCO work instead of running our own search. Unsloth UD-IQ4_XS at 32.0 GB is their recommended 24 GB starting point. BF16 is a Tetra-only option because 105.84 GiB does not fit in B550 host RAM, which is the reason we stream.",
+  "non_claims": [
+    "The Unsloth KLD ladder comes from a community discussion measuring one RTX PRO 6000 setup, not from Unsloth's own published table, and it used the IQ4_NL engram with KV q4_0 rather than our serving configuration.",
+    "ISTA-DASLab's Q8_0 n-gram table was not benchmarked by them, so pairing IQ3_XXS with it is an untested combination despite the attractive size.",
+    "The dymoo band-sensitivity study measures quantization bit sensitivity, not pruning sensitivity, so it does not validate or invalidate our pruning mask.",
+    "No payload was downloaded and no quantization was run; every size and quality number here is transcribed from the cited publisher or community source.",
+    "Our own Strata pack quality was measured on only 36 prompts and 5,760 tokens, which is too small to rank against the community ladder."
+  ]
+}

@@ -1,0 +1,361 @@
+{
+ "format": "strata-work-evidence-v1",
+ "recorded_at": "2026-12-07T11:10:00Z",
+ "agent": "Codex parent",
+ "task": "Make RCO expert-pruning gradients work with layer-wise streamed weights on B550 without OOM",
+ "scope": "Gradient checkpointing interacts badly with the MoE expert loop when weights are streamed per layer. Recorded so future Strata-side streaming work does not rediscover it.",
+ "host": {
+  "gpus": "2x NVIDIA GeForce RTX 3090 Ti, 23.55 GiB usable each",
+  "gpu0_pcie": "2.5 GT/s PCIe x4 (chipset-attached), 2.92 GB/s pinned H2D measured",
+  "gpu1_pcie": "16.0 GT/s PCIe x16 (CPU-root), 25.62 GB/s pinned H2D measured",
+  "ram_gib": 91,
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0"
+ },
+ "measured_baseline": {
+  "routing_freq_gpu1_s_per_iter": 67.4,
+  "routing_freq_gpu0_s_per_iter": 89.8,
+  "speedup_gpu1_over_gpu0": 1.33,
+  "ram_used_gib_streaming": 48.2,
+  "swap_used_mb": 0,
+  "buff_cache_gib_with_page_cache_release": 14.9
+ },
+ "findings": [
+  {
+   "id": "reentrant-checkpoint-required",
+   "statement": "use_reentrant=False checkpoint cannot be combined with the RCO MoE expert loop. The loop runs once per expert that received at least one token, so it saves a data-dependent number of tensors; a single token flipping between experts changes the saved-tensor count and the forward-vs-recompute comparison fails.",
+   "evidence": "CheckpointError 'Recomputed values for the following tensors have different metadata than during the forward pass' with saved/recomputed lists shifted by one position; with early_stop=False the same code raised 'trying to save more tensors during recomputation than during the original forward pass'.",
+   "resolution": "use_reentrant=True. The reentrant implementation builds the backward graph entirely from the recomputation and performs no saved-tensor bookkeeping, so forward and recompute cannot disagree."
+  },
+  {
+   "id": "determinism-check-none-is-not-a-fix",
+   "statement": "Passing determinism_check='none' silences the metadata comparison but does not make the recompute consistent; it lets a misaligned recompute through, which then fails inside the autograd engine with an unrelated-looking shape error.",
+   "evidence": "RuntimeError 'The size of tensor a (4) must match the size of tensor b (1024) at non-singleton dimension 2' raised from loss.backward(), not from checkpoint.",
+   "resolution": "Do not use determinism_check='none' to paper over this. Fix the recompute consistency instead."
+  },
+  {
+   "id": "reentrant-needs-a-grad-input",
+   "statement": "Reentrant checkpoint requires at least one input tensor that requires grad. RCO freezes every weight (RCO prune.py: model.requires_grad_(False)), so the first streamed decoder layer's input carries no grad and reentrant checkpoint would refuse it.",
+   "evidence": "model.requires_grad_(False) at RCO src/search/prune.py:659, confirmed by grep on the pinned checkout.",
+   "resolution": "Force a grad-requiring detached clone on floating positional inputs only (helper _ensure_grad). The gradient reaching alpha flows through the STE masks inside the MoE blocks, not through this clone, so nothing is lost."
+  },
+  {
+   "id": "reentrant-takes-positional-only",
+   "statement": "Reentrant checkpoint accepts positional inputs only and rejects keyword arguments, but the Qwen4 decoder layer passes position_embeddings, attention_mask, conv_mask, cache, ple_input_ids and output_router_logits as kwargs.",
+   "evidence": "ValueError 'Unexpected keyword arguments: position_embeddings,attention_mask,conv_mask,cache,ple_input_ids,output_router_logits' from torch/utils/checkpoint.py:648.",
+   "resolution": "Bind the layer's kwargs through the closure (run(*a, _kwargs=kwargs, **k)) so checkpoint only ever sees positional args, and merge them back inside run so the non-grad path still works."
+  },
+  {
+   "id": "retain-graph-both-positions",
+   "statement": "Reentrant checkpoint runs torch.autograd.backward once per layer inside its own backward, and RCO shares one STE mask tensor across every MoE block, so the shared alpha to ste_keep subgraph is traversed once per layer. The outer loss.backward() passes retain_graph positionally as None, which the engine treats as False, so the outer pass frees that shared subgraph and a later layer's inner backward fails with 'Trying to backward through the graph a second time'.",
+   "evidence": "RuntimeError raised from checkpoint.py:335 torch.autograd.backward(outputs_with_grad, args_with_grad), reached through backward_retaining_graph in the driver.",
+   "resolution": "Force retain_graph=True in both the positional (third argument) and keyword positions of torch.autograd.backward. The shared part is only the alpha to ste_keep path, which is small, while the large per-layer weight tensors are still released by each checkpoint."
+  }
+ ],
+ "also_fixed": [
+  {
+   "id": "page-cache-release",
+   "statement": "The streamed forward re-reads ~62 GiB of safetensors per pass and the page cache was never released, so buff/cache grew toward 62 GiB while the process also held ~38 GiB of anonymous memory for the n-gram table.",
+   "resolution": "Group parameters by shard and open one safe_open handle per distinct shard; after a layer's forward, call posix_fadvise(POSIX_FADV_DONTNEED) on the shards that layer read; same for each transient n-gram shard. Gated by --no-release-page-cache.",
+   "measured_effect": "buff/cache held at 14.9 GiB across the routing pass instead of climbing toward 62 GiB; RAM stable at 48.2 GiB with swap 0."
+  },
+  {
+   "id": "calibration-seq-length-passthrough",
+   "statement": "The driver never forwarded --calibration-seq-length even though RCO truncates each sequence to it (src/data.py:218-219, default 2048), so the effective length was always RCO's default.",
+   "resolution": "Added --calibration-seq-length to the driver and forwarded it only when set, so the default path stays byte-identical."
+  }
+ ],
+ "non_claims": [
+  "No claim that the 4-step run converges the budget retraction; it is a bounded smoke configuration.",
+  "The checkpoint findings are specific to RCO's MoEPruneWrapper expert loop; they do not show that gradient checkpointing is incompatible with MoE in general.",
+  "The PCIe asymmetry figures are measured with a single 512 MiB pinned copy per card, not a bandwidth sweep."
+ ],
+ "confirmed_resolution": {
+  "gradient_sanity_check": "PASSED",
+  "log_line": "2026-12-07 04:54:30,868 - INFO - Gradient check OK: norm=0.037753, nonzero=14696/20480",
+  "meaning": "Gradient flows end-to-end from the KL loss through 39 streamed decoder layers to alpha, with 14696 of 20480 alpha entries receiving nonzero gradient.",
+  "configuration": [
+   "use_reentrant=True",
+   "layer kwargs bound through the closure, checkpoint sees positional args only",
+   "_ensure_grad clone applied to args before checkpoint (RCO freezes all weights)",
+   "use_cache=False on every forward (reentrant's first forward runs under no_grad)",
+   "retain_graph=True forced in both the positional and keyword positions of torch.autograd.backward"
+  ],
+  "first_optimization_step": {
+   "log_line": "[0] KL=0.3681 bud=2560.0 tau=1.000 ent=0.560 dec=0/10240 hard=0 grad=0.0142 proj=0.000",
+   "note": "KL at step 0 is above the frequency-uniform baseline (0.045100) as expected at tau=1.0 with Gumbel noise; tau anneals to 0.05 over the run."
+  },
+  "resources": {
+   "ram_used_gib_peak": 50.8,
+   "buff_cache_gib": 26.3,
+   "gpu1_vram_mib_peak": 8458,
+   "swap_used_mb": 0,
+   "note": "buff/cache stayed bounded well under the 62 GiB per-forward weight re-read, confirming the posix_fadvise release works during gradient steps too."
+  }
+ },
+ "search_result": {
+  "status": "completed",
+  "mask": "/home/kearm/strata-scratch/qwen4-35b/qwen4-35b-a3b-rco-mask-25pct.pt",
+  "metrics": "/home/kearm/strata-scratch/qwen4-35b/rco-25pct-metrics.json",
+  "mask_shape": [
+   40,
+   256
+  ],
+  "mask_dtype": "torch.bool",
+  "mask_semantics": "True marks a pruned expert; 2560 True entries of 10240",
+  "n_pruned": 2560,
+  "sparsity": 0.25,
+  "wall_clock_s": 3753.6,
+  "freq_uniform_baseline_kl": 0.045100349077148286,
+  "search_kl": 0.19865524034695892,
+  "verdict": "At 4 steps the search is unconverged and its KL is worse than the frequency-uniform baseline, so this mask is not yet a quality win. The reusable result is the non-uniform per-layer allocation the optimizer chose, which is the lever for a longer run.",
+  "per_layer_pruned": [
+   50,
+   47,
+   42,
+   65,
+   62,
+   61,
+   72,
+   71,
+   54,
+   63,
+   71,
+   64,
+   67,
+   62,
+   45,
+   70,
+   76,
+   69,
+   55,
+   93,
+   94,
+   85,
+   74,
+   68,
+   87,
+   70,
+   52,
+   62,
+   53,
+   59,
+   64,
+   61,
+   57,
+   65,
+   54,
+   61,
+   64,
+   62,
+   59,
+   50
+  ],
+  "per_layer_min": 42,
+  "per_layer_max": 94,
+  "uniform_would_be": 64,
+  "non_uniformity_note": "Layers 19-21 are pruned hardest (93, 94, 85) and layers 2 and 14 lightest (42, 45), against a uniform 64. The optimizer is concentrating the budget in the middle of the stack.",
+  "history": [
+   {
+    "step": 0,
+    "loss": 0.3681,
+    "tau": 1.0,
+    "grad_norm": 0.0142,
+    "entropy": 0.56,
+    "decided": 0
+   },
+   {
+    "step": 1,
+    "loss": 0.4001,
+    "tau": 0.3684,
+    "grad_norm": 0.0315,
+    "entropy": 0.5568,
+    "decided": 1
+   },
+   {
+    "step": 2,
+    "loss": 0.4091,
+    "tau": 0.1357,
+    "grad_norm": 0.0839,
+    "entropy": 0.5531,
+    "decided": 1
+   },
+   {
+    "step": 3,
+    "loss": 0.4456,
+    "tau": 0.05,
+    "grad_norm": 0.104,
+    "entropy": 0.5492,
+    "decided": 36
+   }
+  ],
+  "history_note": "KL rises as tau anneals because decisions harden; grad_norm grows 0.0142 to 0.1040 and decided grows 0 to 36, so the search is moving but needs far more than 4 steps to converge."
+ },
+ "search_result_20step": {
+  "status": "completed",
+  "mask": "/home/kearm/strata-scratch/qwen4-35b/qwen4-35b-a3b-rco-mask-25pct-20step.pt",
+  "metrics": "/home/kearm/strata-scratch/qwen4-35b/rco-25pct-metrics-20step.json",
+  "mask_shape": [
+   40,
+   256
+  ],
+  "n_pruned": 2560,
+  "sparsity": 0.25,
+  "wall_clock_s": 15952.5,
+  "freq_uniform_baseline_kl": 0.045100349077148286,
+  "search_kl": 0.05463791633514598,
+  "search_vs_baseline_ratio": 1.211,
+  "verdict": "At 20 steps the evaluated search KL is 0.0546 against a frequency-uniform baseline of 0.0451, so the non-uniform mask is within 21 percent of uniform frequency pruning but does not beat it on this calibration set. It is a 3.6x improvement over the 4-step mask (0.1987), so the search is converging, not converged: only 3251 of 10240 experts were decided and 7 were hard-pruned at the final step.",
+  "per_layer_pruned": [
+   56,
+   50,
+   31,
+   61,
+   56,
+   51,
+   50,
+   55,
+   40,
+   58,
+   52,
+   55,
+   50,
+   54,
+   31,
+   53,
+   51,
+   58,
+   33,
+   90,
+   63,
+   41,
+   52,
+   62,
+   79,
+   59,
+   63,
+   66,
+   76,
+   85,
+   86,
+   88,
+   89,
+   87,
+   97,
+   75,
+   94,
+   95,
+   81,
+   87
+  ],
+  "per_layer_min": 31,
+  "per_layer_max": 97,
+  "per_layer_mean": 64.0,
+  "late_layer_bias": {
+   "statement": "The 20-step allocation concentrates pruning in the late stack: every layer from 29 to 39 is pruned 81 to 97 of 256, while layers 2, 8, 14 and 18 are protected at 31 to 40. The 4-step run did not find this; it spread 42 to 94 with no layer below 42 and concentrated on layers 19-21 and 24 instead.",
+   "layers_pruned_at_least_80": [
+    19,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    36,
+    37,
+    38,
+    39
+   ],
+   "layers_pruned_at_most_40": [
+    2,
+    8,
+    14,
+    18
+   ],
+   "first_10_layers": [
+    56,
+    50,
+    31,
+    61,
+    56,
+    51,
+    50,
+    55,
+    40,
+    58
+   ],
+   "last_10_layers": [
+    86,
+    88,
+    89,
+    87,
+    97,
+    75,
+    94,
+    95,
+    81,
+    87
+   ]
+  },
+  "convergence_history": [
+   {
+    "step": 0,
+    "loss": 0.3681,
+    "tau": 1.0,
+    "decided": 0,
+    "hard": 0,
+    "grad": 0.0142
+   },
+   {
+    "step": 5,
+    "loss": 0.4349,
+    "tau": 0.455,
+    "decided": 904,
+    "hard": 0,
+    "grad": 0.0474
+   },
+   {
+    "step": 10,
+    "loss": 0.3088,
+    "tau": 0.207,
+    "decided": 2087,
+    "hard": 0,
+    "grad": 0.0394
+   },
+   {
+    "step": 15,
+    "loss": 0.1909,
+    "tau": 0.094,
+    "decided": 2880,
+    "hard": 0,
+    "grad": 0.0283
+   },
+   {
+    "step": 19,
+    "loss": 0.2447,
+    "tau": 0.05,
+    "decided": 3251,
+    "hard": 7,
+    "grad": 0.0394
+   }
+  ],
+  "four_step_comparison": {
+   "four_step_search_kl": 0.19865524034695892,
+   "twenty_step_search_kl": 0.05463791633514598,
+   "improvement_factor": 3.64,
+   "four_step_range": [
+    42,
+    94
+   ],
+   "twenty_step_range": [
+    31,
+    97
+   ]
+  },
+  "non_claims": [
+   "The 20-step mask does not beat frequency-uniform pruning on the calibration KL; the reusable result is the allocation shape, not a quality win over uniform pruning.",
+   "The calibration set is 4 samples of 1024 tokens; the allocation shape may differ on a larger or different distribution.",
+   "Only 3251 of 10240 experts were decided at the final step, so a longer run could still change the allocation."
+  ]
+ }
+}

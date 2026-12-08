@@ -3044,3 +3044,792 @@ the second is the canonical paired logits/residual run and its hashes must be co
 that run. The source-to-replay mapping, the meaning of the first run's dirty source snapshot, and the
 boundary between historical artifact validation and the current host guard are recorded in
 [native collector consolidation provenance](../evidence/native-collector-consolidation-provenance-2026-10-24.json).
+
+## 2026-12-07 - Layer-wise weight streaming rules for oversized checkpoints
+
+The Qwen4-35B-A3B RCO search does not fit resident on B550: 105.8 GiB BF16 against
+2x 23.55 GiB VRAM and 91 GiB RAM pushed the host to 88.9 GiB resident with 7.3 GiB of
+swap and wedged it. Streaming keeps one 1.6 GiB decoder layer resident on the GPU plus
+the 38 GiB PLE n-gram table in host RAM, about 43 GiB total, with the remaining weights
+in page cache. Four rules are load-bearing and none of them are obvious from the
+accelerate or transformers documentation.
+
+Stream on a single GPU. Alternating layers across cuda:0 and cuda:1 asserts inside the
+attention indexer (`prepare_compression_groups` -> `window.scatter_add_` ->
+`IndexKernelUtils.cu:241`, vectorized scatter index out of bounds). The identical
+1024-token input streamed onto cuda:0 alone produced finite logits with max_abs 22.875,
+against 22.75 for the fully resident path, so the difference is the device alternation
+and not the streamed weights. Multi-GPU streaming must prove the indexer path before it
+is trusted.
+
+Stream from the checkpoint rather than from accelerate's disk offload. A device map with
+"disk" entries left the offload directory empty under both a hand-built map and
+`device_map="auto"` with a disk budget, so 36 disk-mapped layers carried no weights and
+the forward fed garbage into the router. The working implementation reads each layer's
+tensors from the safetensors mmap in a pre-forward hook and frees them in a post-forward
+hook. Replace the Parameter object rather than assigning onto a meta parameter, which
+raises "variable and tensor have incompatible tensor type", and move args and kwargs
+recursively because `position_embeddings` is a tuple of tensors.
+
+Guard every tensor before the forward, not only the ones being loaded. Refuse to run if
+any streamed weight is non-finite, shape-mismatched against the module, or still on
+meta, and walk every parameter and buffer in the layer. A plumbing failure must raise a
+Python error: a CUDA device-side assert corrupts the context and can take the host down,
+which is what the first streaming attempt did.
+
+Disable swap for streaming runs and do not combine streaming with gradient
+checkpointing. Streaming 62 GiB per forward through page cache filled all 8 GiB of swap
+while RAM reported only 39 GiB used, which is the thrash path that presents as a wedge.
+Gradient checkpointing recomputes the inner forward and bypasses module hooks, so the
+weights would be empty on the backward replay.
+
+The implementation lives in the RCO tooling (`qwen4moe_rco_prune.py`), not in the Strata
+engine. Strata itself is unchanged by this work, but any future Strata-side layer
+streaming must follow the same rules.
+
+The footguns above are recorded as machine-readable data in
+[layerwise streaming footguns](../evidence/layerwise-streaming-footguns-2026-12-07.json),
+with the measured numbers from the streaming run. The three stalled kernel
+experiments from 2026-12-04 (`agent/qwen4-35b-w66`, `w67`, `w69`) were consolidated
+rather than deleted: their uncommitted diffs are preserved as
+[w66](../evidence/qwen4-35b-w66-uncommitted-2026-12-07.patch),
+[w67](../evidence/qwen4-35b-w67-uncommitted-2026-12-07.patch), and
+[w69](../evidence/qwen4-35b-w69-uncommitted-2026-12-07.patch), and their worktrees
+were removed. Their branches remain, each with no commits ahead of main. The
+`qwen4-35b-disagg` worktree is still active and was left untouched.
+
+## 2026-12-07 - Gradient checkpointing with streamed weights and the MoE expert loop
+
+Getting gradients through the streamed path exposed a real incompatibility between
+`torch.utils.checkpoint` and RCO's `MoEPruneWrapper` expert loop, plus two reentrant
+specifics. The findings are recorded as machine-readable data in
+[checkpoint MoE incompatibility](../evidence/qwen4-35b-checkpoint-moe-incompatibility-2026-12-07.json).
+
+The non-reentrant checkpoint cannot be combined with the MoE expert loop. The loop runs
+once per expert that received at least one token, so it saves a data-dependent number of
+tensors; a single token flipping between experts changes the saved-tensor count, and the
+forward-against-recompute comparison fails. It fails two different ways depending on the
+flags: the default settings report `Recomputed values for the following tensors have
+different metadata`, and `early_stop=False` reports `trying to save more tensors during
+recomputation than during the original forward pass`. Passing `determinism_check="none"`
+is not a fix: it silences the comparison and lets a misaligned recompute through, which
+then fails inside the autograd engine with an unrelated-looking shape error. Use
+`use_reentrant=True`, which builds the backward graph entirely from the recomputation and
+performs no saved-tensor bookkeeping, so forward and recompute cannot disagree.
+
+Reentrant checkpoint then needs two accommodations of its own. It requires at least one
+input tensor that requires grad, and RCO freezes every weight (`prune.py:
+model.requires_grad_(False)`), so the first streamed layer's input carries none; force a
+grad-requiring detached clone on floating positional inputs only, since the gradient that
+matters flows through the STE masks inside the MoE blocks rather than through that clone.
+It also accepts positional inputs only and rejects keyword arguments, while the Qwen4
+decoder layer passes `position_embeddings`, `attention_mask`, `conv_mask`, `cache`,
+`ple_input_ids` and `output_router_logits` as kwargs; bind those through the closure so
+checkpoint only ever sees positional args.
+
+Finally, reentrant runs its first forward under `no_grad`, which makes the Qwen4
+compressed-state cache create a view in no-grad mode and then mutate it in place during
+the grad-enabled recompute, raising `A view was created in no_grad mode and is being
+modified inplace with grad mode enabled`. The KL loss needs no generation, so pass
+`use_cache=False` on every forward; the cache path is guarded by `if cache is not None`
+and the mutation disappears entirely.
+
+The same pass fixed two unrelated defects. The per-forward weight re-read left up to 62
+GiB of clean page cache behind on every pass because nothing asked the kernel to drop it,
+so the shards a layer read are now released with `posix_fadvise(POSIX_FADV_DONTNEED)`
+after the layer's forward, with one `safe_open` handle per distinct shard instead of one
+per parameter; `buff/cache` held at 14.9 GiB instead of climbing toward 62 GiB, with RAM
+stable at 48.2 GiB and swap 0. And the driver never forwarded
+`--calibration-seq-length` even though RCO truncates each sequence to it
+(`src/data.py:218-219`, default 2048), so the effective length was always RCO's default;
+the flag is now forwarded only when set, keeping the default path byte-identical.
+
+Measured on the B550 with `CUDA_VISIBLE_DEVICES=1`, single visible GPU: routing frequency
+ran at 67.4 s per 1024-token iteration on GPU1 against 89.8 s on GPU0, because GPU1 is
+16 GT/s PCIe x16 at 25.62 GB/s pinned host-to-device while GPU0 is 2.5 GT/s PCIe x4 at
+2.92 GB/s. Pinning one visible GPU also keeps the model off the second card entirely,
+which matters because the deployed 595.99.02 driver runs with `NVreg_Bar1P2PMode=2`
+forced on a machine with no NVLink bridge and an x4/x16 asymmetry between the cards.
+
+## 2026-12-07 - The 20-step RCO search and the late-layer pruning lever
+
+The full 20-step search ran to completion on B550 GPU1 in 15,952.5 s and produced
+`qwen4-35b-a3b-rco-mask-25pct-20step.pt`, a `torch.bool` mask of shape 40x256 marking
+2560 of 10240 experts pruned. Results are recorded as machine-readable data in
+[checkpoint MoE incompatibility](../evidence/qwen4-35b-checkpoint-moe-incompatibility-2026-12-07.json)
+under `search_result_20step`.
+
+The headline is convergence, not a quality win. The evaluated search KL fell from 0.1987
+at 4 steps to 0.0546 at 20 steps, a 3.6x improvement, against a frequency-uniform
+baseline of 0.0451. So the non-uniform mask is within 21 percent of uniform frequency
+pruning but does not beat it on this calibration set. Only 3251 of 10240 experts were
+decided and 7 were hard-pruned at the final step, so the run is converging rather than
+converged; a longer run could still move the allocation. The reusable result is the
+shape of the allocation, not a victory over uniform pruning.
+
+That shape is the lever. The 20-step allocation concentrates pruning in the late stack:
+every layer from 29 to 39 is pruned 81 to 97 of 256, while layers 2, 8, 14 and 18 are
+protected at 31 to 40. The per-layer range widened from 42 to 94 at 4 steps to 31 to 97
+at 20 steps, and the protected set moved from nothing-below-42 to four layers at or
+under 40. In other words the optimizer's answer to "where can this model lose a quarter
+of its experts cheapest" is "the late layers, and almost none of the early ones". The
+4-step run had instead concentrated on layers 19 to 21 and 24, which the longer run
+abandoned.
+
+The measured cost of the run is worth recording for planning: 14,346 s of the 15,952 s
+total was the 20 optimization steps, about 717 s per step at 2 Gumbel samples, on GPU1
+at 16 GT/s PCIe x16. Routing frequency ran at 67 to 70 s per 1024-token iteration on
+GPU1 against 89.8 s on GPU0, which is 2.5 GT/s PCIe x4. Host RAM held at 48 to 50 GiB
+with swap 0 and `buff/cache` bounded near 25 GiB throughout, so the page-cache release
+held for a four-and-a-half-hour run and the host never approached a wedge.
+
+## 2026-12-08 - What non-uniform pruning actually buys, and the FlashNext RCO record
+
+The operator's question was whether non-uniform, RCO-style pruning plus training afterwards
+beats uniform pruning, and whether the shape is worth pursuing before committing to a
+training run. The arithmetic is recorded in
+[pruning shape math and FlashNext recovery](../evidence/qwen4-35b-pruning-shape-math-and-flashnext-recovery-2026-12-08.json)
+and the answer is narrower than the intuition.
+
+At the same 25 percent sparsity, uniform and non-uniform pruning save identical memory and
+identical compute. Pruning 2,560 of 10,240 experts at 6.15 MiB each frees 15.38 GiB of BF16,
+which is 14.5 percent of the 105.84 GiB checkpoint and 25 percent of the routed-expert block;
+the 38.15 GiB PLE n-gram table and the 6.19 GiB dense weights are untouched, so pruning only
+touches 58.1 percent of the checkpoint and the rest is fixed cost. Per-token compute does not
+change at all: pruning removes experts from the candidate pool, not from the top-k selection,
+so each token still routes to 8 surviving experts and active parameters stay at 25.79 M. The
+win is capacity and residency, never FLOPs.
+
+Non-uniform changes where the memory is saved, not how much, and that is worth something
+concrete. With the same 6,405-slot expert cache, coverage rises from 62.5 percent of experts
+to 83.4 percent, and the late layers the optimizer chose to prune hardest become 94.7 to 100
+percent resident while the protected early layers sit at 71 percent. Holding today's 62.5
+percent coverage instead needs only 4,804 slots, freeing 2.94 GiB of VRAM. That is the real
+argument for the shape.
+
+Against that, the non-uniform mask costs 0.009538 KL more than frequency-uniform selection at
+the same sparsity and the same memory, so the extra KL buys zero additional memory. Whether
+recovery training flips that ordering is exactly what the math cannot answer, and it is the
+experiment worth running. The obvious hybrid the numbers suggest, untested, is to take RCO's
+per-layer allocation shape and choose which experts to drop by frequency within each layer,
+which would pair the residency benefit of the shape with the KL advantage of frequency
+selection.
+
+On the FlashNext side, the record is healthier than feared but narrower than remembered.
+There is no completed stock-RCO expert-pruning search on the full 512-expert FlashNext
+checkpoint. What exists is a chain of compatibility probes, quantization-aware width
+allocation on the already-pruned 288-expert own-Coder model, and downstream artifact
+validation, all with surviving receipts. The 512-to-288 geometry is the own-Coder FlashNext
+build: 48 layers, 512 original routed experts, 288 retained, 10 active, with
+`tools/custom_coder_plan.py` able to emit stock RCO commands for it. The apparent December
+rerun is not FlashNext at all but the two Qwen4-35B searches at 4 and 20 steps. Within the
+older FlashNext lane there is one genuine rerun family, the router-weighted and direct-QDQ
+full-depth allocations, and that was a deliberate methodology replacement in which QDQ
+superseded router weighting, not an accidental duplicate.
+
+What survives is the pinned RCO tree at `9a1e09c`, the `qwen4_exp` compatibility boundary
+(RCO's old transformers 5.7 pin rejects it, 5.20.2 or newer was validated), the FlashNext
+planning and materializer tools, the complete 48x288 allocations, and every artifact recipe
+with its hashes and measured serving outcomes. What is gone is the FlashNext payload itself,
+about 231 GB removed from B550 on 2026-12-05, along with the pruned 288 model, its GGUF
+shards, native pack and expert profile. A future FlashNext RCO run reuses the method and the
+recipes and rebuilds the data.
+
+## 2026-12-08 - The published quantization landscape, and where it puts us
+
+The operator's instinct was right: there is far more published Qwen4-35B-A3B quantization
+work than we were using, and aggregating it costs no compute. The full landscape and the
+budget arithmetic are recorded in
+[published quant landscape and budget](../evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json).
+
+**IST-DASLab does have a Qwen4-35B-A3B GSQ-RCO release.** That is the single most useful
+finding. `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` was created 2026-12-05 and carries four
+non-uniform variants, IQ2_S at 2.75 bpw, Q2_K_XL at 3.00, IQ3_XXS at 3.25 and IQ3_S at 3.50,
+each with a per-tensor allocation manifest over 911 tensors. On their own task suite IQ3_XXS
+scores 100.2 percent of BF16, which they treat as benchmark variance rather than improvement.
+So the non-uniform RCO allocation we were trying to search for ourselves already exists,
+published, with an allocation manifest we can read instead of re-deriving. They publish no
+mask, no imatrix and no calibration data, and their n-gram table is a separate file: 40.96 GB
+at BF16, which is what all their benchmarks used, or 21.76 GB at Q8_0, which they explicitly
+did not benchmark. That untested Q8_0 pairing is the one thing to verify before trusting the
+attractive 37.3 GB deployment size.
+
+**Unsloth's own ladder puts the knee at UD-Q4_K_XL.** Their measured KLD against BF16 barely
+improves from UD-Q4_K_XL (0.050) up through UD-Q5_K_XL (0.045) to Q8_0 (0.043), and falls off
+a cliff below IQ2_M (0.110). Their guidance is to start with UD-IQ4_XS on 24 GB devices. The
+trunk sizes exclude the engram table, and our own current deployment confirms the split: our
+35.18 GB UD-Q4_K_M is 23.66 GB trunk plus 11.52 GB engram at IQ4_NL.
+
+**Several community builds were validated on exactly our hardware class.** Avesed's
+INT4-W4A16 with an NVFP4 engram table runs 37.95 GB at 12.0 GiB per GPU and about 128 tok/s
+on 2xRTX 3090. Tech2wild's W4A16 with FP8 PLE peaks at 22.4 GiB per GPU on the same pair.
+chimingw's GPTQ-MIX48 reaches 96.41 percent top-1 at 13.51 GiB per GPU. quant-mand's SM86
+build needs only 11.78 GiB per GPU at TP2 with decode 24 percent faster. Those are Ampere
+SM86 numbers, the same class as our 3090 Ti cards, which removes the usual guesswork about
+whether a Blackwell-targeted quant will behave on our boxes.
+
+**An independent sensitivity study gives us the bit-allocation answer for free.** The dymoo
+v3/v3.1 study found that single-layer probes mislead badly on this architecture: perturbing
+L00 alone yields KL 0.051 while L39 yields 0.0008, a 64x spread caused by residual
+perturbations cascading through 39 downstream discrete top-8 routers. True simultaneous
+band calibration shows a clean inverted-U peaking in L20-29, which is 2.53x more sensitive
+than L00-09. For bit allocation that means protect L20-29 and spend bits on L00-09. It also
+disagrees with our pruning mask, which prunes late layers hardest, but pruning sensitivity
+and bit-width sensitivity are different operations, so the disagreement is a question to
+resolve rather than a contradiction.
+
+The budget arithmetic then settles where we can actually work. On one B550 card only the
+trunk can be resident and the engram table must go to host RAM, so the trunk must be about
+19.5 GiB or less: Mia-AiLab EXL3-16GB, our own Strata Ultra, IST-DASLab IQ3_XXS, Unsloth
+UD-IQ3_XXS and Mia-AiLab EXL3-24GB all fit, while Unsloth UD-IQ4_XS at 20.5 GB trunk sits
+just over. Across both cards everything up to about 43 GiB fits, which covers UD-Q4_K_XL,
+the Avesed build and IST-DASLab IQ3_S. Host RAM at 91 GiB is the reason we stream at all,
+because the 105.84 GiB BF16 checkpoint does not fit, while everything from Q8_0 down does.
+Tetra's four 96 GB cards hold anything including BF16 and run MXFP4 and NVFP4 natively rather
+than emulated, but it is guest-owned, storage-tight and ephemeral, and needs the operator's
+okay before use.
+
+The practical conclusion is that B550's workable band is IQ3_XXS to IQ4_XS, and the
+highest-value next step is not another search but verifying IST-DASLab IQ3_XXS against their
+unbenchmarked Q8_0 n-gram table, because that combination would give us a published
+non-uniform RCO allocation at 37.3 GB for about the bytes we already spend.
+
+## 2026-12-08 — Which experts RCO actually removes, read from the literal plain text
+
+The question was narrow: can we see which experts are pruned and which survive, and if we
+cannot, how is inference supposed to run. The answer is yes, and the two artifact classes
+answer it differently, so conflating them is what produced the earlier wrong claim that no
+mask exists.
+
+**The Qwen4 release prunes nothing.** ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF publishes four
+`tensor-allocation/*.rco-allocation.txt` files of 924 lines each. Their own header reads
+`# Tensor count: 911`, `# Format: <GGUF tensor name>: <GGML quantization/storage type>` and
+`# Quant-type counts: BF16=78, F32=335, IQ1_M=2, IQ2_S=22, IQ2_XS=9, IQ2_XXS=11, IQ3_S=66,
+IQ3_XXS=10, IQ4_XS=20, Q4_K=31, Q5_K=37, Q6_K=10, Q8_0=280`. Searching all four files for
+`prune|mask|drop|keep|surviv|remov` returns zero matches. Every one of the 41 blocks
+contributes all three expert tensors, and each expert tensor is a single 3D tensor covering
+all 256 experts, typed as a unit. What RCO allocated here is bits per tensor, not experts.
+
+**The allocation is per-tensor and therefore cannot vary inside a block.** That is a
+structural fact, not an observation: GGUF carries one `ggml_type` per tensor, so a 3D expert
+tensor has exactly one type for all 256 experts unless the release physically splits it.
+The pooled block table is in `evidence/qwen4-35b-gsq-rco-allocation-block-table-2026-12-08.txt`.
+Two invariants fall out of it. `ffn_gate_exps` and `ffn_up_exps` share a type in 41 of 41
+blocks across all four variants, which matches our own fused `gate_up_proj` layout. And
+gate/up versus down differ within the same block in 34 of 41 blocks at IQ2_S, falling to 15
+of 41 at IQ3_S, so the allocator does treat the down projection as its own budget line. The
+non-expert tensors move too: `attn_qkv_gate` is IQ4_XS in 18 blocks and Q5_K in 7 at IQ2_S,
+and flips to Q5_K in 17 blocks at IQ3_S.
+
+**The sibling release does prune, and it publishes the mask in plain text.**
+`ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF` carries a 2,749,680-byte allocation file
+against 39,445 bytes for the unpruned sibling, and its header says why: `# RCO per-tensor
+GGUF allocation (expert-pruned release)`, `# Experts: 256 of 512 retained per layer, 48
+layers (12288 of 24576 total)`, then `# Section 2, per expert: <GGUF tensor name>[<original
+expert index>]: <GGML type>` with the note `A pruned expert carries the empty string. Indices
+are those of the unpruned model, so the mask can be reapplied to the original weights.` A
+literal pruned entry is `blk.47.ffn_down_exps.weight[507]: ` with nothing after the colon,
+next to `blk.47.ffn_down_exps.weight[506]: IQ4_NL`. Parsed out, that file is exactly 1223
+per-tensor lines plus 73,728 per-expert lines over 48 layers, with 256 unique pruned and 256
+unique surviving original indices per layer, disjoint and jointly covering 0..511. The
+extracted survivor sets are saved beside this evidence record.
+
+**Our own mask is equally explicit, and Strata preserves it end to end.** The 20-step run on
+B550 wrote `qwen4-35b-a3b-rco-mask-25pct-20step.pt` as a `torch.bool` tensor of shape
+(40, 256) with 2,560 True and 7,680 False, and RCO's own contract is True = prune
+(`src/search/prune.py:799`, `apply_hard_pruning_mask` at lines 297-305). The per-layer pruned
+counts run 56, 50, 31, 61, ... up to 97 at layer 34, and the literal pruned expert IDs are
+dumped in the working notes behind this entry. Strata's JSON mask contract is the inverse
+form, `keep_ids` as a list of lists (`tools/custom_coder_plan.py:78-99`), and
+`tools/materialize_pruned_qwen4exp.py:243-250` writes it into `expert-id-map.json` as
+`physical_to_source`, which `tools/prefiller_plan.py:180-186` validates on read.
+
+**Why inference does not need the original IDs.** The router is sliced along with the experts
+(`run_build_checkpoint.py:521-532`, `p.data[kept_idx]`), so the checkpoint's physical expert
+IDs are already dense and compacted; the vLLM patch states this outright at
+`loaders/vllm_pruned_patch.py:72-74`. Our engine reads `expert_count` from GGUF
+(`include/strata/core/family_layout.hpp:39-54`) and routes over that compacted space at
+`src/core/layer.cpp:417-429`. Survivor identity is only needed to interpret a physical slot
+back into a source expert, which is a planning concern, not a forward-pass concern.
+
+**Non-claims.** The dymoo sensitivity JSONs were not printed verbatim; that pooling lane was
+cancelled and stays open. The Qwen4 GGUF tensor-info header was not byte-parsed because the
+multi-MiB CDN range read did not finish inside its bound; the per-tensor types come from the
+published allocation files, which carry the same information as plain text. Nothing here says
+GSQ or RCO cannot prune, only that this particular Qwen4 artifact does not. The claim that
+RCO's remove-mode checkpoint loses survivor identity is scoped to `run_build_checkpoint.py`'s
+remove mode, and Strata's materializer does not share that defect.
+
+## 2026-12-08 — The RCO number as a lever on our own reduction, and what the Unsloth imatrix actually holds
+
+The correction worth recording is that RCO's published allocation is not a catalogue entry, it is
+an input to our own reduction, and the question is only how we work with it differently. Three
+levers compose, and each is now measured rather than estimated.
+
+**The byte budget, validated two ways.** Adopting the published IQ3_XXS expert allocation
+verbatim costs 12,561,940,480 B (11.6992 GiB). Layering our own 25% mask on top gives
+9,468,624,896 B (8.8183 GiB), a 2.8809 GiB saving. That is 24.62% of the expert pool rather
+than 25%, because `blk.40` is the 30-tensor MTP head and sits outside our 40-row mask, so its
+Q4_K bytes appear in the published denominator and in no numerator. The arithmetic is anchored:
+recomputing all four variants reproduces their published measured bpw exactly (2.7505, 2.9999,
+3.2490, 3.4983), and computed tensor bytes plus the 11,006,752-byte header equals the published
+part-1 file size byte-for-byte in all four cases. Every block size was re-verified by compiling
+`_Static_assert(sizeof(block_X) == N)` against `ggml-common.h` at `01d8eaa2`.
+
+**The imatrix is per-expert, which changes what it can be used for.** The Unsloth
+`imatrix_unsloth.gguf_file` is 389,173,984 B (371 MiB, LFS oid
+`47db5944ed3727c94f750061785bdb5949f34e77e8e5ecc715f313d9e5e96694`), GGUF v3 with
+`general.type = imatrix`, `chunk_count = 93`, `chunk_size = 4096`, a 12-entry
+`stats_schema`, and 2,528 tensors. Those 2,528 are 632 entries times four statistics each,
+`.in_sum2`, `.counts`, `.in_sum`, `.stats[12]`, and the 632 matches the
+`quantize.imatrix.entries_count = 632` recorded on the Unsloth shard. For the expert tensors
+the trailing dimension is the expert axis: `ffn_gate_exps.weight.in_sum2 [2048, 256]`,
+`.counts [1, 256]`, `.in_sum [2048, 256]`, and `ffn_down_exps.weight.in_sum2 [512, 256]`. So
+each of the 256 experts carries its own input-energy vector and its own token count, while every
+non-expert tensor gets a single `[n_in]` vector and a scalar count. Coverage is 40 blocks,
+`blk.0` to `blk.39`, with the MTP head absent, and the split is 30 GDN blocks carrying
+`attn_qkv_gate` and `ssm_*` against 10 full-attention blocks carrying `attn_q/k/v/output` and
+the indexer projections, which sums to the 40 decoder blocks of `block_count 41` minus
+`n_mtp_layers 1`.
+
+**That granularity has a hard consequence.** RCO's published map assigns one type to all 256
+experts of a block. The imatrix is finer, per expert. But the native pack stores one gate/up type
+and one down type per layer, so per-expert bit widths are not representable
+(`tools/qwen4exp_iq_arm_measure.py:190` already records `"representable_in_current_pack": False`
+for exactly this reason). The per-expert signal therefore cannot buy per-expert bits. What it can
+buy is the pruning decision, since `.counts [1, 256]` is a per-expert routing frequency we
+otherwise recompute with a forward pass, and the within-tensor importance weighting, since
+`.in_sum2` is the Hessian diagonal that GPTQ act_order consumes. Those two are representable
+because neither changes the tensor's type.
+
+**The real combination hook, read from code.** RCO takes no imatrix at all: zero matches for
+`imatrix` and `importance matrix` across the entire pinned tree. It computes a GPTQ Hessian
+online at `src/quant/fast_obq.py:65-97`, accumulating `self.H.addmm_(input.T, input, beta=beta,
+alpha=alpha)` at `:95` and deriving act_order from `diag(H)` at `:143-146`. An imatrix is
+precisely a precomputed `X^T X`, so seeding `FastOBQ.H` at `:75-76` from the imatrix instead of
+accumulating it would run RCO's bit-allocation search on Unsloth's calibration statistics with
+no calibration forward passes at all. That is the concrete meaning of combining the two.
+
+**Where we are deliberately different.** Our fused `gate_up_proj` is byte-neutral against their
+published map because gate and up share a type in 41 of 41 blocks in all four variants, but
+non-neutral for any map we derive ourselves, since a fused tensor forces one type onto twice the
+elements and collapses their three per-block decisions to our two. Their `blk.40` MTP head costs
+452,984,832 B (0.4219 GiB, 4.78% of the composed total) and our mask cannot express a decision
+there. And the calibration differs outright: theirs is `fineweb_edu` at 256 samples, ours was
+`calibration_256x1024.pt`, so only the budget transfers, never the per-block placement, because
+ISTA publishes no calibration data, no imatrix and no mask.
+
+**Two consumability facts that would otherwise cost a day.** RCO's own `--config` loader cannot
+read the published allocation: `run_build_checkpoint.py:51-60` does `int(bw.strip())`, so
+`int("IQ2_XXS")` raises `ValueError`, and its expert regex at `:38` expects per-expert HF names
+rather than `blk.N.ffn_*_exps.weight`. And Strata cannot express most of that allocation today:
+`tools/iq3_qdq.py:11-14` and `tools/ggml/iq_qdq.c:64-67` expose only IQ3_S, IQ3_XXS, IQ4_NL and
+IQ4_XS, `src/kernels/cuda/iq_kernels.cu:2715-2722` excludes IQ1_S entirely, and `:646-654` make
+IQ1_M gate/up-only. The IQ2_S variant is therefore unreachable; IQ3_XXS and IQ3_S are reachable
+after clamping. Our own corpus slots in cleanly at `tools/qwen4moe_rco_prune.py:892 --calibration`,
+which forwards to `--calibration-data`, and `src/data.py:217-219` routes a `.pt` of
+`(1, seq_length)` int64 rows to the local-file branch that `tools/build_rco_tokens.py:215-217`
+produces. That branch is `torch.load` of a `.pt`, not `.npy`, so `tools/calibration_npy.py`
+output is not directly usable.
+
+**The biggest lever is outside both of these.** The engram table `per_layer_token_embd.weight
+[128, 160003584]` is 38.1478 GiB at BF16 and 10.7291 GiB at IQ4_NL, a 27.4187 GiB delta. It is
+larger than the entire expert pool at IQ3_XXS, it is excluded from both our pruning decision and
+our bit plan, and the Unsloth release already ships it at IQ4_NL. Composing the three reachable
+levers puts the expert pool at 8.8183 GiB and the engram table at 10.7291 GiB, about 19.55 GiB
+against roughly 99.6 GiB for BF16 throughout.
+
+**Non-claims.** The imatrix header was parsed from a 1 MiB range read covering all 2,528 tensor
+infos; the 371 MiB of statistic payloads were not downloaded, so no activation value was read.
+No quantization, forward pass, build or test ran, and every byte figure is arithmetic over the
+literal allocation files plus compiled block-size asserts. The 24.62% saving is computed at
+IQ3_XXS prices. The claim that seeding `FastOBQ.H` from an imatrix would work is read from the
+code shape, a `d_col x d_col` Hessian accumulated from `input.T @ input`, not from running it.
+Whether our corpus yields a better per-block map than `fineweb_edu` is unmeasured.
+
+## 2026-12-08 — Correction: the n-gram table is streamed, and the 19.55 GiB figure is withdrawn
+
+The previous entry ended by composing "the expert pool at 8.8183 GiB and the engram table at
+10.7291 GiB, about 19.55 GiB". That figure is wrong and is withdrawn. It summed a streamed table
+into a VRAM number, and it dropped the 2.7613 GiB of non-expert tensors. The correct resident
+figure for the IQ3_XXS allocation plus our 25% expert prune is **12,433,591,808 B (11.5797 GiB)**.
+
+**The table is streamed, and the code says so in four places.** The default I/O mode is
+`PleIo::Direct` (`include/strata/kernels/ngram.hpp:159`). Direct mode releases the mapping after
+the header parse, and the comment is explicit: the mapping "is not kept, so no page of the table
+can enter this process's working set or the file cache through it" (`src/kernels/ngram.cpp:327-331`).
+Rows arrive through `PleReader`, which is documented as "never held in RAM: every row comes from an
+unbuffered 4 KiB read" (`include/strata/ngram/ple_reader.hpp:3`), at most one page per row
+(`:61`). The only resident state is a bounded row cache of 1,048,576 rows, "95 MB (IQ4_NL), ~160 MB
+(FP8), ~335 MB (BF16)" (`include/strata/kernels/ngram.hpp:161-162`), with at most 256 reads in
+flight (`:160`). Even `--ple-io ram` locks the table into **host** RAM, "28.8 GB IQ4_NL, 51.2 GB
+FP8", never into VRAM (`:164-166`).
+
+**So the residency split is now explicit.** Resident for IQ3_XXS: expert trunk `blk.0-39`
+12,108,955,648 B, expert MTP `blk.40` 452,984,832 B, non-expert 2,964,966,912 B. Our 25% mask
+removes 3,093,315,584 B (2.8809 GiB) of that, which is 19.92% of the resident total and 24.62% of
+the expert pool. Composed: 12,433,591,808 B = 11.5797 GiB, which fits one 3090 Ti with 11.9703 GiB
+of headroom. Across variants the composed resident figures are IQ2_S 10.0459 GiB, Q2_K_XL 10.8270,
+IQ3_XXS 11.5797, IQ3_S 12.3741. The streamed table is separate and identical across variants:
+40,960,917,504 B at BF16, 11,520,258,048 B at IQ4_NL.
+
+**Per-token streaming cost, corrected for head count.** `PLE_N_HEADS = (NGRAM_SIZE - 1) *
+HEADS_PER_NGRAM = 16`, which is 8 bigram-prefix heads plus 8 trigram heads flattened to 16 x 128 =
+2048 = n_embd, and `ple_reader.hpp:3` states "A token needs 16 rows on 16 different pages". So the
+per-token gather is 16 rows: 1,152 B at IQ4_NL against 4,096 B at BF16, a 3.5556x reduction. The
+figure of 8 heads used in an earlier draft was the trigram half only.
+
+**What quantizing the table buys, and what it does not.** It buys streaming bytes per lookup,
+3.5556x fewer, and page-cache or `--ple-io ram` footprint, 38.1478 GiB down to 10.7291 GiB, a
+27.4187 GiB saving against 91 GiB of host RAM. It buys no VRAM capacity at all. It also does not
+change the binding constraint, which is SSD read latency at one 4 KiB page per row: the read count
+per token stays 16 regardless of the table's bit width, and the reader carries a keep-alive
+specifically because "some SSDs drop into a power state after ~250 ms without a command and stall
+the next reads 50-150 ms" (`ple_reader.hpp:76-81`).
+
+**A mechanical guard now enforces this, because prose had already failed.** `scripts/resident_budget.py`
+is the single authority: `is_resident("per_layer_token_embd.weight")` is False, while the per-block
+PLE tensors at `blk.1` correctly classify as resident, since only the n-gram table is streamed.
+`scripts/check_resident_budget.py` runs inside `just quality` as the `resident-budget` entry and
+enforces five rules: D1 a new artifact that names the table must carry a machine-readable
+`strata_resident_budget` declaration, D2 a streamed tensor may not appear in `resident_terms`, D3
+`resident_total_bytes` must be the sum of its own resident terms, D4 `total_bytes` must equal the
+resident total plus the streamed terms, D5 a declaration that names the table must classify it in
+`streamed_terms`. `scripts/tests/test_check_resident_budget.py` holds thirteen tests including the
+negative proofs, and the guard was proven to fire by stripping the declaration from this entry's
+own evidence file, which produced exactly one D1 violation. The thirty-one artifacts that predate
+the guard are grandfathered for D1 only, so the gate could be introduced without rewriting history;
+the blind spot is that new bad arithmetic appended to one of those files is not caught by D1.
+
+**Non-claims.** No quantization, forward pass, build or hardware measurement ran; every figure is
+arithmetic over the four literal allocation files, the Unsloth shard headers and `ggml-common.h`
+block sizes. The streaming proof is read from source, not from a live run, and a runtime flag can
+change the I/O mode. Whether `--ple-io ram` is worth 11.52 GiB of the 91 GiB host RAM is unmeasured.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  }
+}
+```
+
+## 2026-12-09 — Measured SSD streaming: it is ideal on NVMe and wrong on rotational, and the guard now checks history by content
+
+The previous entry said SSD read latency is the binding constraint and left `--ple-io ram` as an
+open question. Our own records already answer it, with two head-to-heads on this host and
+opposite winners, and the previous entry's framing was too simple.
+
+**Head-to-head A, Flash-Next table, root NVMe.** `evidence/qwen-b550-longrun-256k.json:22-57`:
+`--ple-io direct` prefilled 4,059.5 tok/s and decoded 117.1 tok/s; `--ple-io ram` spent 18.2 s
+locking the 28.8 GiB table, then prefilled 2.52× slower at 1,609.2 tok/s and decoded 1.89× slower
+at 61.9 tok/s. The stated cause is not read speed, it is eviction: locking 28.8 GiB on a 91 GiB
+host "evicts the page cache the expert arena and the table themselves are read through"
+(`:62`). The receipt's own limit is that it is one run each with a warm cache and "does not
+establish the crossover point for other hosts, table sizes, or cold-cache starts" (`:117`).
+
+**Head-to-head B, Qwen4-35B table, rotational disk.** `loc-infra/evidence/2026-12-03-qwen4-35b-b550-eval.md:388-397`:
+on the same host and the same 10,026-token request, `--ple-io ram` prefilled 4,578.9 tok/s and
+decoded 116.8 tok/s against the direct baseline's 3,653.9 and 29.2, which is 25% faster prefill and
+4× faster decode, because it "removes the rotational-disk random reads from the token path".
+
+**So the rule is the medium and the table's size against free RAM, not a property of streaming.**
+Streaming is right when the table sits on an NVMe-class SSD and locking it would evict the page
+cache the rest of the model is read through. It is wrong on a rotational disk, where the engine
+already warns that direct reads "can stall a prompt for minutes (#605)" and where `setup.py:5655-5662`
+switches to `--ple-io ram` on its own. Our two records do not reconcile themselves: the same
+loc-infra file recommends making `--ple-io ram` the default for this host at `:399` and calls it "a
+measured pessimization on this host" at `:421`. The 11.5 GiB Qwen4-35B table on the root NVMe has
+no head-to-head at all, so for that specific combination the question is still open.
+
+**The expert arena is a separate axis and behaves the opposite way.** On the expert path residency
+wins monotonically: `docs/UNSLOTH_Q4.md:160-163` measures 5.1-5.2 tok/s at a 24 GiB budget against
+7-8.5 tok/s at 40 GiB, with SSD reads per verify round falling from 2.2 GB to 1.1 GB. That is
+`--resident-budget-gib`, a host-RAM expert budget, and it is unrelated to the n-gram table.
+
+**The guard no longer trusts whole files.** `scripts/check_resident_budget.py` replaced the
+31-path `GRANDFATHERED` frozenset with a frozen per-violation content baseline at
+`scripts/resident_budget_baseline.json`, 63 entries keyed by `sha256(path, "D1", normalized unit)`.
+A historical unit is exempt only while its exact text still hashes to a recorded digest, so an
+unrelated edit elsewhere in the same file changes nothing while a reworded or newly appended
+paragraph produces a new digest and must declare its terms. There is deliberately no flag that
+regenerates the baseline: an agent must not be able to rubber-stamp a violation. Units are split
+into fenced blocks, table rows, bullet items and paragraphs, and whitespace is normalized, so a
+line re-wrap does not change a digest.
+
+**A second blind spot closed.** `rb.find_declarations(text, path)` used to accept a declaration
+anywhere in a file, so one declaration at the top of this append-only work log would have exempted
+every future entry. Declarations are now scoped to their enclosing heading section via
+`section_bounds` and `declarations_in_section`, so a new `## ` section needs its own declaration.
+
+**A third closed.** `declaration_errors` guarded D3 and D4 on `isinstance(value, int)`, which
+silently skipped validation for floats, bools and numeric strings. `_as_int` now coerces exact
+numeric strings, rejects floats that are not whole numbers, rejects bools outright, and reports a
+missing total as D3 or D4 rather than skipping it.
+
+**Honest limits.** A paragraph appended *inside* an already-declared section is still not caught,
+because the section-level declaration covers it; a new `## ` section is caught, which is the normal
+append-only case. Alias evasion still passes: a total that calls it "the 10.73 GiB shard-2 table"
+uses none of the five watched aliases. A declaration can name streamed bytes under a euphemism and
+pass D2. Artifacts outside `evidence/` and `docs/` are not scanned. And the `311 -> 1,575 us per
+token` figure at `include/strata/kernels/ngram.hpp:154` cites a bench directory that exists in
+neither the tree nor git history, so it is a comment without a receipt.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  }
+}
+```
+
+## 2026-12-08 - The KV cold tier on lane A: the absent-group fix, the stated VRAM reserve, and what the store did not see
+
+**The failure.** On B550 lane A (GPU 0, RTX 3090 Ti), with Qwen4-35B-A3B Q4_K_M,
+`--max-context 1048576` and `--kv q4_0`, a run with `--kv-tier` and the default
+`--vram-reserve-mib` of 700 ended with 401 MiB of VRAM free. A short request returned HTTP
+400 with the body `kv file store: the group is absent`; a longer request returned HTTP 503 and
+the engine exited. The tier-off run at the same default reserve ended with 404 MiB free, so
+the reserve problem was a card problem and not a tier problem.
+
+**The mechanism behind the reserve.** The reserve defaults to 700
+(`src/program/generate.cpp:650`) and the engine also tracks whether it was stated at all
+(`o.vram_reserve_given`, `src/program/generate.cpp:2601`). When it is not stated and
+`--expert-cache auto` does not fit, the auto-sizing path lowers the reserve until the cache
+fits, down to 300 MiB (`kSmallReserveMib`, `src/program/generate.cpp:6090`; the shrink at
+`6093-6107`). The headroom a streamed layer frees is handed to expert slots, so the run ends
+with far less free VRAM than the default reserve names. An explicit reserve pins the number.
+Arithmetic over the measured rows: 896 - 700 = 196 MiB of extra reserve bought
+599 - 401 = 198 MiB of free VRAM at load, and 832 - 700 = 132 MiB bought 533 - 401 = 132 MiB.
+The gap between the load figure and the post-request figure is the request's own transient
+use, 599 - 522 = 77 MiB at the 896 MiB reserve.
+
+**The crash cause and the code fix.** The store's `the group is absent` message
+(`src/core/kv_file_store.cpp:308`) is not a failure: an absent group was never published, so
+there is nothing to read back and nothing to refuse. The coordinator already modeled that
+(`kv_error_is_absent_group`, `include/strata/core/kv_coordinator.hpp:178-181`;
+`KvTierCoordinator::load_group` returning `KvReadOutcome::kAbsent` and counting
+`l2_cold_misses`, `src/core/kv_coordinator.cpp:400-412`), but the serving hook called the
+boolean read and failed the whole window on it. The hook now treats an absent group as a cold
+miss, clears the error, scatters nothing and continues on the engine's pinned host copy
+(`src/core/kv_tier_hooks.cpp:234-246`). The absence is structural, not exceptional: the
+prompt path writes K/V outside the tier hooks, so the first decode resolve names a group the
+store never saw. The second fix is the session identity, which was a random draw per process
+and therefore made every process a different session that truncated and rewrote the store; it
+is now an FNV-1a hash over the stable tuple, the store path, the model's K/V geometry and the
+K/V format (`src/program/generate.cpp:5254-5269`,
+`include/strata/core/kv_coordinator.hpp:56-88`). `l2_cold_misses` is the new counter that
+records "the tier had nothing to give" and it is printed in the tier's report line
+(`src/core/kv_tier_session.cpp:172-184`). The third fix is the preflight,
+`scripts/check_kv_tier_config.py`, which exits 0 when every rule holds and 1 with one
+`FAIL kv-tier-config: <path>:<rule> <message>` line per violation: R1 `--kv-resident` of at
+least 20480 cells with the tier on, R2 an explicit `--vram-reserve-mib` of at least 512 MiB,
+R3 an absolute dedicated tier subdirectory with no `..` and no mount root, R4
+`--kv-tier-l1` of at least 1 when present, R5 no `--batch` above 0 and no layer split, and
+R6 no duplicated engine flag. `python3 scripts/check_kv_tier_config.py --self-test` exits 0
+with 13 contract cases passing. R2's floor is 512 MiB and lane A needed 896 MiB, so the rule
+catches the missing reserve and does not pick the reserve for a card.
+
+**The measured trade-off.**
+
+| Run | `--vram-reserve-mib` | `--kv-tier` | Free VRAM (MiB) | Request | Result |
+| --- | ---: | --- | ---: | --- | --- |
+| before | 700 (default, unstated) | on | 401 | short | HTTP 400, `kv file store: the group is absent` |
+| before | 700 (default, unstated) | on | 401 | longer | HTTP 503, the engine exited |
+| before | 700 (default, unstated) | off | 404 | not run | the reserve fix applies with the tier off too |
+| after | 896 | on | 599 at load, 522 after the worst request | 2052 tokens | HTTP 200 in 2.94 s |
+| after | 896 | on | as above | 20052 tokens | HTTP 200 in 9.58 s |
+| after | 896 | on | as above | repeat of the 20052-token request | 20047 of 20052 tokens reused in 0.36 s, no warning |
+| after | 832 | on | 455 to 533 after the requests | the same requests | the engine warned |
+
+The trade is VRAM for headroom: an explicit reserve of 896 MiB cost about 196 MiB of
+allocatable VRAM against the unstated default and left 599 MiB free at load, with the worst
+request leaving 522 MiB and no warning. At 832 MiB the reserve was 64 MiB cheaper and the
+engine warned.
+
+**What the store saw, and what it did not.** The L2 store ended with 10 files of 156 B each:
+headers, no payload. The resident window holds 32K tokens and the longest request was 20052
+tokens, so nothing was evicted out of the window and nothing was published. The tier did not
+engage on this lane. The 0.36 s repeat is the server's prompt cache: the response's
+`prompt_tokens_details.cached_tokens` reports 20047 of 20052, and the engine's prompt line
+reports `20047 reused + 5 read in 41 ms`. The **warm prefill handoff**, `--role
+prefill|decode`, is a separate mechanism that this lane test did not exercise. Its own
+acceptance receipt, `build/reports/disagg-acceptance/receipt.json` on B550, passed on
+2026-12-05: 66321276 bytes restored, restore 82.1 ms, 19 of 19 prompt tokens reused, and
+time to first token 56.3 ms against a 736.4 ms control. The tier is a device-level store of
+K/V that the resident window dropped; the handoff is a process-level prefill-to-decode
+handoff. The 0.36 s belongs to neither.
+
+**The residency split is the measurable win.** With the L2 store empty, the same lane and
+the same 896 MiB reserve still measured `--kv-resident 32768` faster than the tier-off
+config: at 3052 tokens, cold prefill 2791 ms at 1093.4 tok/s against 4234 ms at 720.8 tok/s,
+and warm decode 117.8 against 99.0 tok/s; at 20052 tokens, cold prefill 9196 ms at 2180.5
+tok/s against 13225 ms at 1516.2 tok/s, and warm decode 109.4 against 90.9 tok/s. The expert
+hit rate rose with the larger cache (92.9/97.7 against 93.9/92.9 at 3052, and 93.1/97.6
+against 69.9/88.4 at 20052). The benefit is the K/V allocation moving to 5.63 GiB of pinned
+host RAM so the expert cache can grow, not the cold tier's L2 reads.
+
+**Revision and dirty state.** The three code fixes and the preflight script are uncommitted
+in the working tree at revision `f51f4551fb`; this entry records them as they stand on disk,
+not as a shipped revision. The documentation change itself was verified with
+`python3 scripts/check_docs.py` (exit 0) and `git diff --check` (exit 0).
+
+**Non-claims.** No tier hit rate and no tier-resumed time to first token: the store never
+held a group, so the L2 path is unmeasured under a real cold read on this lane, and the
+56.3 ms time to first token belongs to the handoff. No lane B change: nothing here was run,
+changed, or measured on lane B. The role split is uncommitted on B550, so the handoff is
+cited by its acceptance receipt and not by a revision. The warning at the 832 MiB reserve is
+not attributed to a specific message, because the engine's own LOW branch needs under 256
+MiB free (the 256 MiB threshold at `src/program/generate.cpp:10798`, the LOW message at
+`src/program/generate.cpp:10814-10816`). The 503 and the engine exit are not attributed to
+one mechanism: the record shows a longer request failing on a run with 401 MiB
+free and the engine exiting, and it does not separate the absent-group refusal from the
+exhausted headroom. The remote commands' shell exit codes were not captured; the record
+carries HTTP statuses instead.
+
+## 2026-12-09 — Which drive the n-gram table actually sits on, and a manifest so it is never ambiguous again
+
+The question was "did we put it on the Optane drive or the NAND flash drive?" The answer is
+neither, so the name is not the device, and the reason it was hard to answer is the defect this
+entry closes.
+
+**There is no true Optane on this host.** The part branded "P4800X" is a write-intensive TLC flash
+SSD: model `ET000750KWJTF`, serial `PHKS826300DP750BGN`, IEEE OUI `0x5cd2e4 (Intel Corporate)`,
+capacity 750,156,374,016 bytes, and its own recorded media line reads "Triple-Level Cell flash, not
+3D XPoint" (`evidence/b550-p4800x-device-identity-2026-10-20.json:7-15`,
+`docs/OPTANE_KV_TIER.md:13-27`). The name collides with Intel's 3D XPoint Optane DC 4800X family.
+It holds only Strata's KV and session tier at `/mnt/optane/strata-sessions`; **no model artifact
+sits on it.**
+
+**The two head-to-heads ran on different devices, and neither was the P4800X.**
+
+| head-to-head | device | model | serial | rotational |
+|---|---|---|---|---|
+| A, FlashNext `--ple-io direct` vs `ram` | root NVMe `/dev/nvme0n1p2` at that timestamp | `CT4000P3PSSD8` | `2429E8BBB72E` | no |
+| B, Qwen4-35B `--ple-io direct` vs `ram` | `/dev/sda1`, mounted `/mnt/resmp-24tb` | `ST24000DM001-3Y7103` | `ZXA0LXNV` | **yes** |
+
+A is proved by `evidence/qwen-b550-longrun-256k.json:118`, "the host's root NVMe was used as-is".
+B is proved as to medium class by `loc-infra/evidence/2026-12-03-qwen4-35b-b550-eval.md:397`,
+"removes the rotational-disk random reads from the token path"; the device itself is an inference
+from `:31`, which stages the model "into the B550 HF cache on `/mnt/resmp-24tb`", plus the mount
+table. No receipt names a serial, which is precisely the gap.
+
+**The 24 TB is a USB-attached rotational disk.** `lsblk` reports the bridge identity, model
+"Sabrent Disk Dev" with bridge serial `0000V2993TP6`, and the drive behind it is
+`ST24000DM001-3Y7103` with serial `ZXA0LXNV`, ROTA 1. That is the medium the currently served
+Qwen4-35B UD-Q4_K_M shard 2 streams from: 11,520,258,048 B of `per_layer_token_embd.weight`, read
+as 16 unbuffered 4 KiB pages per token, from a rotational disk behind a USB bridge. At the measured
+204 IOPS and 4.9 ms per random 4 KiB read for that device, that is the pathological case the engine
+warns about at `docs/DETAILS.md:1521` and `setup.py:5655-5662`, and it is why `--ple-io ram` won
+head-to-head B by 4× on decode.
+
+**A units correction while here.** The FlashNext table is 320,001,536 rows × 90 B = 28,800,138,240 B
+= **28.80 GB = 26.82 GiB**. Several receipts write "28.8 GiB", a GB/GiB slip. The 35B table is
+11.52 GB = 10.73 GiB.
+
+**A manifest now makes the device a required field.** `scripts/storage_device_manifest.json` holds
+one entry per physical block device, keyed by a stable name rather than a `/dev` path, because the
+enumeration is not stable: the P4800X was `/dev/nvme1n1` before the 2026-10-20 reboot and
+`/dev/nvme0n1` after it, with the root NVMe moving the other way
+(`evidence/b550-p4800x-device-identity-2026-10-20.json:46`). Each entry carries model, vendor,
+serial, capacity, interface, `media_class`, `rotational`, observed mounts and device nodes, plus a
+`retired_names` list. The fourth entry, `b550-usb-enclosure` (`J9X101N`), is deliberately recorded
+as `identity.status: unestablished` because `lsblk` reports no serial for it.
+
+`scripts/storage_device.py` is the library and `scripts/check_storage_device.py` the check, wired
+into `just quality` as the `storage-device` entry. Six rules: D1 a unit that states a storage metric
+and names a medium must carry a `strata_storage_measurement` declaration in its own section; D2 the
+`device_key` must exist in the manifest; D3 it must resolve to an established identity; D4
+`media_class` and `rotational` must agree with the manifest; D5 a device must not be called by a
+retired name, which is what catches "the Optane drive"; D6 the manifest itself must be well formed.
+The detector was calibrated against the live corpus in four passes rather than asserted: the final
+rule set finds 40 historical units across 19 files, of which 2 are GPU-bound records where a storage
+word appears incidentally, both carried by a frozen 40-entry content-digest baseline at
+`scripts/storage_device_baseline.json`. Residual false-positive rate on the existing corpus is
+therefore 2 files in 130, and every future failure is a genuine new claim that named no device.
+
+**Non-claims.** No live probe of B550 storage was taken in this turn; the worker's sandbox denied
+every socket, so the device table is assembled from recorded captures dated 2026-10-18, 2026-10-20
+and 2026-11-20, and the P4800X's present presence is unverified because the 2026-11-20 partial
+capture does not list it. The `--ple-gguf` pointer value for the Qwen4-35B serving run is not
+recorded anywhere, so which file that run actually streamed is inferred, not proved. The detector's
+2-file residual is measured, not zero. A claim that states a metric without naming any medium, or
+that names a device by a euphemism absent from `retired_names`, still passes.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-hdd-24tb",
+    "media_class": "hdd-rotational",
+    "rotational": true,
+    "metric": "random_4k_read_iops",
+    "pattern": "fio random 4 KiB, queue depth 1, direct_io",
+    "role": "the medium the currently served 35B shard-2 table streams from"
+  }
+}
+```
+
+
+## 2026-12-09 (correction) — Live B550 verification proves ET000750KWJTF is 3D XPoint Intel Optane DC P4800X, superseding the 2026-10-20 reseller-listing misattribution
+
+The 2026-10-20 device-identity note (`evidence/b550-p4800x-device-identity-2026-10-20.json`) and
+the preceding entry's "no true Optane on this host" claim are **false and superseded**. The
+preceding entry's findings about where prior model runs staged their shards remain unaffected
+(FlashNext on `b550-root-nvme-4tb` `CT4000P3PSSD8`, Qwen4-35B on `b550-hdd-24tb`
+`ST24000DM001-3Y7103`, and no model artifact on `/mnt/optane`), but B550's `/mnt/optane` device
+**is** genuine 3D XPoint Optane.
+
+**Live silicon identity and physical discriminator (`ssh b550-zt`, 2026-12-08).**
+
+- `lspci -nn` on B550 reports `05:00.0 Non-Volatile memory controller [0108]: Intel Corporation NVMe Datacenter SSD [Optane] [8086:2701]` with `Subsystem: Hewlett Packard Enterprise Device [1590:025c]`. Sysfs confirms `/sys/class/nvme/nvme0` is `ET000750KWJTF`, serial `PHKS826300DP750BGN`, firmware `4ICSHPK3`, `vendor=0x8086`, `device=0x2701`, single 18.00 W power state (no APST), `write_cache=write-through`, and `smartctl -x` reports `1%` used after `1.50 PB` written and `52,336` power-on hours.
+- Side-by-side 4 KiB `O_DIRECT` `fio` (`libaio`, 256 MiB temporary scratch file, 5 s) cleanly splits 3D XPoint from the B550 root NAND NVMe (`CT4000P3PSSD8`, PCI `c0a9:5421`, `/`):
+  - **QD1 4 KiB random read**: `ET000750KWJTF` (`b550-p4800x-750g`) measured **59,363 IOPS, 13.22 us mean, 12.99 us p50, 18.56 us p99, 44.29 us p99.99** versus `CT4000P3PSSD8` (`b550-root-nvme-4tb`) at **16,463 IOPS, 56.85 us mean, 56.58 us p50, 59.65 us p99, 667.65 us p99.99** (4.35x faster p50, 15.1x lower p99.99).
+  - **QD1 4 KiB random write**: `ET000750KWJTF` measured **14.80 us mean / 14.40 us p50** (symmetric with read on write-through 3D XPoint).
+  - **QD16 70/30 mixed random read/write**: `ET000750KWJTF` held symmetric **93.32 / 93.30 us** mean read/write latency with **104.96 us p99 / 150.53 us p99.99** versus `CT4000P3PSSD8` at **246.78 us p99 / 2,211.84 us p99.99** (14.7x lower read tail under concurrent write).
+
+**How the falsehood entered the tree.** On 2026-10-20 (commit `1f77eaa65`, rollout `01a159ac:6438-6535`), `nvme id-ctrl` failed (`nvme: command not found`), `smartctl -x` printed no media field, and the agent never ran `lspci -nn` or a QD1 4 KiB `fio` probe. Instead it fetched a single third-party reseller listing (`servertechcentral.com`) that auto-filled "Triple-Level Cell" and "10 DWPD", recorded it as "two independent reseller listings", and wrote "not 3D XPoint". On 2026-12-08, a second agent without B550 network access laundered that stale JSON into a `"verified"` receipt claim and added `"Optane"` and `"3D XPoint"` to `retired_names` in `scripts/storage_device_manifest.json`.
+
+**Mechanical prevention added to the storage-device guard.** `scripts/storage_device_manifest.json` now separates block-device `identity` from empirical `media_identity` (`status: measured | unverified`). `scripts/storage_device.py` rule D6 rejects: (1) any specific solid-state `media_class` (`3d-xpoint`, `flash-tlc`, `flash-mlc`, `flash-qlc`) or non-empty `retired_names` without `media_identity.status == "measured"` backed by `primary_id`, `evidence`, and a numeric QD1 4 KiB random-read latency discriminator; (2) mislabeling Intel Optane PCI IDs (`8086:2700`/`2701`/`2702`) as non-`3d-xpoint`; and (3) retiring `"Optane"` or `"3D XPoint"` unless the measured QD1 4 KiB random-read latency is >= 30 us. `b550-p4800x-750g` is corrected to `3d-xpoint`, `b550-root-nvme-4tb` to honest `flash-3d-nand` (since TLC vs QLC was not split by an SLC-exhaustion test), and `b550-usb-enclosure` to `unknown` / `unverified`. Full live probe evidence is in `evidence/b550-p4800x-optane-live-verification-2026-12-08.json`.
+
+```json
+{
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
+    "role": "live 3D XPoint vs NAND media-class discriminator on B550"
+  }
+}
+```

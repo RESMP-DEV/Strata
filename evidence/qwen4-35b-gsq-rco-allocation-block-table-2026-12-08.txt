@@ -1,0 +1,56 @@
+# Qwen4-35B-A3B GSQ-RCO: per-block expert tensor allocation, all four published variants
+#
+# Source: https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/tree/main/tensor-allocation
+# This is a reformatting of the literal "<tensor name>: <GGML type>" lines, one row per block.
+# Column order: IQ2_S (target 2.75 bpw) | Q2_K_XL (3.00) | IQ3_XXS (3.25) | IQ3_S (3.50)
+# A single value means all four variants agree on that type.
+# No expert is pruned in any variant: every block contributes all 256 experts.
+#
+ blk | ffn_gate_exps                            | ffn_up_exps                              | ffn_down_exps                           
+   0 | IQ1_M/IQ2_XXS/IQ2_XXS/IQ2_XXS            | IQ1_M/IQ2_XXS/IQ2_XXS/IQ2_XXS            | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+   1 | IQ1_S/IQ1_S/IQ1_M/IQ1_M                  | IQ1_S/IQ1_S/IQ1_M/IQ1_M                  | IQ2_XXS/IQ2_XXS/IQ2_XXS/IQ3_S           
+   2 | IQ1_M/IQ2_XXS/IQ2_XXS/IQ2_XXS            | IQ1_M/IQ2_XXS/IQ2_XXS/IQ2_XXS            | IQ2_XXS/IQ2_XXS/IQ2_XS/IQ2_S            
+   3 | IQ2_XXS/IQ2_XXS/IQ2_S/IQ2_XS             | IQ2_XXS/IQ2_XXS/IQ2_S/IQ2_XS             | IQ3_S/IQ2_S/IQ2_S/IQ3_S                 
+   4 | IQ1_S/IQ2_XXS/IQ2_XXS/IQ2_S              | IQ1_S/IQ2_XXS/IQ2_XXS/IQ2_S              | IQ2_S/IQ3_XXS/IQ3_S/IQ3_S               
+   5 | IQ1_S/IQ2_XS/IQ2_XS/IQ3_S                | IQ1_S/IQ2_XS/IQ2_XS/IQ3_S                | IQ2_XXS/IQ2_S/IQ3_S/IQ3_S               
+   6 | IQ2_XS/IQ2_XXS/IQ2_S/IQ3_S               | IQ2_XS/IQ2_XXS/IQ2_S/IQ3_S               | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+   7 | IQ2_XXS/IQ2_XS/IQ3_S/IQ3_S               | IQ2_XXS/IQ2_XS/IQ3_S/IQ3_S               | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+   8 | IQ2_XXS/IQ2_XXS/IQ2_S/IQ3_XXS            | IQ2_XXS/IQ2_XXS/IQ2_S/IQ3_XXS            | IQ3_S/IQ3_S/IQ3_XXS/IQ3_S               
+   9 | IQ2_XXS/IQ2_XXS/IQ2_XXS/IQ3_XXS          | IQ2_XXS/IQ2_XXS/IQ2_XXS/IQ3_XXS          | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+  10 | IQ2_XS/IQ2_S/IQ2_S/IQ3_S                 | IQ2_XS/IQ2_S/IQ2_S/IQ3_S                 | IQ3_S/IQ3_S/IQ3_XXS/IQ3_S               
+  11 | IQ2_XXS/IQ2_XS/IQ2_S/IQ3_XXS             | IQ2_XXS/IQ2_XS/IQ2_S/IQ3_XXS             | IQ2_XS/IQ2_S/IQ3_S/IQ3_S                
+  12 | IQ2_XXS/IQ2_XXS/IQ2_XS/IQ3_XXS           | IQ2_XXS/IQ2_XXS/IQ2_XS/IQ3_XXS           | IQ2_S/IQ1_S/IQ2_S/IQ3_S                 
+  13 | IQ2_XXS/IQ2_XS/IQ3_XXS/IQ3_XXS           | IQ2_XXS/IQ2_XS/IQ3_XXS/IQ3_XXS           | IQ2_XS/IQ2_XS/IQ3_S/IQ3_S               
+  14 | IQ2_XXS/IQ2_XXS/IQ2_XXS/IQ3_S            | IQ2_XXS/IQ2_XXS/IQ2_XXS/IQ3_S            | IQ2_S/IQ3_S/IQ3_S/IQ3_S                 
+  15 | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                 | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                 | IQ3_S/IQ3_S/IQ3_S/IQ3_XXS               
+  16 | IQ3_S                                    | IQ3_S                                    | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+  17 | IQ2_XS/IQ2_S/IQ2_S/IQ3_S                 | IQ2_XS/IQ2_S/IQ2_S/IQ3_S                 | IQ3_S                                   
+  18 | IQ1_M/IQ2_S/IQ2_S/IQ3_XXS                | IQ1_M/IQ2_S/IQ2_S/IQ3_XXS                | IQ2_S/IQ3_S/IQ3_S/IQ3_S                 
+  19 | IQ2_S/IQ3_S/IQ3_S/IQ3_S                  | IQ2_S/IQ3_S/IQ3_S/IQ3_S                  | IQ3_S                                   
+  20 | IQ3_S                                    | IQ3_S                                    | IQ3_S/IQ2_S/IQ3_S/IQ3_S                 
+  21 | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                 | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                 | IQ3_S/IQ2_XXS/IQ3_S/IQ3_S               
+  22 | IQ2_XXS/IQ2_XS/IQ2_XS/IQ2_S              | IQ2_XXS/IQ2_XS/IQ2_XS/IQ2_S              | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+  23 | IQ2_XXS/IQ2_XS/IQ3_S/IQ3_S               | IQ2_XXS/IQ2_XS/IQ3_S/IQ3_S               | IQ2_S/IQ3_S/IQ3_S/IQ3_S                 
+  24 | IQ2_XXS/IQ2_XS/IQ3_S/IQ3_S               | IQ2_XXS/IQ2_XS/IQ3_S/IQ3_S               | IQ3_S                                   
+  25 | IQ2_XS/IQ2_S/IQ3_S/IQ3_S                 | IQ2_XS/IQ2_S/IQ3_S/IQ3_S                 | IQ3_S                                   
+  26 | IQ2_XS/IQ2_S/IQ2_XS/IQ3_S                | IQ2_XS/IQ2_S/IQ2_XS/IQ3_S                | IQ3_XXS/IQ3_S/IQ3_XXS/IQ3_S             
+  27 | IQ2_XS/IQ2_S/IQ3_S/IQ3_S                 | IQ2_XS/IQ2_S/IQ3_S/IQ3_S                 | IQ2_XS/IQ3_S/IQ3_S/IQ3_S                
+  28 | IQ2_S/IQ2_S/IQ2_S/IQ3_S                  | IQ2_S/IQ2_S/IQ2_S/IQ3_S                  | IQ2_S/IQ3_XXS/IQ2_S/IQ3_S               
+  29 | IQ2_XXS/IQ2_S/IQ3_S/IQ3_S                | IQ2_XXS/IQ2_S/IQ3_S/IQ3_S                | IQ3_S                                   
+  30 | IQ2_XXS/IQ3_S/IQ3_S/IQ3_S                | IQ2_XXS/IQ3_S/IQ3_S/IQ3_S                | IQ3_S                                   
+  31 | IQ2_XXS/IQ2_S/IQ3_S/IQ3_S                | IQ2_XXS/IQ2_S/IQ3_S/IQ3_S                | IQ2_S/IQ3_S/IQ3_S/IQ3_S                 
+  32 | IQ3_S                                    | IQ3_S                                    | IQ3_XXS/IQ3_S/IQ3_S/IQ3_S               
+  33 | IQ3_S/IQ3_S/IQ2_S/IQ3_S                  | IQ3_S/IQ3_S/IQ2_S/IQ3_S                  | IQ3_S                                   
+  34 | IQ2_XXS/IQ2_S/IQ3_XXS/IQ3_S              | IQ2_XXS/IQ2_S/IQ3_XXS/IQ3_S              | IQ2_S/IQ2_S/IQ3_S/IQ3_S                 
+  35 | IQ2_S/IQ2_S/IQ3_S/IQ3_S                  | IQ2_S/IQ2_S/IQ3_S/IQ3_S                  | IQ3_S/IQ3_XXS/IQ2_S/IQ3_XXS             
+  36 | IQ3_S                                    | IQ3_S                                    | IQ2_XS/IQ2_XS/IQ3_S/IQ3_S               
+  37 | IQ2_XS/IQ3_XXS/IQ3_XXS/IQ3_XXS           | IQ2_XS/IQ3_XXS/IQ3_XXS/IQ3_XXS           | IQ3_S/IQ2_XS/IQ3_XXS/IQ3_S              
+  38 | IQ3_S/IQ2_XS/IQ3_S/IQ3_S                 | IQ3_S/IQ2_XS/IQ3_S/IQ3_S                 | IQ2_S/IQ2_S/IQ3_S/IQ3_S                 
+  39 | IQ3_S                                    | IQ3_S                                    | IQ3_S                                   
+  40 | Q4_K                                     | Q4_K                                     | Q4_K                                    
+
+# Invariants measured over these files:
+#   ffn_gate_exps type == ffn_up_exps type in 41/41 blocks for all four variants.
+#   Blocks where gate/up and down differ within the same block: IQ2_S 34, Q2_K_XL 30, IQ3_XXS 20, IQ3_S 15.
+#   blk.40 is the 30-tensor MTP head, held at Q4_K in every variant.
+#   F32=335 and BF16=78 tensors are fixed non-RCO tensors per the allocation file header.

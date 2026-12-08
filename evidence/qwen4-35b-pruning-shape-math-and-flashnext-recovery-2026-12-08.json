@@ -1,0 +1,85 @@
+{
+  "format": "strata-work-evidence-v1",
+  "recorded_at": "2026-12-08T04:00:00Z",
+  "agent": "Codex parent",
+  "task": "Compute the memory-footprint consequences of non-uniform versus uniform expert pruning, and recover the prior FlashNext RCO work",
+  "scope": "Arithmetic over measured masks and geometry, plus a record audit. No new model run.",
+  "part_1_pruning_math": {
+    "inputs_verified": {
+      "checkpoint_gib_bf16": 105.84,
+      "routed_experts_gib": 61.5,
+      "ple_ngram_gib": 38.15,
+      "dense_gib": 6.19,
+      "layers": 40,
+      "experts_per_layer": 256,
+      "total_experts": 10240,
+      "top_k_active": 8,
+      "pruned_total": 2560,
+      "sparsity": 0.25,
+      "expert_cache_slots": 6405,
+      "expert_cache_vram_gib": 11.74
+    },
+    "per_expert_mib_bf16": 6.15,
+    "bf16_saved_gib": 15.38,
+    "saved_as_percent_of_checkpoint": 14.5,
+    "saved_as_percent_of_routed_experts": 25.0,
+    "unaffected": "The 38.15 GiB PLE n-gram table (36.0 percent of the checkpoint) and the 6.19 GiB dense weights are not pruned, so pruning only touches 58.1 percent of the checkpoint. The other 41.9 percent is fixed cost.",
+    "per_layer_surviving_20step": {"min": 159, "max": 225, "first10": [200,206,225,195,200,205,206,201,216,198], "last10": [170,168,167,169,159,181,162,161,175,169]},
+    "per_layer_surviving_4step": {"min": 162, "max": 214},
+    "active_params_per_token_m": 25.79,
+    "active_params_note": "Pruning removes experts from the candidate pool, not from the top-k selection. Each token still routes to 8 surviving experts, so per-token FLOPs and active-parameter count are identical before and after pruning. The win is capacity and residency, not compute.",
+    "expert_cache_coverage": {
+      "unpruned": "6405 of 10240 slots = 62.5 percent of experts resident",
+      "pruned": "6405 of 7680 slots = 83.4 percent resident",
+      "gain_percentage_points": 20.8,
+      "per_layer_at_uniform_160_slots": {"layer_2": "225 surviving, 71.2 percent resident", "layer_14": "225 surviving, 71.2 percent", "layer_18": "223 surviving, 71.8 percent", "layer_34": "159 surviving, 100.0 percent", "layer_39": "169 surviving, 94.7 percent"}
+    },
+    "slots_for_todays_coverage": {"slots_needed": 4804, "slots_freed": 1601, "vram_freed_gib": 2.94},
+    "extra_kl_buys": "The non-uniform mask costs 0.009538 KL more than frequency-uniform at the SAME 25 percent sparsity, the SAME 2560 experts pruned and the SAME memory saved. The extra KL buys zero additional memory; it is the price of the optimizer's allocation being worse than frequency selection on this calibration set. Non-uniform changes WHERE the memory is saved (late layers), not HOW MUCH.",
+    "verdict": "Non-uniform and uniform pruning save identical memory and identical compute. Non-uniform buys a better cache-residency profile (late layers 94.7 to 100 percent resident against 71 percent for protected early layers, and 62.5 to 83.4 percent overall coverage at the same VRAM, or 2.94 GiB VRAM freed at the same coverage) at the cost of 0.009538 KL before any recovery training. Whether that trade wins depends on the training run, which the math cannot answer."
+  },
+  "part_2_flashnext_recovery": {
+    "headline": "There is no completed stock-RCO expert-pruning search on the full 512-expert FlashNext checkpoint. The prior FlashNext work was compatibility probes, quantization-aware width allocation on the already-pruned 288-expert own-Coder model, and downstream artifact validation.",
+    "runs": [
+      {"date": "2026-10-19", "what": "CPU compatibility probe on a tiny random Qwen4ExpForCausalLM: router signature, fused-expert layout, STE wrapper, physical expert shrink. Did not load FlashNext weights.", "anchor": "evidence/qwen4exp-rco-tiny-probe.json"},
+      {"date": "2026-10-19", "what": "Modal L4 CUDA smoke repeating the same tiny-model contracts.", "anchor": "evidence/qwen4exp-rco-modal-l4.json"},
+      {"date": "2026-10-23", "what": "First real-weight quantization-aware RCO on layer 0 of the 288-expert own-Coder model: 288 experts in 27.17 s, 13 at 2 bit, 118 at 3 bit, 157 at 4 bit, held-out error 0.02926 vs 0.05580 all-W3 and 0.02382 all-W4. RTN candidate selection, not the stock optimizer.", "anchor": "evidence/quant-aware-rco-layer0-2026-10-23.json"},
+      {"date": "2026-10-23", "what": "First full-depth 48-layer router-weighted allocation over 13,824 retained experts: 23 at 2 bit, 6,866 at 3 bit, 6,935 at 4 bit, mean assembled error 0.027626.", "anchor": "evidence/rco-full-depth-allocation-2026-10-23.json"},
+      {"date": "2026-10-23", "what": "Full-depth direct-QDQ rerun with a different selection signal: 3,069 at 2 bit, 1,526 at 3 bit, 9,229 at 4 bit, mean assembled error 0.026311 in 770.6 s. Superseded the router-weighted allocation.", "anchor": "evidence/rco-expert-width-allocation-qdq-2026-10-23.json"},
+      {"date": "2026-10-23", "what": "Strata IQ mapping reused the QDQ ranking instead of rerunning the measurement: 4,595 experts in IQ3_S/IQ4_NL and 9,229 in IQ4_XS/IQ4_NL.", "anchor": "evidence/rco-expert-width-allocation-strata-iq-2026-10-23.json"},
+      {"date": "2026-10-23", "what": "Calibrated quantization of the 288-expert BF16 GGUF into six shards, 70,931,955,648 bytes. Explicitly calibrated quantization, not RCO search.", "anchor": "evidence/qwen-own-coder-calibrated-quantization-2026-10-23.json"},
+      {"date": "2026-10-23/24", "what": "IQ4_XS/IQ4_NL own-Coder artifact built, transferred, packed, smoke-served and measured for perplexity and throughput.", "anchor": "evidence/own-coder-iq4xs-iq4nl-b550-pack-and-smoke-2026-10-23.json"}
+    ],
+    "the_512_to_288_clue": "The validated analogue was the own-Coder FlashNext geometry: 48 layers, 512 original routed experts per layer, 288 retained, 10 active. tools/custom_coder_plan.py fixes N_LAYERS=48 and N_EXPERTS=512, accepts 256/288/384/512 retained, validates strata-reap-mask-v1 and emits stock RCO commands. What was validated downstream was quantization-aware width allocation on the already materialized 288-expert model, not a fresh stock-RCO selection of 288 from 512.",
+    "duplicate_rerun_verdict": "No accidental FlashNext RCO rerun is evidenced. The apparent December rerun is two Qwen4-35B-A3B searches (4 steps at 3,753.6 s and 20 steps at 15,952.5 s), not FlashNext. Within the older FlashNext lane one genuine rerun family exists but was a methodology replacement, not an accidental duplicate: the router-weighted and QDQ full-depth allocations used the same 288-expert model and byte budget with different selection signals, and QDQ superseded router-weighted.",
+    "surviving": [
+      "Pinned RCO tree at ~/.local/share/strata-tools/RCO, clean on 9a1e09c07d468109cbe60a1b87d5036034a79d10, with an owned feature/qwen4exp-weight-store-plan ref",
+      "tools/custom_coder_plan.py, tools/materialize_pruned_qwen4exp.py, tools/build_rco_tokens.py, tools/reap_mask_from_traces.py",
+      "All cited older JSON and text evidence under evidence/",
+      "Memory leaves qwen4_35b_rco_pruning_stack_attribution_20261206.md, b550_layerwise_streaming_rules_20261207.md, feedback_rco_transformers_520_for_qwen4_exp.md"
+    ],
+    "deleted": [
+      "FlashNext BF16 and service payloads, about 231 GB removed from B550 on 2026-12-05 per receipt r_20261205T231821Z_e08da9",
+      "The local own-Coder worktree and its build/own-coder/run-288 output tree",
+      "The pruned 288 BF16 model, quantized GGUF shards, native pack and expert profile payloads"
+    ],
+    "reusable_now": [
+      "RCO pinned at 9a1e09c plus the owned branch ref",
+      "The qwen4_exp compatibility boundary: RCO's old transformers 5.7 pin rejects qwen4_exp and 5.20.2 or newer was validated",
+      "FlashNext own-Coder planning, mask validation, stock-RCO command generation, token building and materializer code",
+      "The complete 48x288 quantization-aware allocations and the conclusion that direct QDQ impact beat router-weighted selection",
+      "The IQ4_XS/IQ4_NL and IQ3_S/IQ4_NL artifact recipes, hashes, byte counts and measured pack, serving and perplexity outcomes",
+      "The Qwen4-35B streaming and checkpoint lessons as engineering cautions, not a turnkey FlashNext driver"
+    ],
+    "must_rebuild": [
+      "The FlashNext source checkpoint and all model payloads deleted on 2026-12-05",
+      "A 48x512 driver; the Qwen4-35B driver is useful prior art but not that driver"
+    ]
+  },
+  "non_claims": [
+    "The pruning arithmetic is over the measured 20-step mask; a different mask changes the per-layer distribution but not the total savings at fixed sparsity.",
+    "The cache-residency figures assume a uniform 160 slots per layer allocation, which is an inference about Strata's allocator, not a measured per-layer allocation.",
+    "Whether recovery training flips the non-uniform versus uniform quality ordering is not answered here; it needs the training run.",
+    "No FlashNext stock-RCO mask was recovered; whether one ever existed outside the receipts is unknown."
+  ]
+}

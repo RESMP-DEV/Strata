@@ -1,0 +1,512 @@
+diff --git a/include/strata/kernels/verify_kernels.hpp b/include/strata/kernels/verify_kernels.hpp
+index 28eb12cf4..51787f6d3 100644
+--- a/include/strata/kernels/verify_kernels.hpp
++++ b/include/strata/kernels/verify_kernels.hpp
+@@ -178,6 +178,13 @@ void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* fla
+ /// The finite trace's magnitude half: maxabs[t] = max |x| over row t's n floats, for n_rows rows.  Like the
+ /// guard above it writes every word on every launch, so `maxabs` can be mapped host memory read after the sync.
+ void logits_maxabs_rows(const float* logits, int n_rows, int n, float* maxabs, void* stream);
++/// The entropy of a logits row, on the device: out[row * 4 + 0..3] = (H_bits, H_norm, branching, p_top1) for
++/// `n_rows` rows of `n` logits.  One block a row, 256 threads, graph-capturable.  The math is the host's
++/// entropy_stats (include/strata/core/entropy.hpp): the softmax at temperature 1 over the row's FINITE entries (a
++/// banned token, -inf, carries no mass), the Shannon entropy in bits per token, H / log2(n), 2^H and the
++/// probability of the row's most likely token.  A row without a finite entry has no distribution: (0, 0, 1, 0), as
++/// the host.  The four numbers are the host's doubles rounded to float.
++void logits_entropy_rows(const float* logits, int n_rows, int n, float* out, void* stream);
+ /// True where row_top_prob_split runs as its own kernel (CUDA; AMD keeps the one-block row_top_prob, so it calls
+ /// that).  STRATA_MULTI_BLOCK_ARGMAX=0: off.
+ bool multi_block_head_ops();
+diff --git a/src/core/verify.cpp b/src/core/verify.cpp
+index 299d1629c..3035a7f95 100644
+--- a/src/core/verify.cpp
++++ b/src/core/verify.cpp
+@@ -289,6 +289,33 @@ uint32_t* g_finite_d = nullptr;   ///< the device alias the GPU writes
+ float* g_maxabs_h = nullptr;      ///< the same stages' max |x| per row (the finite trace's magnitude half)
+ float* g_maxabs_d = nullptr;      ///< the device alias the GPU writes
+ 
++// ---- STRATA_ENTROPY=<file>: THE ENTROPY TRACE (the model's own uncertainty, per token, on the serve path).
++//
++// The window's head logits are scanned on the DEVICE beside the #879 guard's own scan (logits_entropy_rows): one
++// block a row, four floats a row (H_bits, H_norm, branching, p_top1), written into a mapped pinned buffer the
++// host reads after the window's own sync.  The guard's own pattern, so the trace costs no extra sync and no
++// extra copy of the logits: the window's graph stays a graph.
++//
++// The buffers are per VERIFIER (a layer split runs a verifier per card, and a mapped host allocation has a device
++// pointer per card; two verifiers can share a card, each with a window in flight) and per KIND: the plain window's
++// rows and the batch window's rows have their own, so a batch window in flight cannot overwrite the plain window's
++// rows before the host has read them.
++//
++// The line is the plain loop's (generate.cpp's entropy_trace):
++//     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
++// with the position the cell of the token the row PRODUCED: a row at cell C holds the logits of the token at C,
++// which predict the token at C + 1.  The file is truncated when the process opens it, so the trace holds one run.
++const bool g_entropy_trace = env_on("STRATA_ENTROPY");
++struct EntropyBufs {
++    const Verifier* owner = nullptr;    ///< the verifier the buffers belong to (null: the slot is free)
++    int device = -1;
++    float* h[2] = {nullptr, nullptr};   ///< [0] the plain window's rows, [1] the batch window's rows (mapped host)
++    float* d[2] = {nullptr, nullptr};   ///< the device aliases the GPU writes
++};
++constexpr int kEntropyVerifiersMax = 16;
++EntropyBufs g_entropy_buf[kEntropyVerifiersMax];
++int g_entropy_buf_n = 0;
++
+ /// The first stage whose output was not finite, read after the window's sync.  `what` says why the dump happened.
+ void dump_finite_trace(const char* what, int T) {
+     if (!g_finite_trace || g_finite_h == nullptr) return;
+@@ -513,6 +540,77 @@ bool mapped(size_t bytes, void** h, void** d) {
+     return cudaHostGetDevicePointer(d, *h, 0) == cudaSuccess;
+ }
+ 
++// The entropy trace's buffers of `owner`: a plain window's rows and a batch window's rows apart.  `create`
++// allocates them (the caller holds the device current); the launch and the read never allocate, because a mapped
++// allocation inside a graph capture is not allowed.
++EntropyBufs* entropy_bufs(const Verifier* owner, int device, bool create) {
++    for (int i = 0; i < g_entropy_buf_n; ++i)
++        if (g_entropy_buf[i].owner == owner) return &g_entropy_buf[i];
++    if (!create) return nullptr;
++    int slot = -1;
++    for (int i = 0; i < g_entropy_buf_n; ++i)
++        if (g_entropy_buf[i].owner == nullptr) { slot = i; break; }
++    if (slot < 0) {
++        if (g_entropy_buf_n >= kEntropyVerifiersMax) return nullptr;
++        slot = g_entropy_buf_n++;
++    }
++    EntropyBufs& b = g_entropy_buf[slot];
++    b.owner = owner;
++    b.device = device;
++    const size_t bytes = (size_t) strata::kernels::kVerifyMaxT * 4 * sizeof(float);
++    for (int k = 0; k < 2; ++k)
++        if (!mapped(bytes, (void**) &b.h[k], (void**) &b.d[k])) {
++            (void) cudaGetLastError();
++            b.h[k] = b.d[k] = nullptr;
++        }
++    return &b;
++}
++
++// The entropy trace's buffers of a verifier that is going away.
++void entropy_bufs_free(const Verifier* owner) {
++    for (int i = 0; i < g_entropy_buf_n; ++i) {
++        if (g_entropy_buf[i].owner != owner) continue;
++        for (int k = 0; k < 2; ++k) {
++            if (g_entropy_buf[i].h[k]) cudaFreeHost(g_entropy_buf[i].h[k]);
++            g_entropy_buf[i].h[k] = g_entropy_buf[i].d[k] = nullptr;
++        }
++        g_entropy_buf[i].owner = nullptr;
++        g_entropy_buf[i].device = -1;
++        return;
++    }
++}
++
++// The entropy trace's file: opened once, truncated, so the trace holds exactly one run.
++std::FILE* entropy_trace_file() {
++    static std::FILE* f = [] {
++        const char* e = std::getenv("STRATA_ENTROPY");
++        if (e == nullptr || e[0] == '\0' || e[0] == '0') return (std::FILE*) nullptr;
++        std::FILE* h = std::fopen(e, "w");
++        if (h == nullptr) std::fprintf(stderr, "strata verify: cannot open the entropy trace %s\n", e);
++        return h;
++    }();
++    return f;
++}
++
++// The entropy trace's lines for a window's rows, appended after the window's own sync.  `pos_b` holds the rows'
++// own positions (the batch window's per-row positions); null: the plain window's, `pos0 + t`.  The position
++// reported is the cell of the token the row PRODUCED (the row's own cell + 1): the row at cell C holds the
++// logits of the token at C, which predict the token at C + 1.
++void append_entropy_rows(const Verifier* owner, bool batch, int T, const int64_t* pos_b, int64_t pos0) {
++    if (!g_entropy_trace || T <= 0) return;
++    EntropyBufs* b = entropy_bufs(owner, -1, false);
++    if (b == nullptr) return;
++    const volatile float* rows = b->h[batch ? 1 : 0];   // volatile: the device wrote it (the sync is behind us)
++    std::FILE* f = entropy_trace_file();
++    if (rows == nullptr || f == nullptr) return;
++    for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t) {
++        const int64_t row_cell = pos_b != nullptr ? pos_b[t] : pos0 + t;
++        std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", (long long) (row_cell + 1), (double) rows[t * 4 + 0],
++                     (double) rows[t * 4 + 1], (double) rows[t * 4 + 2], (double) rows[t * 4 + 3]);
++    }
++    std::fflush(f);
++}
++
+ strata::kernels::QsaShapes shapes_of(const ModelGeometry& g) { return qsa_shapes(g); }
+ 
+ const WeightRef* need(const LayerView& v, const char* suffix, std::string& err) {
+@@ -740,6 +838,7 @@ Verifier::~Verifier() {
+                      h_flagA_, h_plan_, h_flagB_, h_plan_err_, h_nf_, herr_h_, hdrop_h_, h_bal_};
+     for (void* h : hosts)
+         if (h) cudaFreeHost(h);
++    entropy_bufs_free(this);   // the entropy trace's own mapped buffers (STRATA_ENTROPY)
+ }
+ 
+ bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) {
+@@ -1133,6 +1232,13 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
+             g_maxabs_h = g_maxabs_d = nullptr;
+         }
+     }
++    if (g_entropy_trace) {
++        // the entropy trace's own mapped buffers, on this device: the GPU writes the window's rows, the host reads
++        // them after the window's sync.  Allocated here, before any capture (a mapped allocation inside a capture
++        // is not allowed), and only when the trace is on.
++        const OnDevice on_device(device_);
++        (void) entropy_bufs(this, device_, true);
++    }
+     std::fprintf(stderr, "strata verify: window up to %d tokens, %.1f MiB of device buffers%s\n", max_t,
+                  (double) count.used / 1048576.0,
+                  all_resident_ ? " (100% VRAM resident: zero-doorbell graph)" : "");
+@@ -2546,6 +2652,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
+         }
+         // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)
+         if (nan_guard_on()) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
++        // STRATA_ENTROPY: the same rows' entropy, on the device, beside the guard's own scan (one block a row, four
++        // floats a row).  The host reads it after the window's own sync: no extra sync, no copy of the logits.
++        if (g_entropy_trace) {
++            EntropyBufs* eb = entropy_bufs(this, device_, false);
++            if (eb != nullptr && eb->d[batch_rec_ ? 1 : 0] != nullptr)
++                strata::kernels::logits_entropy_rows(head_logits_, T, (int) n_vocab_, eb->d[batch_rec_ ? 1 : 0], cs);
++        }
+     }
+     stamp(g.n_layers, 1, 0);
+     return true;
+@@ -4300,6 +4413,11 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
+     nf_mask_ = 0;
+     // STRATA_VERIFY_FINITE_TRACE=1: the first stage whose output was not finite (the window's own sync is behind us)
+     if (g_finite_trace) dump_finite_trace("the window's stages", T);
++    // STRATA_ENTROPY: the window's rows' entropy, read from the mapped buffer the device wrote (the window's own
++    // sync is behind us) and appended to the trace.  Here, with the guard's own read, because every window ends
++    // here: run (the plain window), run_slot_rows and batch_poll (the batch window) and pl_finish (the pipelined
++    // plain window).
++    if (g_entropy_trace && last_stage()) append_entropy_rows(this, last_batch_, T, pos_b, last_pos0_);
+     if (!nan_guard_on() || h_nf_ == nullptr || !last_stage()) return;   // (a stage without the head checks nothing)
+     const volatile uint32_t* f = h_nf_;
+     for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t)
+diff --git a/src/kernels/cuda/verify_kernels.cu b/src/kernels/cuda/verify_kernels.cu
+index cb64df7bc..908e37d28 100644
+--- a/src/kernels/cuda/verify_kernels.cu
++++ b/src/kernels/cuda/verify_kernels.cu
+@@ -971,6 +971,90 @@ void logits_maxabs_rows(const float* logits, int n_rows, int n, float* maxabs, v
+     check("logits_maxabs_rows");
+ }
+ 
++namespace {
++/* One block a row: the row's entropy in the four forms the trace writes (H_bits, H_norm, branching, p_top1).  The
++   math is the host's entropy_stats (include/strata/core/entropy.hpp), in doubles: the softmax at temperature 1
++   over the row's FINITE entries (a banned token, -inf, carries no mass), the entropy in bits per token, H /
++   log2(n), 2^H and the probability of the row's most likely token.  Three passes over the row (the shift, the
++   softmax denominator, the entropy's terms), so this is an instrument's cost and not a decode's: the trace is
++   opt-in (STRATA_ENTROPY) and off the default path. */
++__global__ void logits_entropy_kernel(const float* __restrict__ logits, int n, float* __restrict__ out) {
++    const int row = (int) blockIdx.y;
++    const float* l = logits + (size_t) row * n;
++    const int tid = (int) threadIdx.x;
++    const int nt = (int) blockDim.x;
++    __shared__ double red[256];
++    // 1. the largest finite entry: the softmax's shift.  The test is on the bits (the exponent all ones), so
++    // --use_fast_math cannot fold it away.
++    double mx = -INFINITY;
++    for (int v = tid; v < n; v += nt) {
++        if ((__float_as_uint(l[v]) & 0x7f800000u) == 0x7f800000u) continue;   // a NaN or an infinity: no mass
++        mx = fmax(mx, (double) l[v]);
++    }
++    red[tid] = mx;
++    __syncthreads();
++    for (int s = nt >> 1; s > 0; s >>= 1) {
++        if (tid < s) red[tid] = fmax(red[tid], red[tid + s]);
++        __syncthreads();
++    }
++    const double shift = red[0];   // -inf when the row has no finite entry
++    __syncthreads();               // everyone has read red[0] before the next reduction rewrites it
++    // 2. the softmax denominator: the sum of exp(x - shift) over the finite entries
++    double sum = 0.0;
++    if (shift > -INFINITY) {
++        for (int v = tid; v < n; v += nt) {
++            if ((__float_as_uint(l[v]) & 0x7f800000u) == 0x7f800000u) continue;
++            sum += exp((double) l[v] - shift);
++        }
++    }
++    red[tid] = sum;
++    __syncthreads();
++    for (int s = nt >> 1; s > 0; s >>= 1) {
++        if (tid < s) red[tid] += red[tid + s];
++        __syncthreads();
++    }
++    const double S = red[0];
++    __syncthreads();               // everyone has read red[0] before the next reduction rewrites it
++    // 3. the entropy: H = -sum_i p_i log2 p_i, with log2 p_i = (x_i - shift - log S) / ln 2, so no term is ever
++    // formed from a rounded probability (the host's form, term for term)
++    double h = 0.0;
++    if (S > 0.0) {
++        const double inv = 1.0 / S;
++        const double log_sum = log(S);
++        for (int v = tid; v < n; v += nt) {
++            if ((__float_as_uint(l[v]) & 0x7f800000u) == 0x7f800000u) continue;
++            const double x = (double) l[v];
++            const double p = exp(x - shift) * inv;
++            if (!(p > 0.0)) continue;
++            h -= p * ((x - shift) - log_sum) / 0.69314718055994530942;   // log2 p_i
++        }
++    }
++    red[tid] = h;
++    __syncthreads();
++    for (int s = nt >> 1; s > 0; s >>= 1) {
++        if (tid < s) red[tid] += red[tid + s];
++        __syncthreads();
++    }
++    const double H = red[0];
++    // the four numbers, as the host's entropy_stats has them: a row without a distribution (no finite entry) keeps
++    // the host's defaults (0, 0, 1, 0)
++    const double h_bits = H > 0.0 ? H : 0.0;
++    const double h_norm = n > 1 ? h_bits / (log((double) n) / 0.69314718055994530942) : 0.0;
++    if (tid == 0) {
++        out[row * 4 + 0] = (float) h_bits;
++        out[row * 4 + 1] = (float) h_norm;
++        out[row * 4 + 2] = (float) exp2(h_bits);
++        out[row * 4 + 3] = (float) (S > 0.0 ? 1.0 / S : 0.0);
++    }
++}
++}  // namespace
++
++void logits_entropy_rows(const float* logits, int n_rows, int n, float* out, void* stream) {
++    if (n_rows <= 0 || n <= 0) return;
++    logits_entropy_kernel<<<dim3(1, (unsigned) n_rows), 256, 0, (cudaStream_t) stream>>>(logits, n, out);
++    check("logits_entropy_rows");
++}
++
+ bool multi_block_head_ops() {
+ #if defined(__HIPCC__)
+     return false;
+diff --git a/src/program/generate.cpp b/src/program/generate.cpp
+index cb29e6e35..b269cb0e7 100644
+--- a/src/program/generate.cpp
++++ b/src/program/generate.cpp
+@@ -176,22 +176,33 @@ std::string vram_free_note() {
+ 
+ // STRATA_ENTROPY=<file>: the model's own per-token distribution, H = -sum p log2 p over the unmodified logits row,
+ // before penalties, temperature or top-k.  Inert when unset; no copy, no file and no scan on the default path.
++//
++// THE POSITION CONVENTION (the same in the serve path, verify.cpp, and in the qwen3.6 engine, q36_engine.cu): the
++// trace's position is the context cell of the token the row PRODUCED.  A row at cell C holds the logits of the
++// token at C, and those logits predict the token at C + 1, so the row at C produced the token at C + 1.  Every
++// entropy_trace site passes the row's OWN cell, and the cell of the token it produced is that cell + 1.
++//
++// The file is truncated when the process opens it: one run, one file.
+ bool entropy_trace_enabled() {
+     const char* e = std::getenv("STRATA_ENTROPY");
+-    return e != nullptr && e[0] != '\0';
++    return e != nullptr && e[0] != '\0' && e[0] != '0';
+ }
+ std::FILE* entropy_trace_file() {
+     static std::FILE* f = [] {
+         const char* e = std::getenv("STRATA_ENTROPY");
+-        return e != nullptr && e[0] != '\0' ? std::fopen(e, "w") : nullptr;
++        return e != nullptr && e[0] != '\0' && e[0] != '0' ? std::fopen(e, "w") : nullptr;
+     }();
+     return f;
+ }
+-void entropy_trace(long long pos, const float* logits, int64_t n) {
++/// The cell the trace reports for a row: the cell of the token the row produced (the row's own cell + 1).
++inline long long entropy_trace_cell(long long row_cell) { return row_cell + 1; }
++/// One line of the trace: the row's own cell, the row's distribution.
++void entropy_trace(long long row_cell, const float* logits, int64_t n) {
+     std::FILE* f = entropy_trace_file();
+     if (f == nullptr || logits == nullptr || n <= 0) return;
+     const strata::core::EntropyStats s = strata::core::entropy_stats(logits, (std::size_t) n);
+-    std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", pos, s.h_bits, s.h_norm, s.branching, s.p_top1);
++    std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", entropy_trace_cell(row_cell), s.h_bits, s.h_norm, s.branching,
++                 s.p_top1);
+     std::fflush(f);
+ }
+ 
+@@ -15549,7 +15560,8 @@ int main(int argc, char** argv) {
+                          (long long) n_vocab, (long long) pos);
+             return 1;
+         }
+-        if (entropy_trace_enabled()) entropy_trace((long long) pos + 1, logits.data(), n_vocab);
++        // the row's own cell (pos): the trace reports the cell of the token it produced (pos + 1)
++        if (entropy_trace_enabled()) entropy_trace((long long) pos, logits.data(), n_vocab);
+         // the header with the first row (see `hdr`): a run that dumps nothing leaves an empty file
+         if (emit_logits && !hdr_written && std::fwrite(hdr, sizeof hdr, 1, dump) != 1) {
+             std::fprintf(stderr, "strata generate: cannot write logits header\n");
+diff --git a/src/qwen35/q36_engine.cu b/src/qwen35/q36_engine.cu
+index ea369f923..f22530658 100644
+--- a/src/qwen35/q36_engine.cu
++++ b/src/qwen35/q36_engine.cu
+@@ -3060,17 +3060,25 @@ int sample(std::vector<float>& lg, const Sampling& s, const std::vector<int32_t>
+ /// distribution and not the sampling policy's.  The line is
+ ///     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
+ /// with the position the context cell of the token the row produced.  Off unless the environment names a file.
+-void entropy_trace(int64_t pos, const std::vector<float>& lg) {
++///
++/// THE POSITION CONVENTION (the same in the plain loop, generate.cpp, and in the serve path, verify.cpp): the trace's
++/// position is the context cell of the token the row PRODUCED.  A row at cell C holds the logits of the token at C,
++/// and those logits predict the token at C + 1, so the row at C produced the token at C + 1.  Every entropy_trace
++/// site passes the row's OWN cell, and the cell of the token it produced is that cell + 1.
++///
++/// The file is truncated when the process opens it: one run, one file (the plain loop's own mode).
++void entropy_trace(int64_t row_cell, const std::vector<float>& lg) {
+     static std::FILE* out = [] {
+         const char* p = std::getenv("STRATA_ENTROPY");
+-        if (p == nullptr) return (std::FILE*) nullptr;
+-        std::FILE* f = std::fopen(p, "ab");
++        if (p == nullptr || p[0] == '\0' || p[0] == '0') return (std::FILE*) nullptr;
++        std::FILE* f = std::fopen(p, "w");
+         if (f == nullptr) std::fprintf(stderr, "strata-q36: cannot open the entropy trace %s\n", p);
+         return f;
+     }();
+     if (out == nullptr) return;
+     const strata::core::EntropyStats s = strata::core::entropy_stats(lg.data(), lg.size());
+-    std::fprintf(out, "%lld\t%.6f\t%.6f\t%.6f\t%.9f\n", (long long) pos, s.h_bits, s.h_norm, s.branching, s.p_top1);
++    std::fprintf(out, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", (long long) (row_cell + 1), s.h_bits, s.h_norm, s.branching,
++                 s.p_top1);
+     std::fflush(out);
+ }
+ 
+@@ -3292,7 +3300,8 @@ struct Serve {
+             int y0 = E.rows_pick[r0];
+             if (sl.smp.needs_logits()) {
+                 E.host_logits_row(r0, lg);
+-                entropy_trace(ss.pos + 1, lg);   // the row's own distribution, before the penalties and the temperature
++                // the row's own cell (ss.pos): the trace reports the cell of the token it produced (ss.pos + 1)
++                entropy_trace(ss.pos, lg);   // the row's own distribution, before the penalties and the temperature
+                 y0 = sample(lg, sl.smp, sl.hist, sl.rng);
+             }
+             bool two = n == 2 && y0 == sl.draft && !is_eos(y0) && !sl.stop && sl.produced + 2 <= sl.max_new &&
+@@ -3383,8 +3392,12 @@ struct Serve {
+     /// One token of every active slot, no proposals.
+     void window_plain() {
+         std::vector<Engine::Row> rows;
++        std::vector<int64_t> cell;   // the rows' own cells: the step below moves the sessions' positions
+         for (int b = 0; b < E.n_sess; ++b)
+-            if (slots[(size_t) b].active) rows.push_back({b, slots[(size_t) b].x});
++            if (slots[(size_t) b].active) {
++                cell.push_back(E.sess[(size_t) b].pos);
++                rows.push_back({b, slots[(size_t) b].x});
++            }
+         if (rows.empty()) return;
+         E.step_rows(rows.data(), (int) rows.size());
+         const size_t Nb = (size_t) E.m->g.n_embd * 4;
+@@ -3399,7 +3412,9 @@ struct Serve {
+             int y;
+             if (sl.smp.needs_logits()) {
+                 E.host_logits_row((int) r, lg);
+-                entropy_trace(ss.pos, lg);   // the row's own distribution, before the penalties and the temperature
++                // the row's own cell (the one the step took before it moved the position): the trace reports the
++                // cell of the token the row produced (that cell + 1)
++                entropy_trace(cell[r], lg);   // the row's own distribution, before the penalties and the temperature
+                 y = sample(lg, sl.smp, sl.hist, sl.rng);
+             } else {
+                 y = E.rows_pick[r];
+@@ -3612,7 +3627,9 @@ struct Serve {
+         if (adm) {
+             if (smp.needs_logits()) {
+                 E.host_logits(lg);
+-                entropy_trace(E.pos, lg);   // the last row's own distribution, before the penalties and the temperature
++                // the last processed row's own cell (E.pos - 1): the trace reports the cell of the token it
++                // produced (E.pos)
++                if (E.pos > 0) entropy_trace(E.pos - 1, lg);   // the last row's own distribution, before the penalties and the temperature
+                 nx = sample(lg, smp, hist, rng);
+             }
+             std::printf("T %d\n", nx);
+@@ -3647,7 +3664,9 @@ struct Serve {
+         for (;;) {
+             if (smp.needs_logits()) {
+                 E.host_logits(lg);
+-                entropy_trace(E.pos, lg);   // the last row's own distribution, before the penalties and the temperature
++                // the last processed row's own cell (E.pos - 1): the trace reports the cell of the token it
++                // produced (E.pos)
++                if (E.pos > 0) entropy_trace(E.pos - 1, lg);   // the last row's own distribution, before the penalties and the temperature
+                 nx = sample(lg, smp, hist, rng);
+             }
+             auto emit = [&](int t) {   // false: the answer ends here
+diff --git a/tests/core/entropy_test.cpp b/tests/core/entropy_test.cpp
+index 849503f8b..72bf1129e 100644
+--- a/tests/core/entropy_test.cpp
++++ b/tests/core/entropy_test.cpp
+@@ -38,6 +38,57 @@ void near_rel(double got, double want, double tol, const char* what) {
+ 
+ constexpr std::size_t kVocab = 248320;   // the 35B family's vocabulary
+ constexpr double kLog2V = 17.92184093707449;
++
++/// The GPU kernel's arithmetic (logits_entropy_rows, src/kernels/cuda/verify_kernels.cu), serially: the largest
++/// FINITE entry as the softmax's shift (the largest one even when it is negative - the shift moves every
++/// probability, so a clamped shift would move p_top1), the sum of exp(x - shift) over the finite entries, and the
++/// entropy's terms as log2 p_i = (x_i - shift - log S) / ln 2.  The kernel is a transcription of the host's
++/// entropy_stats, so the two must agree: this is the contract the device kernel is held to.
++strata::core::EntropyStats kernel_entropy_stats(const float* logits, std::size_t n) {
++    strata::core::EntropyStats s;
++    if (logits == nullptr || n == 0) return s;
++    double mx = 0.0;
++    bool any = false;
++    for (std::size_t i = 0; i < n; ++i) {
++        const double x = (double) logits[i];
++        if (!std::isfinite(x)) continue;
++        if (!any || x > mx) { mx = x; any = true; }
++    }
++    if (!any) return s;   // no finite entry: no distribution (the host's defaults)
++    double sum = 0.0;
++    for (std::size_t i = 0; i < n; ++i) {
++        const double x = (double) logits[i];
++        if (!std::isfinite(x)) continue;
++        sum += std::exp(x - mx);
++    }
++    if (!(sum > 0.0)) return s;
++    const double ln2 = 0.69314718055994530942;
++    const double log_sum = std::log(sum);
++    const double inv = 1.0 / sum;
++    double h = 0.0;
++    for (std::size_t i = 0; i < n; ++i) {
++        const double x = (double) logits[i];
++        if (!std::isfinite(x)) continue;
++        const double p = std::exp(x - mx) * inv;
++        if (!(p > 0.0)) continue;
++        h -= p * ((x - mx) - log_sum) / ln2;
++    }
++    s.h_bits = h > 0.0 ? h : 0.0;
++    s.h_norm = n > 1 ? s.h_bits / (std::log((double) n) / ln2) : 0.0;
++    s.branching = std::exp2(s.h_bits);
++    s.p_top1 = inv;
++    return s;
++}
++
++/// The host and the kernel's form agree on the four numbers.
++void same_as_kernel(const float* logits, std::size_t n, const char* what) {
++    const strata::core::EntropyStats h = strata::core::entropy_stats(logits, n);
++    const strata::core::EntropyStats k = kernel_entropy_stats(logits, n);
++    near_rel(h.h_bits, k.h_bits, 1e-12, what);
++    near_rel(h.h_norm, k.h_norm, 1e-12, what);
++    near_rel(h.branching, k.branching, 1e-12, what);
++    near_rel(h.p_top1, k.p_top1, 1e-12, what);
++}
+ }  // namespace
+ 
+ int main() {
+@@ -112,10 +163,28 @@ int main() {
+     near(entropy_stats(all_banned.data(), all_banned.size()).h_bits, 0.0, 0.0, "a row without a finite entry has H = 0");
+     near(entropy_stats(all_banned.data(), all_banned.size()).p_top1, 0.0, 0.0, "a row without a finite entry has p_top1 = 0");
+ 
++    // 8. the device kernel's arithmetic (the one the serve path's trace writes) agrees with the host's, row for row
++    same_as_kernel(uniform.data(), uniform.size(), "the kernel's form agrees on the uniform row");
++    same_as_kernel(onehot.data(), onehot.size(), "the kernel's form agrees on the point mass");
++    same_as_kernel(two.data(), two.size(), "the kernel's form agrees on the two-outcome row");
++    same_as_kernel(skew.data(), skew.size(), "the kernel's form agrees on the skewed row");
++    same_as_kernel(two_banned.data(), two_banned.size(), "the kernel's form agrees on the banned row");
++    same_as_kernel(all_banned.data(), all_banned.size(), "the kernel's form agrees on the row without a finite entry");
++    // 9. a NaN carries no mass, like a banned token (-inf): the kernel's test is on the bits, so a NaN is skipped
++    const std::vector<float> two_nan = {0.0f, (float) std::log(3.0), NAN};
++    near_rel(entropy_stats(two_nan.data(), two_nan.size()).h_bits, 0.8112781244591328, 1e-7, "a NaN adds no mass");
++    same_as_kernel(two_nan.data(), two_nan.size(), "the kernel's form agrees on the NaN row");
++    // 10. the shift is the largest FINITE entry even when it is negative: the row {-1, -2} is the skewed row moved
++    // by -1, so its entropy is the same and its p_top1 is the skewed row's (a clamped shift would move p_top1)
++    const std::vector<float> negative = {-1.0f, -2.0f};
++    near_rel(entropy_stats(negative.data(), negative.size()).h_bits, 0.8399415379831693, 1e-12, "a negative row's H");
++    near_rel(entropy_stats(negative.data(), negative.size()).p_top1, 0.7310585786300049, 1e-12, "a negative row's p_top1");
++    same_as_kernel(negative.data(), negative.size(), "the kernel's form agrees on the negative row");
++
+     if (failures != 0) {
+         std::fprintf(stderr, "entropy_test: %d check(s) failed\n", failures);
+         return 1;
+     }
+-    std::puts("entropy_test: passed (uniform, point mass, two-outcome, skewed, banned tokens, edges)");
++    std::puts("entropy_test: passed (uniform, point mass, two-outcome, skewed, banned tokens, edges, the kernel's form)");
+     return 0;
+ }
