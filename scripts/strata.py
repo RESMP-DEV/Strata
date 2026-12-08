@@ -171,6 +171,10 @@ def quality() -> int:
                     [sys.executable, "scripts/check_storage_device.py"],
                 ),
                 run_logged(
+                    "artifact-placement",
+                    [sys.executable, "scripts/check_artifact_placement.py"],
+                ),
+                run_logged(
                     "deepseek-contracts",
                     [sys.executable, "scripts/check_deepseek_contracts.py"],
                 ),

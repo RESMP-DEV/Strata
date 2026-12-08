@@ -4137,3 +4137,174 @@ long-context figure is one sample on one lane, not a sweep over context lengths.
   }
 }
 ```
+
+## 2026-12-09 — Correction: the 0.7 s PLE lock is a page-cache number, not an Optane capability
+
+The previous entry said "on the Optane the engine reports `PLE table locked in RAM (--ple-io ram) in
+0.7 s`", which reads as a statement about the device. It is not, and the record should not imply that it
+is.
+
+**Why 0.7 s cannot be a device read.** 11,520,258,240 B in 0.7 s implies 16.46 GB/s. Measured on that
+same Optane with `fio` (`--bs=1M --rw=read --direct=1 --ioengine=libaio`, 20 s time-based, 1 GiB
+scratch): 2383 MiB/s (2.50 GB/s) at QD16 and 1897 MiB/s (1.99 GB/s) at QD1. The implied figure exceeds
+the device's measured sequential bandwidth by 6.6x, so the pages must already have been resident.
+`mlock` pins pages that are already in the page cache; it does not read them off the device.
+
+**The same operation spans about 100x on the same device.** Every lock line in both engine logs:
+
+| run start | device | lock |
+| --- | --- | --- |
+| 2026-12-06 21:27:45 | `/mnt/resmp-24tb` | 77.8 s |
+| 2026-12-06 21:41:11 | `/mnt/resmp-24tb` | 80.5 s |
+| 2026-12-06 22:04:40 | `/mnt/resmp-24tb` | 66.2 s |
+| 2026-12-07 05:57:19 | `/mnt/resmp-24tb` | 62.9 s |
+| 2026-12-07 19:07:51 | `/mnt/resmp-24tb` | 0.9 s |
+| 2026-12-07 21:41:16 | `/mnt/resmp-24tb` | 2.9 s |
+| 2026-12-07 21:46:53 | `/mnt/resmp-24tb` | 1.0 s |
+| 2026-12-07 21:49:38 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-07 22:40:35 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-07 22:43:25 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-07 22:50:32 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-08 00:50:33 | `/mnt/resmp-24tb` | 5.3 s |
+| 2026-12-08 00:55:02 | `/mnt/optane` | 0.7 s |
+| 2026-12-08 00:55:03 | `/mnt/optane` | 1.1 s |
+| 2026-12-08 01:12:33 | `/mnt/optane` | 0.7 s |
+| 2026-12-08 01:12:33 | `/mnt/optane` | 1.1 s |
+
+On the HDD the identical operation ranged from 0.8 s warm to 80.5 s cold. Lock time is a cache-state
+metric, not a device metric, and setting a warm Optane lock against a cold HDD lock is not a
+comparison. The previous entry's "the 18.2 s figure was the HDD, not the table" was directionally right
+and still wrong in the same way: 18.2 s is a cold number and 0.7 s is a warm one.
+
+**The Optane has never been measured cold.** Both Optane runs followed the copy that put the table
+there, so both were warm. There is no cold-lock figure for the Optane in this record, and none is
+needed, because both lanes now run `--ple-io direct`, which does not lock the table at all.
+
+**Where the Optane is measured to be strong, and where it is not.** Strong: QD1 4 KiB random read at
+13.27 us mean and 59,094 IOPS, against 57.73 us on the root NAND and 3,676.72 us on the HDD; and the
+engine's own PLE direct read probe at 331,705 and 348,489 rows/s against 469 rows/s on the HDD, a 707x
+change. That is the 4 KiB random regime a 160-million-row table lookup lives in, and it is the regime
+that decided the `direct` switch. Not strong: sequential throughput at 2.50 GB/s QD16, which a modern
+NAND NVMe beats. The defensible conclusion is the narrow one, that this device matches the table's
+access pattern well, not that it is a fast drive in general.
+
+**Non-claims.** The cold-lock figure for the Optane is unknown, not zero. The fio numbers are one
+20-second sample per queue depth on a scratch file, not a sweep. No claim is made about Optane write
+endurance, mixed random read/write behaviour, or behaviour under the sustained load of a real
+deployment.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B serves from; its strength is the 4 KiB random regime, not sequential throughput"
+  }
+}
+```
+
+## 2026-12-09 — Artifact-placement guard: the HDD may only hold what the policy says it may
+
+Artifacts kept landing on the rotational HDD with no reason to be there. The 35B served from it, the
+MXFP4 build was staged on it, and a calibration default pointed at it. Each of those was a separate
+mistake made by a different agent, and none of them was caught, because nothing compared where things
+were against where they were allowed to be.
+
+**What the guard is.** `scripts/check_artifact_placement.py` plus `scripts/artifact_placement.py` and
+a declarative policy at `scripts/artifact_placement_policy.json`. The policy names which artifact
+classes each device may hold:
+
+```json
+{"allow": {"b550-hdd-24tb": ["media", "cold-archive", "logs"]}}
+```
+
+A placement violates the guard when it names a concrete absolute path that resolves to a **rotational**
+device and the path's artifact class is not in that device's allow list. Only rotational devices are
+enforced: a placement on a non-rotational device never violates the policy. Slow is read from the
+manifest's `rotational` flag, never from a hardcoded latency number.
+
+**How a path becomes a device.** Longest-prefix match over the union of each device's `mounts` and its
+path-like `aliases`, with a mount winning a tie in length. The root NVMe mounts `/`, which matches every
+absolute path, so the alias stage must still be consulted whenever it yields a strictly longer match:
+otherwise `/mnt/weights/...` would resolve to the root NVMe and every HDD placement would silently
+pass. That case is a regression test.
+
+**Rules.** P1 a unit places a disallowed class on a rotational device, undeclared in its own section;
+P2 the policy names a device_key absent from the manifest; P3 an allow row on a device whose identity is
+not established; P4 a malformed or disallowed declaration; P5 a malformed policy; P6 a default value in
+a maintained tool or script that places an artifact on a rotational device.
+
+**Proof it catches the actual mistake.** Against the two real B550 serving configs: the current Optane
+config returns `PASS` and exit 0; the pre-move config returns exit 1 with two violations, one per shard,
+naming `/mnt/resmp-24tb/cold-storage/.../Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` and
+`...-00002-of-00002.gguf` as `serving-model` on `b550-hdd-24tb`. The guard would have refused the
+original deployment at the moment it was configured.
+
+**The default it caught on introduction.** `tools/qwen4moe_rco_prune.py:824` defaulted accelerate's
+offload folder to `/mnt/resmp-24tb/rco-offload`, a GPU job's scratch on a rotational USB drive. It was
+latent, because it only fires under `--stream-layers` with a non-`single` device map, and the observed
+40 GB offload file actually went to `/home/kearm/strata-scratch/rco-offload` on the root NVMe. The
+default now points there. P6 exists because the prose scan over `evidence/` and `docs/` cannot see a
+Python default, and the highest-risk placement in the tree was a Python default.
+
+**Baseline.** `scripts/artifact_placement_baseline.json` freezes four units that already described a
+rotational placement before the guard existed: three dated 2026-10-18 evidence files and the
+`qwen4-35b-optane-move` record. Suppression is by the sha256 of each unit's own normalized text, so
+rewording one re-fires it, and there is deliberately no regeneration flag.
+
+**What it deliberately does not do.** It is not a word list: the storage guard's retired prose ban both
+let a new euphemism through and made a wrong claim load-bearing, and that machinery is gone. It does not
+grandfather whole files or exempt by date. And the guard's own two modules plus its colocated test are
+excluded from the P6 scan, because their docstrings and fixtures quote slow-device paths on purpose.
+
+**Known limitation, left in place on purpose.** `scripts/storage_device_manifest.json` still lists
+`/mnt/weights` as an alias of `b550-hdd-24tb`, but on B550 today `/mnt/weights` is an empty unmounted
+directory on the root NVMe (`findmnt` returns nothing). The alias is stale. It is left because a stale
+alias makes the guard fail *safe*: a path under `/mnt/weights/` resolves to the HDD and trips a loud
+false positive, rather than resolving to the fast root NVMe and passing silently.
+
+**Non-claims.** The guard reasons over path strings and the manifest; it does not stat the filesystem,
+so a path that resolves to the HDD in the manifest but is a symlink to the Optane is not detected.
+P6's default detection is a regex over assignment forms and will not catch every possible spelling of
+a default. The `--config` mode must be pointed at a serving config explicitly; it is not wired into the
+lane restart path. Nothing here checks a running process's open files.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-hdd-24tb",
+    "media_class": "hdd-rotational",
+    "rotational": true,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the rotational device the artifact-placement guard restricts to media, cold archives, and logs"
+  }
+}
+```
