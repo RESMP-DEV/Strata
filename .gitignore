@@ -58,6 +58,7 @@ build-vision-cuda12.bat
 .vscode/
 .idea/
 .cursor/
+.qoder/
 
 # Local agent worktrees and semantic index state
 .worktrees/
