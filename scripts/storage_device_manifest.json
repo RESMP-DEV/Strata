@@ -19,7 +19,7 @@
       "aliases": ["the 24 TB", "/mnt/resmp-24tb", "/mnt/weights"],
       "identity": {
         "status": "established",
-        "evidence": ["loc-infra/inventory/verified.yaml:253-262"]
+        "evidence": ["loc-infra/inventory/verified.yaml#resmp-24tb-media"]
       },
       "media_identity": {
         "status": "measured",
@@ -50,7 +50,6 @@
       "identity": {
         "status": "established",
         "evidence": [
-          "loc-infra/inventory/verified.yaml:264-276",
           "evidence/b550-p4800x-optane-live-verification-2026-12-08.json"
         ]
       },

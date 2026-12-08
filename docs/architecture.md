@@ -3833,3 +3833,307 @@ preceding entry's findings about where prior model runs staged their shards rema
   }
 }
 ```
+
+## 2026-12-09 — Qwen4-35B moved off the rotational USB HDD onto the Optane, and the media class was established by probe rather than by listing
+
+The user was looking at the drive and it is an Optane. It is. The claim that it was not came from a
+reseller listing, not from a probe, and it was wrong. This entry records the live probe, the
+migration, and the amendment of the records that carried the falsehood.
+
+**Live silicon identity.** `lspci -nn` on B550 reports `05:00.0 Non-Volatile memory controller
+[0108]: Intel Corporation NVMe Datacenter SSD [Optane] [8086:2701]`. Sysfs agrees:
+`/sys/class/nvme/nvme0` is `ET000750KWJTF`, serial `PHKS826300DP750BGN`, firmware `4ICSHPK3`,
+`vendor=0x8086`, `device=0x2701`. `smartctl -i /dev/nvme0` reports PCI vendor `0x8086`, vendor
+subsystem `0x1590`, IEEE OUI `0x5cd2e4 (Intel Corporate)`, NVMe version `<1.2`, a single supported
+power state at 18.00 W with no APST, SMART health PASSED, Critical Warning `0x00` and Available
+Spare 100%.
+
+**The physical discriminator, run side by side on this host.** QD1 4 KiB `O_DIRECT` random read,
+`fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1`:
+
+| device | PCI id | mean | p50 | p99 | IOPS |
+|---|---|---|---|---|---|
+| `ET000750KWJTF` on `/mnt/optane` | `8086:2701` | **13.27 us** | 12.99 | 18.82 | **59,094** |
+| `CT4000P3PSSD8` on `/` | `c0a9:5421` | 57.73 us | 57.60 | 60.16 | 16,204 |
+| `ST24000DM001-3Y7103` on `/mnt/resmp-24tb` | USB | 3,676.72 us | 3,260.42 | 9,371.65 | 271 |
+
+13.27 us sits in the 3D XPoint range of 10-15 us, and the same host's NAND measured 57.73 us on the
+identical probe, so the classes are physically separated rather than asserted. A concurrent
+agent's independent probe on the same host with the same flags measured 59,363 IOPS / 13.22 us
+mean / 12.99 us p50 for the Optane and 16,463 IOPS / 56.85 us mean for the NAND
+(`evidence/b550-p4800x-optane-live-verification-2026-12-08.json`).
+
+**Where the falsehood came from, now on the record.** The 2026-10-20 device-identity note
+(`evidence/b550-p4800x-device-identity-2026-10-20.json:27`) took the media from "two independent
+reseller listings for the same SKU give TLC, 10 DWPD, 575K/580K IOPS"; it never ran `lspci -nn` or
+a latency probe, and it wrote "not 3D XPoint". A later agent without B550 socket access read that
+stale JSON, promoted it into a verified receipt claim, and codified "Optane" and "3D XPoint" into
+`retired_names` in the storage manifest, which is what turned a bad listing into a load-bearing
+rule. Three tracked records still asserted the falsehood and are now amended in place with the
+original wording retained and marked retracted: the device-identity note, the cold-KV receipt and
+the KV implementation receipt. The manifest itself, the `media_identity` schema and the D6
+guard that refuses a media class without a measured discriminator were corrected in commit
+`c01d21823` by the concurrent agent.
+
+**The move.** Qwen4-35B was serving from `/mnt/resmp-24tb`, which is a rotational USB-attached
+drive. Both serving shards were copied to `/mnt/optane/models/Qwen4-35B-A3B/`: the trunk
+`--native` shard at 23,664,328,800 B and the `--ple-gguf` PLE n-gram table shard at
+11,520,258,240 B. Each copy was verified by sha256 against its source, with the source and
+destination hashes equal: `e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76` for
+the trunk and `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` for the table.
+`server.json` and `server-b.json` were repointed with the originals kept as
+`*.pre-optane-move`, and both lanes were restarted.
+
+**Proof that the new path is what is serving.** The engine's own start line reads
+`[strata] 2026-12-08 00:55:02 engine started: ... --native /mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --ple-gguf /mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf ...`.
+Both lanes report `active` with `NRestarts=0` and `ExecMainStatus=0`, `/health` returns 200 with
+`loaded: true` on 18081 and 18082, and a real chat completion returned `PONG` at 199.1 tok/s
+prefill and 78.2 tok/s decode. The two HDD blobs were then deleted, and the lane answered `PONG`
+again, so the serving path no longer depends on the HDD at all.
+
+**Non-claims.** No controlled A/B of decode throughput between the HDD and Optane placements was
+run; the rates above are single samples on the Optane placement. The `--ple-io ram` setting was
+not changed, so whether direct reads from a 13 us Optane beat locking the table into host RAM is
+still an open measurement. The offline artifacts, the 106 GB BF16 source, the 76 GB MXFP4 build
+and the 2.3 GB scratch directory, were still being copied when this entry was written, and they
+are not yet removed from the HDD.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B now serves from"
+  }
+}
+```
+
+## 2026-12-09 (corrections and measurement) — `--ple-io direct` is a throughput wash on the Optane and releases the pinned n-gram table; five record defects corrected
+
+This entry retracts two now-false placement claims, corrects five record defects found by a read-only
+audit, and closes the open `--ple-io` measurement that the previous entry named.
+
+**Retraction of the "no model artifact on `/mnt/optane`" clauses.** The 2026-12-09 correction entry
+above states that its findings "remain unaffected (FlashNext on `b550-root-nvme-4tb` `CT4000P3PSSD8`,
+Qwen4-35B on `b550-hdd-24tb` `ST24000DM001-3Y7103`, and no model artifact on `/mnt/optane`)". The
+last clause is **false and superseded**: Qwen4-35B now serves from `/mnt/optane/models/Qwen4-35B-A3B/`
+on `b550-p4800x-750g`, and the offline BF16 and MXFP4 copies were moved there too. The earlier entry's
+"no model artifact sits on it" is superseded by the same fact. Those two clauses were written before
+the move and were never explicitly retracted; they are now.
+
+**The `--ple-io` A/B (the open measurement from the previous entry).** Both lanes were restarted with
+`--ple-io direct` and compared against their previous `--ple-io ram` setting on an identical
+4,378-token prompt with 128 generated tokens, three samples each on lane B, no prefix reuse.
+
+| Measure | `ram` (mmap + mlock) | `direct` (unbuffered pread) |
+| --- | --- | --- |
+| engine PLE probe | n/a (table locked) | lane B `331705 rows/s`, lane A `348489 rows/s` |
+| prefill, 4,378 tok | 3951.9 tok/s | 4132.1 tok/s |
+| decode, 128 tok | 132.5 tok/s | 121.7 tok/s (130.9 excluding one cold first sample) |
+| engine RSS | 31.84 GiB | 21.21 GiB |
+| host `Mlocked` | 11258644 kB | 8388 kB |
+| host `MemAvailable` | 35 GiB | 46 GiB |
+
+The engine's own threshold for "slow" is `kSlowRowsPerS = 15000.0` (`src/program/generate.cpp`), and it
+printed `(fine)` for both lanes, so the n-gram reads are no longer on the critical path at all. On the
+rotational HDD the same probe measured `469 rows/s`; the move to 3D XPoint is a ~700x change in the
+table's random-read rate, which is exactly why `--ple-io ram` was needed before and is not now.
+Throughput is a wash inside run-to-run noise, and the real difference is memory: `direct` releases
+10.6 GiB of pinned resident set per lane and turns the 11.52 GiB table from unevictable into ordinary
+reclaimable page cache. The decode column is noisy because the first sample after each restart is cold
+(expert cache empty); excluding it, direct is within 1.2% of ram. Both lanes answer `391` to 17 x 23
+after the switch, so the change is not correctness-visible. Both lanes now run `--ple-io direct`.
+
+**Five record defects corrected (audit C1-C5).**
+- C1: `evidence/b550-p4800x-optane-live-verification-2026-12-08.json` listed a
+  `...attribution-2026-12-08.json#no_true_optane` anchor under `supersedes` that no longer existed; the
+  anchor was dropped and the citation now names the file.
+- C2: three non-claims in `evidence/qwen4-35b-storage-device-attribution-2026-12-08.json` asserted that
+  no live probe had been taken, that the P4800X was unverified, and that the `--ple-gguf` pointer was
+  unrecorded. All three were false as of the live probe; they are now marked `[SUPERSEDED 2026-12-08: ...]`
+  with the original text retained.
+- C3: five places called the root NAND `CT4000P3PSSD8` "TLC". The manifest records it as `flash-3d-nand`
+  with "TLC vs QLC not empirically split by SLC-exhaustion test", so a specific NAND media class was
+  being asserted without a discriminator. They now read "3D NAND NVMe (TLC vs QLC not empirically split)".
+- C5: `scripts/storage_device_manifest.json` cited `loc-infra/inventory/verified.yaml:253-262` and
+  `:264-276`. Those line numbers resolve only against loc-infra's **uncommitted** working tree, and the
+  `b550-nvme-vm-images` entry does not exist at loc-infra HEAD at all. The first citation now names the
+  entry (`#resmp-24tb-media`, present at both HEAD and the working tree); the second was dropped in
+  favour of the in-repo live-verification receipt.
+
+**Also fixed.** `evidence/qwen4-35b-optane-move-2026-12-08.json` said the PLE table locks in 18.2 s; on
+the Optane the engine reports `PLE table locked in RAM (--ple-io ram) in 0.7 s`. The 18.2 s figure was
+the HDD, not the table.
+
+**Non-claims.** This A/B is three samples per setting on one lane plus a cold-sample caveat, not a
+controlled many-run benchmark; it is sufficient to show the two settings are within noise and that the
+probe clears the engine's threshold by 22x, and it is not a decode-throughput benchmark. No claim is
+made about prefill/decode disaggregation, two-GPU tensor parallelism, or RCO quality. The `direct`
+setting keeps the table out of the process working set but does not stop the OS page cache from holding
+it; the measured `MemAvailable` gain reflects the released mlock, not a guaranteed eviction.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B serves from, whose direct-read probe cleared the engine threshold at 331705 and 348489 rows/s"
+  }
+}
+```
+
+## 2026-12-09 — HDD duplicates of Qwen4-35B removed after independent full-tree verification
+
+The three remaining Qwen4-35B trees on the rotational USB HDD `/mnt/resmp-24tb` (`/dev/sda1`, 21.8 T,
+`ROTA=1`) were deleted after a read-only worker verified each against its Optane counterpart by
+per-file sha256 over the whole tree.
+
+| HDD tree | bytes | files | verdict | Optane counterpart |
+| --- | --- | --- | --- | --- |
+| `hf-weights/Qwen_Qwen4-35B-A3B` | 113,675,754,241 | 168 | `EXACT_MATCH` (empty diff, tree digest `0d707acd…`) | `/mnt/optane/hf-weights/Qwen_Qwen4-35B-A3B` |
+| `qwen4-35b-a3b-mxfp4` | 81,298,611,563 | 80 | `EXACT_MATCH` (empty diff, tree digest `a78d63fd…`) | `/mnt/optane/builds/qwen4-35b-a3b-mxfp4` |
+| `archives/b550-ssd-2026-10-26/home/strata-scratch/qwen4-35b.pre-optane-move` | 2,374,968,046 | 524 | `MISMATCH`, 2 of 524 files | `/mnt/optane/strata-scratch/qwen4-35b` |
+
+Total reclaimed: 197,349,333,850 B apparent (183.78 GiB), 197,351,751,680 B allocated.
+
+The only mismatch was the two live-appending service logs, `engine.log` (821,799 B, sha256
+`0f68067c…`) and `engine-b.log` (325,239 B, sha256 `ae38255e…`), where the HDD side was the frozen
+pre-move snapshot and the Optane side is the live tree the running lanes append to. Both were copied
+to `/mnt/optane/strata-scratch/qwen4-35b/pre-optane-move-logs-2026-12-08/` before deletion, so the
+inverse of this step is a copy back.
+
+The two serving GGUF shards were moved rather than copied, so they exist only on the Optane and match
+the recorded references exactly: trunk `e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76`
+(23,664,328,800 B) and PLE table `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`
+(11,520,258,240 B).
+
+**Pre-deletion open-file check.** Immediately before the delete, each of the three candidate paths
+returned `fds=0 maps=0` across `/proc/[0-9]*/fd`, `/proc/[0-9]*/map_files` and `/proc/[0-9]*/maps` under
+`sudo`, and both lane engines returned `grep -c resmp-24tb /proc/<pid>/maps` = 0. A fleet-wide count of
+25 handles on `/mnt/resmp-24tb` was all `transmission-daemon` (PID 2078) holding unrelated torrent
+media under `torrents/downloads/`, none of it inside a candidate tree; the count is reported here so a
+later reader does not mistake it for a model handle.
+
+**Post-deletion check.** `/home/kearm/strata-scratch/qwen4-35b` still resolves to
+`/mnt/optane/strata-scratch/qwen4-35b`; both units report `active` with `NRestarts=0`; both lanes answer
+`391` to 17 x 23 with `finish_reason: stop`; `/mnt/resmp-24tb` is at 7.4 T used of 22 T.
+
+**Non-claims.** The pre-deletion fd sweep ran as user `kearm` for the unprivileged pass and under
+`sudo` for the path-precise pass; fds belonging to other users' processes are only covered by the
+`sudo` pass, which is the one that returned zero. The deletion frees space on the HDD but does not
+change what the lanes serve, because they were already reading from the Optane.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-hdd-24tb",
+    "media_class": "hdd-rotational",
+    "rotational": true,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the rotational USB HDD the Qwen4-35B duplicates were deleted from"
+  }
+}
+```
+
+## 2026-12-09 — `--ple-io direct` holds at 75K context, and the RCO 25 percent search does not beat frequency-ranked pruning
+
+**Long-context validation of the `direct` switch.** A single 75,660-token prompt on lane A
+(`--ple-io direct`) read in 41,212 ms (1835.9 tok/s) and generated 32 tokens in 391 ms (81.8 tok/s),
+with the decode expert cache at 85.3 percent (10118 hits / 11863 lookups). No stall and no watchdog
+trip: the setting that reads the n-gram table from the Optane instead of locking it is safe at the
+context lengths these lanes exist to serve. This is the risk that mattered, because the engine's own
+warning text ties `--ple-io direct` to prompts that "can stall ... for minutes" on slow media; that
+warning was calibrated on rotational media and does not describe a 331k rows/s probe.
+
+**The RCO 25 percent search finished, and the frequency baseline won.** Both metric files are on the
+Optane scratch at `/mnt/optane/strata-scratch/qwen4-35b/`.
+
+| run | `freq_baseline.kl` | `search.kl` | `n_pruned` | wall time |
+| --- | --- | --- | --- | --- |
+| 4 Gumbel steps | 0.0451 | 0.1987 | 2560 | 3753 s |
+| 20 Gumbel steps | 0.0451 | 0.0546 | 2560 | 15952 s |
+
+Lower KL is better, and in both runs the learned mask is worse than simply ranking experts by routing
+frequency and pruning the tail: 4.4x worse at 4 steps, 1.21x worse at 20 steps. The search therefore did
+not pay for its 4.4 hours at this budget. The configuration was deliberately narrow, so this is a
+statement about that configuration and not about RCO in general: 4 calibration samples, 2 Gumbel
+samples, `kl_topk=20`, `entropy_reg=0.0`, `router_init=False`, `per_layer_budget=False`.
+
+**What this means for the shrink lever.** At 25 percent sparsity, with no recovery training, the lever
+to reach for is the frequency-ranked mask, not the learned one. That is consistent with the expectation
+that non-uniform pruning pays off only with training afterwards: the search is exploring a mask space
+whose objective is dominated by the routing prior, and without a recovery step it converges toward that
+prior from the wrong side.
+
+**Non-claims.** The KL figures are read from the two metric artifacts, not re-derived, and the artifacts
+do not record a per-layer breakdown here. No claim is made about RCO at other sparsities, about other
+calibration sizes, or about pruning quality after recovery training, none of which were measured. The
+long-context figure is one sample on one lane, not a sweep over context lengths.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B serves from, validated at 75660 prompt tokens with --ple-io direct"
+  }
+}
+```
