@@ -1,7 +1,17 @@
 {
   "schema": "strata-artifact-placement-policy-v1",
-  "note": "Which artifact classes may live on which device. A class absent from a device's allow list may not be placed there. Only rotational devices are enforced: a placement on a non-rotational device never violates this policy. b550-hdd-24tb is the rotational USB HDD, so it may hold media, cold archives, and append-only logs, and nothing on a serving, training, calibration, or inference path.",
+  "note": "Which artifact classes may live on which guarded device. A class absent from an enforced device's allow list may not be placed there. b550-hdd-24tb is rotational (cold bulk only: media, cold-archive, logs). b550-p4800x-750g is fast 3D XPoint (latency-sensitive paths only: serving-model, inference-cache, training-scratch, logs; no cold bulk). Tetra devices carry no policy row until owner-authorized probes establish their identity and media class.",
   "allow": {
-    "b550-hdd-24tb": ["media", "cold-archive", "logs"]
+    "b550-hdd-24tb": [
+      "media",
+      "cold-archive",
+      "logs"
+    ],
+    "b550-p4800x-750g": [
+      "serving-model",
+      "inference-cache",
+      "training-scratch",
+      "logs"
+    ]
   }
 }

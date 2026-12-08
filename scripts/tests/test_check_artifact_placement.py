@@ -75,8 +75,13 @@ class TestPlacementClaim(unittest.TestCase):
     def test_a_bare_mount_root_is_not_a_placement(self):
         self.assertFalse(ap.is_placement_claim(f"the drive is mounted at {HDD}"))
 
-    def test_a_fast_device_path_is_not_a_placement(self):
-        self.assertFalse(ap.is_placement_claim(f"model at {OPTANE}/models/m.gguf"))
+    def test_an_unguarded_fast_device_path_is_not_a_placement(self):
+        # The root NVMe is fast and not placement-enforced, so nothing it holds is a claim.
+        self.assertFalse(ap.is_placement_claim("model at /home/kearm/models/m.gguf"))
+
+    def test_the_enforced_optane_path_is_a_placement(self):
+        # The Optane is guarded by placement_enforced, not by being rotational.
+        self.assertTrue(ap.is_placement_claim(f"archive at {OPTANE}/archives/old"))
 
 
 class TestDeclarationRules(unittest.TestCase):
@@ -155,9 +160,27 @@ class TestTreeScan(unittest.TestCase):
             )
             self.assertEqual(cap._undeclared(p, p.read_text(encoding="utf-8")), [])
 
-    def test_a_fast_device_never_fires(self):
+    def test_an_unguarded_fast_device_never_fires(self):
         with tempfile.TemporaryDirectory() as raw:
             p = Path(raw) / "evidence" / "fast.json"
+            p.parent.mkdir(parents=True)
+            p.write_text(json.dumps({"native": "/home/kearm/models/m.gguf"}), encoding="utf-8")
+            self.assertEqual(cap._undeclared(p, p.read_text(encoding="utf-8")), [])
+
+    def test_cold_bulk_on_the_optane_is_refused(self):
+        # The Optane is fast, so `rotational` cannot express that cold bulk does not belong
+        # on it. placement_enforced is what makes this a violation.
+        with tempfile.TemporaryDirectory() as raw:
+            p = Path(raw) / "evidence" / "optane_bulk.json"
+            p.parent.mkdir(parents=True)
+            p.write_text(json.dumps({"archive": f"{OPTANE}/archives/old-model"}), encoding="utf-8")
+            violations = cap._undeclared(p, p.read_text(encoding="utf-8"))
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0].code, "P1")
+
+    def test_serving_material_on_the_optane_passes(self):
+        with tempfile.TemporaryDirectory() as raw:
+            p = Path(raw) / "evidence" / "optane_serve.json"
             p.parent.mkdir(parents=True)
             p.write_text(json.dumps({"native": f"{OPTANE}/models/m.gguf"}), encoding="utf-8")
             self.assertEqual(cap._undeclared(p, p.read_text(encoding="utf-8")), [])
@@ -270,6 +293,105 @@ class TestCodeDefaults(unittest.TestCase):
             self.assertIn("scripts/artifact_placement.py", cap.CODE_SELF)
             self.assertIn("scripts/check_artifact_placement.py", cap.CODE_SELF)
             self.assertIn("scripts/tests/test_check_artifact_placement.py", cap.CODE_SELF)
+
+
+class TestHostSelection(unittest.TestCase):
+    """B550 and Tetra both mount a device at /mnt/optane, so host context is mandatory."""
+
+    def test_the_same_path_resolves_differently_per_host(self):
+        self.assertEqual(
+            ap.resolve_device(f"{OPTANE}/models/x.gguf", host="b550")[0], "b550-p4800x-750g"
+        )
+        self.assertEqual(
+            ap.resolve_device(f"{OPTANE}/models/x.gguf", host="tetra")[0], "tetra-optane-900p-480g"
+        )
+
+    def test_the_default_host_comes_from_the_manifest(self):
+        self.assertEqual(ap.resolve_device(f"{OPTANE}/models/x.gguf")[0], "b550-p4800x-750g")
+
+    def test_an_unknown_host_resolves_nothing(self):
+        self.assertEqual(ap.resolve_device(f"{OPTANE}/models/x.gguf", host="nope"), (None, 0))
+
+    def test_a_tetra_only_mount_is_invisible_from_b550(self):
+        # /data exists only on Tetra; from B550 it falls through the root mount.
+        self.assertEqual(
+            ap.resolve_device("/data/ds.bin", host="tetra")[0], "tetra-data-wd-sn8100-4tb"
+        )
+        self.assertEqual(ap.resolve_device("/data/ds.bin", host="b550")[0], "b550-root-nvme-4tb")
+
+    def test_every_device_declares_a_host(self):
+        doc = ap.manifest()
+        for key, entry in doc["devices"].items():
+            self.assertIn(entry.get("host"), doc["hosts"], key)
+
+
+class TestTetra(unittest.TestCase):
+    """Tetra is guest-owned: present and observable, enforced nowhere until probed."""
+
+    TETRA_DEVICES = (
+        "tetra-data-wd-sn8100-4tb",
+        "tetra-scratch-samsung-9100-1tb",
+        "tetra-root-samsung-9100-1tb",
+        "tetra-home-crucial-p310-4tb",
+        "tetra-optane-900p-480g",
+        "tetra-sata-wd-blue-sa510-2tb",
+    )
+
+    def test_all_six_devices_are_present(self):
+        devices = ap.manifest()["devices"]
+        for key in self.TETRA_DEVICES:
+            self.assertIn(key, devices)
+
+    def test_every_tetra_device_is_unestablished(self):
+        devices = ap.manifest()["devices"]
+        for key in self.TETRA_DEVICES:
+            self.assertEqual(devices[key]["identity"]["status"], "unestablished", key)
+
+    def test_every_tetra_media_identity_is_unverified(self):
+        devices = ap.manifest()["devices"]
+        for key in self.TETRA_DEVICES:
+            self.assertEqual(devices[key]["media_identity"]["status"], "unverified", key)
+
+    def test_no_tetra_device_is_guarded(self):
+        for key in self.TETRA_DEVICES:
+            self.assertFalse(ap.is_guarded(key, host="tetra"), key)
+
+    def test_the_policy_has_no_tetra_row(self):
+        allow = ap.policy()["allow"]
+        for key in self.TETRA_DEVICES:
+            self.assertNotIn(key, allow)
+
+    def test_the_policy_is_clean_with_tetra_present(self):
+        self.assertEqual(ap.policy_errors(), [])
+
+    def test_a_tetra_allow_row_would_be_p3(self):
+        # identity is unestablished, so an allow row for a Tetra device must be refused until
+        # the owner authorizes a fresh probe.
+        doc = {"schema": ap.POLICY_SCHEMA, "allow": {"tetra-optane-900p-480g": ["serving-model"]}}
+        codes = [e.split(" ", 1)[0] for e in ap.policy_errors(doc)]
+        self.assertIn("P3", codes)
+
+
+class TestOptaneManagement(unittest.TestCase):
+    def test_the_optane_is_guarded_without_being_rotational(self):
+        entry = ap.manifest()["devices"]["b550-p4800x-750g"]
+        self.assertFalse(entry["rotational"])
+        self.assertTrue(entry["placement_enforced"])
+        self.assertTrue(ap.is_guarded("b550-p4800x-750g", host="b550"))
+
+    def test_a_cold_bulk_default_on_the_optane_is_p6(self):
+        with tempfile.TemporaryDirectory() as raw:
+            p = Path(raw) / "tool.py"
+            p.write_text('archive = "/mnt/optane/archives/old"\n', encoding="utf-8")
+            violations = cap._code_defaults(p, p.read_text(encoding="utf-8"))
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0].code, "P6")
+
+    def test_a_bare_mount_root_default_is_not_p6(self):
+        with tempfile.TemporaryDirectory() as raw:
+            p = Path(raw) / "tool.py"
+            p.write_text('root = "/mnt/optane"\n', encoding="utf-8")
+            self.assertEqual(cap._code_defaults(p, p.read_text(encoding="utf-8")), [])
 
 
 if __name__ == "__main__":

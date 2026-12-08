@@ -4308,3 +4308,84 @@ lane restart path. Nothing here checks a running process's open files.
   }
 }
 ```
+
+## 2026-12-09 — Placement guard made host-generic, Tetra's devices recorded but enforced nowhere
+
+**There is no Tetra guard.** The only cataloged host guard is `b550-host-guard`, a collision guard for
+an exclusive host claim plus an arbiter device lease (`loc-infra/scripts/b550_host_guard.py`), not a
+storage guard. The Tetra artifacts that do exist are a CCR routing cordon
+(`ccr-rust/evidence/glm54-tetra-cordon-20261123.md`), a prepared SSH tunnel
+(`ccr-rust/scripts/tetra_vllm_tunnel.sh`), intersite session support, and training runbooks. So
+"relate this to the Tetra guard" resolves to: make the placement guard able to speak about Tetra, and
+be honest that nothing is enforced there yet.
+
+**Host selection is now mandatory, not cosmetic.** B550 and Tetra both mount a device at
+`/mnt/optane`, so a bare path cannot be resolved to a device without knowing which host it is on. The
+manifest went to `strata-storage-device-manifest-v2` with a `hosts` map, a `default_host`, and a
+per-device `host`. `_devices()` filters by host, and an unknown host yields an empty table rather than
+silently falling through to another host's devices:
+
+| path | host `b550` | host `tetra` |
+| --- | --- | --- |
+| `/mnt/optane/models/x.gguf` | `b550-p4800x-750g` | `tetra-optane-900p-480g` |
+| `/data/ds.bin` | `b550-root-nvme-4tb` (via `/`) | `tetra-data-wd-sn8100-4tb` |
+| `/mnt/resmp-24tb/torrents/x` | `b550-hdd-24tb` | `tetra-root-samsung-9100-1tb` (via `/`) |
+
+**Optane management.** `rotational` alone cannot express that the B550 Optane's placement is
+restricted, because 3D XPoint is not rotational. The manifest now carries `placement_enforced: true`
+on `b550-p4800x-750g`, and `is_guarded()` returns true for a device that is either rotational or
+placement-enforced. That is the honest encoding of "the Optane is for latency-sensitive serving, not
+bulk cold storage": its allow list is `serving-model`, `inference-cache`, `training-scratch`, and
+`logs`, so an archive or media tree landing on it is refused.
+
+**Tetra is present and enforced nowhere.** Six devices were added from the 2026-11-13 and 2026-11-21
+guest-owned receipts: `tetra-data-wd-sn8100-4tb` at `/data`, `tetra-scratch-samsung-9100-1tb` at
+`/scratch`, `tetra-root-samsung-9100-1tb` at `/`, `tetra-home-crucial-p310-4tb` at `/home` and
+`/mnt/crucial`, `tetra-optane-900p-480g` at `/mnt/optane`, and `tetra-sata-wd-blue-sa510-2tb` at
+`/mnt/sata-bulk`. All six carry `identity.status: "unestablished"` and
+`media_identity.status: "unverified"`, none has a policy row, and `is_guarded()` is false for every one.
+Tetra is Elliot's guest-owned machine and was deliberately never promoted into authoritative inventory,
+so this records what was observed without inventing authority.
+
+**What is unmeasured on Tetra.** No Tetra device has a recorded QD1 4 KiB random-read latency, a PCI
+vendor:device or subsystem ID, an exact `capacity_bytes`, a ROTA flag, a current mount snapshot, or an
+enumeration-stability result. The only 900P performance line anywhere is a generic architecture note
+with no measurement date, and the measured 12.99 us belongs to the B550 P4800X. The 900P was also
+unmounted on 2026-10-17 and 2026-11-13 and mounted at `/mnt/optane` on 2026-11-21, so its mount state
+is dated, not proven current.
+
+**The gate before any Tetra rule is enforced.** An owner-authorized session needs `lsblk` with `ROTA`,
+`findmnt`, `lspci -nn` against each NVMe BDF, `blockdev --getsize64`, `nvme id-ctrl`, `smartctl -x`, and
+a QD1 4 KiB direct `fio` discriminator per device. Until then the policy has no Tetra row, and
+`policy_errors` refuses one: an allow row on an unestablished device is a P3 error.
+
+**Non-claims.** Nothing about Tetra is enforced, so a bad placement on Tetra is not caught today. The
+Tetra device facts are dated observations from another agent's receipts, not a live probe by this one.
+The B550 Optane allow list was derived from the paths that actually appear under `/mnt/optane` in this
+tree, so a legitimate new class of Optane content would be refused until it is classified. The
+`--config` mode is still not wired into the lane restart path.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the device whose placement is now enforced for latency-sensitive serving only"
+  }
+}
+```

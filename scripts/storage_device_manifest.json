@@ -1,5 +1,5 @@
 {
-  "schema": "strata-storage-device-manifest-v1",
+  "schema": "strata-storage-device-manifest-v2",
   "note": "One entry per physical block device this machine's measurements have run on. Keyed by model + serial because the /dev enumeration path is not stable across reboots (evidence/b550-p4800x-device-identity-2026-10-20.json:46 records the P4800X moving between /dev/nvme1n1 and /dev/nvme0n1). Every streaming, bandwidth, latency or tok/s measurement must cite one of these keys in a strata_storage_measurement declaration. Specific solid-state media classes require live primary silicon ID plus an empirical discriminator measurement in media_identity.",
   "devices": {
     "b550-hdd-24tb": {
@@ -13,13 +13,23 @@
       "bridge_serial": "0000V2993TP6",
       "media_class": "hdd-rotational",
       "rotational": true,
-      "mounts": ["/mnt/resmp-24tb"],
-      "device_nodes_seen": ["/dev/sda1"],
+      "mounts": [
+        "/mnt/resmp-24tb"
+      ],
+      "device_nodes_seen": [
+        "/dev/sda1"
+      ],
       "enumeration_stable": false,
-      "aliases": ["the 24 TB", "/mnt/resmp-24tb", "/mnt/weights"],
+      "aliases": [
+        "the 24 TB",
+        "/mnt/resmp-24tb",
+        "/mnt/weights"
+      ],
       "identity": {
         "status": "established",
-        "evidence": ["loc-infra/inventory/verified.yaml#resmp-24tb-media"]
+        "evidence": [
+          "loc-infra/inventory/verified.yaml#resmp-24tb-media"
+        ]
       },
       "media_identity": {
         "status": "measured",
@@ -29,7 +39,9 @@
           "qd1_4k_randread_mean_us": 4895.25,
           "qd1_4k_randread_iops": 204.12
         },
-        "evidence": ["evidence/qwen4-35b-storage-device-attribution-2026-12-08.json"]
+        "evidence": [
+          "evidence/qwen4-35b-storage-device-attribution-2026-12-08.json"
+        ]
       }
     },
     "b550-root-nvme-4tb": {
@@ -43,10 +55,19 @@
       "interface": "nvme",
       "media_class": "flash-3d-nand",
       "rotational": false,
-      "mounts": ["/"],
-      "device_nodes_seen": ["/dev/nvme0n1p2", "/dev/nvme1n1p2"],
+      "mounts": [
+        "/"
+      ],
+      "device_nodes_seen": [
+        "/dev/nvme0n1p2",
+        "/dev/nvme1n1p2"
+      ],
       "enumeration_stable": false,
-      "aliases": ["the root NVMe", "/dev/nvme0n1p2", "/dev/nvme1n1p2"],
+      "aliases": [
+        "the root NVMe",
+        "/dev/nvme0n1p2",
+        "/dev/nvme1n1p2"
+      ],
       "identity": {
         "status": "established",
         "evidence": [
@@ -63,7 +84,9 @@
           "qd16_mix70_30_read_p99_us": 246.78,
           "qd16_mix70_30_read_p9999_us": 2211.84
         },
-        "evidence": ["evidence/b550-p4800x-optane-live-verification-2026-12-08.json"]
+        "evidence": [
+          "evidence/b550-p4800x-optane-live-verification-2026-12-08.json"
+        ]
       }
     },
     "b550-p4800x-750g": {
@@ -78,10 +101,21 @@
       "interface": "nvme",
       "media_class": "3d-xpoint",
       "rotational": false,
-      "mounts": ["/mnt/optane"],
-      "device_nodes_seen": ["/dev/nvme0n1p2", "/dev/nvme1n1p2"],
+      "mounts": [
+        "/mnt/optane"
+      ],
+      "device_nodes_seen": [
+        "/dev/nvme0n1p2",
+        "/dev/nvme1n1p2"
+      ],
       "enumeration_stable": false,
-      "aliases": ["/mnt/optane", "the P4800X", "Optane", "Optane P4800X", "3D XPoint"],
+      "aliases": [
+        "/mnt/optane",
+        "the P4800X",
+        "Optane",
+        "Optane P4800X",
+        "3D XPoint"
+      ],
       "identity": {
         "status": "established",
         "evidence": [
@@ -96,12 +130,15 @@
           "probe": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
           "qd1_4k_randread_p50_us": 12.99,
           "qd1_4k_randread_mean_us": 13.22,
-          "qd1_4k_randwrite_p50_us": 14.40,
+          "qd1_4k_randwrite_p50_us": 14.4,
           "qd16_mix70_30_read_p99_us": 104.96,
           "qd16_mix70_30_read_p9999_us": 150.53
         },
-        "evidence": ["evidence/b550-p4800x-optane-live-verification-2026-12-08.json"]
-      }
+        "evidence": [
+          "evidence/b550-p4800x-optane-live-verification-2026-12-08.json"
+        ]
+      },
+      "placement_enforced": true
     },
     "b550-usb-enclosure": {
       "host": "b550",
@@ -113,18 +150,198 @@
       "media_class": "unknown",
       "rotational": false,
       "mounts": [],
-      "device_nodes_seen": ["/dev/sdb"],
+      "device_nodes_seen": [
+        "/dev/sdb"
+      ],
       "enumeration_stable": false,
       "aliases": [],
       "identity": {
         "status": "unestablished",
         "note": "lsblk reports no serial for this enclosure; the model and serial must be captured before any measurement may cite it.",
-        "evidence": ["loc-infra/evidence/2026-11-20-ac-cinematic-shortlist-and-b550-game-prep.md:146"]
+        "evidence": [
+          "loc-infra/evidence/2026-11-20-ac-cinematic-shortlist-and-b550-game-prep.md:146"
+        ]
       },
       "media_identity": {
         "status": "unverified",
         "note": "No live media probe or PCI/SMART identity capture exists; media_class stays unknown until probed."
       }
+    },
+    "tetra-data-wd-sn8100-4tb": {
+      "host": "tetra",
+      "model": "WD_BLACK SN8100 4000GB",
+      "vendor": "WD",
+      "serial": "25360Z800100",
+      "pci_bdf": "0000:d1:00.0",
+      "interface": "nvme",
+      "media_class": "unknown",
+      "rotational": null,
+      "mounts": [
+        "/data"
+      ],
+      "aliases": [
+        "/data"
+      ],
+      "identity": {
+        "status": "unestablished",
+        "evidence": [
+          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
+          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+        ],
+        "note": "Observed in guest-owned receipt; not promoted into authoritative inventory and missing exact byte capacity and ROTA flag."
+      },
+      "media_identity": {
+        "status": "unverified",
+        "note": "No lspci vendor:device ID or QD1 4 KiB discriminator recorded on Tetra."
+      }
+    },
+    "tetra-scratch-samsung-9100-1tb": {
+      "host": "tetra",
+      "model": "Samsung SSD 9100 PRO with Heatsink 1TB",
+      "vendor": "Samsung",
+      "serial": "S7ZSNJ0YB00320F",
+      "pci_bdf": "0000:d2:00.0",
+      "interface": "nvme",
+      "media_class": "unknown",
+      "rotational": null,
+      "mounts": [
+        "/scratch"
+      ],
+      "aliases": [
+        "/scratch"
+      ],
+      "identity": {
+        "status": "unestablished",
+        "evidence": [
+          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
+          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+        ]
+      },
+      "media_identity": {
+        "status": "unverified"
+      }
+    },
+    "tetra-root-samsung-9100-1tb": {
+      "host": "tetra",
+      "model": "Samsung SSD 9100 PRO with Heatsink 1TB",
+      "vendor": "Samsung",
+      "serial": "S7ZSNJ0Y304167D",
+      "pci_bdf": "0000:a9:00.0",
+      "interface": "nvme",
+      "media_class": "unknown",
+      "rotational": null,
+      "mounts": [
+        "/"
+      ],
+      "aliases": [
+        "/boot",
+        "/boot/efi"
+      ],
+      "identity": {
+        "status": "unestablished",
+        "evidence": [
+          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
+          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+        ]
+      },
+      "media_identity": {
+        "status": "unverified"
+      }
+    },
+    "tetra-home-crucial-p310-4tb": {
+      "host": "tetra",
+      "model": "CT4000P310SSD8",
+      "vendor": "Crucial",
+      "serial": "25395339225B",
+      "pci_bdf": "0000:aa:00.0",
+      "interface": "nvme",
+      "media_class": "unknown",
+      "rotational": null,
+      "mounts": [
+        "/home",
+        "/mnt/crucial"
+      ],
+      "aliases": [
+        "/home",
+        "/mnt/crucial"
+      ],
+      "identity": {
+        "status": "unestablished",
+        "evidence": [
+          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
+          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+        ]
+      },
+      "media_identity": {
+        "status": "unverified"
+      }
+    },
+    "tetra-optane-900p-480g": {
+      "host": "tetra",
+      "model": "INTEL SSDPED1D480GAH",
+      "vendor": "Intel",
+      "serial": "PHMB833200C5480JGN",
+      "pci_bdf": "0000:11:00.0",
+      "interface": "nvme",
+      "media_class": "unknown",
+      "rotational": null,
+      "mounts": [
+        "/mnt/optane"
+      ],
+      "aliases": [
+        "/mnt/optane"
+      ],
+      "identity": {
+        "status": "unestablished",
+        "evidence": [
+          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
+          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+        ],
+        "note": "PCIe AIC at 11:00.0. Unmounted on 2026-10-17 and 2026-11-13, mounted at /mnt/optane on 2026-11-21; guest-owned and unprobed for PCI ID and QD1 latency."
+      },
+      "media_identity": {
+        "status": "unverified",
+        "note": "No QD1 4 KiB fio discriminator or PCI vendor:device ID recorded on Tetra; generic 900P notes are unverified prose, not a measurement."
+      }
+    },
+    "tetra-sata-wd-blue-sa510-2tb": {
+      "host": "tetra",
+      "model": "WDC WDS200T3B0A-00AXR0",
+      "vendor": "WD",
+      "serial": "23216U440206",
+      "interface": "sata",
+      "media_class": "unknown",
+      "rotational": null,
+      "mounts": [
+        "/mnt/sata-bulk"
+      ],
+      "aliases": [
+        "/mnt/sata-bulk"
+      ],
+      "identity": {
+        "status": "unestablished",
+        "evidence": [
+          "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md#live-identity-and-storage-probe",
+          "loc-infra/evidence/2026-11-13-tetra-ram-hardware-inventory.md"
+        ]
+      },
+      "media_identity": {
+        "status": "unverified"
+      }
     }
-  }
+  },
+  "hosts": {
+    "b550": {
+      "authority": "verified",
+      "source": "loc-infra/inventory/verified.yaml#compute_machine",
+      "note": "Owned compute machine. Device identity and media class are live-probed."
+    },
+    "tetra": {
+      "authority": "observed-guest-owned",
+      "source": "loc-infra/evidence/2026-11-21-tetra-m2-pcie-expansion.md",
+      "activation_gate": "explicit owner authorization plus a fresh primary probe",
+      "note": "Guest-owned. Device facts are observed receipts, not authoritative inventory; no placement rule is enforced until the gate is met."
+    }
+  },
+  "default_host": "b550"
 }

@@ -159,16 +159,16 @@ def _declarations_in_section(text: str, path: Path, line: int) -> list[dict]:
     return [decl for where, decl in find_declarations(text, path) if start <= where <= end]
 
 
-def _undeclared(path: Path, text: str) -> list[Violation]:
+def _undeclared(path: Path, text: str, host: str | None = None) -> list[Violation]:
     """P1: a unit places a disallowed class on a rotational device, undeclared in its section."""
     known = _baseline()
     out: list[Violation] = []
     for line, unit in rb.logical_units(text, path):
-        if not ap.is_placement_claim(unit):
+        if not ap.is_placement_claim(unit, host=host):
             continue
         declarations = _declarations_in_section(text, path, line)
-        for raw, key, cls in ap.placements_in(unit):
-            if not ap.is_slow(key) or ap.allowed(key, cls):
+        for raw, key, cls in ap.placements_in(unit, host=host):
+            if not ap.is_guarded(key, host=host) or ap.allowed(key, cls):
                 continue
             if any(
                 d.get("device_key") == key and d.get("artifact_class") == cls for d in declarations
@@ -193,10 +193,10 @@ def _undeclared(path: Path, text: str) -> list[Violation]:
     return out
 
 
-def _config_violations(path: Path, doc: dict) -> list[Violation]:
+def _config_violations(path: Path, doc: dict, host: str | None = None) -> list[Violation]:
     """P1 for a serving config: its `args` array is what the lane actually opens."""
     out: list[Violation] = []
-    for raw, key, cls in ap.config_placements(doc):
+    for raw, key, cls in ap.config_placements(doc, host=host):
         if not key:
             out.append(
                 Violation(
@@ -207,7 +207,7 @@ def _config_violations(path: Path, doc: dict) -> list[Violation]:
                 )
             )
             continue
-        if not ap.is_slow(key) or ap.allowed(key, cls):
+        if not ap.is_guarded(key, host=host) or ap.allowed(key, cls):
             continue
         out.append(
             Violation(
@@ -223,7 +223,7 @@ def _config_violations(path: Path, doc: dict) -> list[Violation]:
     return out
 
 
-def check_all() -> list[Violation]:
+def check_all(host: str | None = None) -> list[Violation]:
     """Every violation in the tree, sorted by (path, line, code)."""
     out: list[Violation] = []
     for path in _iter_files():
@@ -231,13 +231,13 @@ def check_all() -> list[Violation]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        out.extend(_undeclared(path, text))
+        out.extend(_undeclared(path, text, host))
     for path in _code_files():
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        out.extend(_code_defaults(path, text))
+        out.extend(_code_defaults(path, text, host))
     for error in ap.policy_errors():
         code, _, detail = error.partition(" ")
         out.append(Violation(path=ap.POLICY_PATH, line=1, code=code, detail=detail))
@@ -261,15 +261,18 @@ def _code_files() -> list[Path]:
     return files
 
 
-def _code_defaults(path: Path, text: str) -> list[Violation]:
+def _code_defaults(path: Path, text: str, host: str | None = None) -> list[Violation]:
     """P6: a default in a maintained tool or script places an artifact on a rotational device."""
     known = _baseline()
     out: list[Violation] = []
     for offset, line in enumerate(text.splitlines(), start=1):
         for match in _DEFAULT_PATH.finditer(line):
             raw = match.group(1)
-            key, length = ap.resolve_device(raw)
-            if key is None or length == 0 or not ap.is_slow(key):
+            key, length = ap.resolve_device(raw, host=host)
+            if key is None or length == 0 or not ap.is_guarded(key, host=host):
+                continue
+            # A bare mount root names a device, not an artifact on it.
+            if len(ap._norm(raw)) <= length + 1:
                 continue
             cls = ap.classify_path(raw)
             if ap.allowed(key, cls):
@@ -295,7 +298,7 @@ def _code_defaults(path: Path, text: str) -> list[Violation]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Refuse unjustified artifact placement on a rotational device."
+        description="Refuse unjustified artifact placement on a guarded device."
     )
     parser.add_argument(
         "--config",
@@ -304,9 +307,14 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help="also check this serving config's args array (repeatable)",
     )
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="target host key in the device manifest (default: manifest default_host)",
+    )
     args = parser.parse_args(argv)
 
-    violations = check_all()
+    violations = check_all(host=args.host)
     for raw in args.config:
         path = Path(raw)
         try:
@@ -317,12 +325,25 @@ def main(argv: list[str] | None = None) -> int:
                 Violation(path=path, line=1, code=UNIT_RULE, detail="unreadable config")
             )
             continue
-        violations.extend(_config_violations(path, doc))
+        cfg_host = doc.get("host")
+        if args.host and cfg_host and args.host != cfg_host:
+            violations.append(
+                Violation(
+                    path=path,
+                    line=1,
+                    code=UNIT_RULE,
+                    detail=(
+                        f"config declares host {cfg_host!r}, which disagrees with "
+                        f"--host {args.host!r}"
+                    ),
+                )
+            )
+            continue
+        violations.extend(_config_violations(path, doc, host=args.host))
 
     if not violations:
         print(
-            "PASS artifact-placement: no artifact sits on a rotational device "
-            "without a policy reason"
+            "PASS artifact-placement: no artifact sits on a guarded device without a policy reason"
         )
         return 0
     for v in sorted(violations, key=lambda x: (str(x.path), x.line, x.code)):

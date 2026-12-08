@@ -67,12 +67,13 @@ _CLASS_RULES: tuple[tuple[str, str], ...] = (
     (r"expert-profile", "serving-model"),
     (r"/tokenizer", "serving-model"),
     (r"offload", "training-scratch"),
-    (r"/scratch", "training-scratch"),
+    (r"scratch", "training-scratch"),
+    (r"builds", "training-scratch"),
     (r"/rco-", "training-scratch"),
     (r"calibration", "training-scratch"),
     (r"/checkpoints?/", "training-scratch"),
-    (r"/kv", "inference-cache"),
-    (r"/sessions?/", "inference-cache"),
+    (r"[-/]kv", "inference-cache"),
+    (r"sessions?", "inference-cache"),
 )
 
 # Config flags whose value is a path, mapped to the artifact class that path serves.
@@ -128,8 +129,21 @@ def policy() -> dict:
         return {}
 
 
-def _devices(doc: dict | None = None) -> dict:
-    return (doc if doc is not None else manifest()).get("devices") or {}
+def _devices(doc: dict | None = None, host: str | None = None) -> dict:
+    """The device table for one host.
+
+    Host selection is mandatory, not cosmetic: B550 and Tetra both mount a device at
+    `/mnt/optane`, so a bare path cannot be resolved to a device without knowing which host
+    it is on. An unknown host yields an empty table rather than falling back to another
+    host's devices.
+    """
+    full = doc if doc is not None else manifest()
+    selected = host or full.get("default_host")
+    return {
+        key: value
+        for key, value in (full.get("devices") or {}).items()
+        if isinstance(value, dict) and value.get("host") == selected
+    }
 
 
 def _prefixes(entry: dict) -> list[tuple[str, int]]:
@@ -144,7 +158,9 @@ def _prefixes(entry: dict) -> list[tuple[str, int]]:
     return out
 
 
-def resolve_device(path: str, doc: dict | None = None) -> tuple[str | None, int]:
+def resolve_device(
+    path: str, doc: dict | None = None, host: str | None = None
+) -> tuple[str | None, int]:
     """Resolve an absolute path string to a manifest device key by longest prefix.
 
     Mounts and path-like aliases are both candidates; a mount wins a tie in length. Prose
@@ -156,7 +172,7 @@ def resolve_device(path: str, doc: dict | None = None) -> tuple[str | None, int]
         return None, 0
     norm = _norm(path)
     best: tuple[str | None, int, int] = (None, 0, -1)
-    for key, entry in _devices(doc).items():
+    for key, entry in _devices(doc, host).items():
         if not isinstance(entry, dict):
             continue
         for prefix, priority in _prefixes(entry):
@@ -184,27 +200,29 @@ def paths_in(unit: str) -> list[str]:
     return [m.group(0) for m in _PATH_TOKEN.finditer(unit)]
 
 
-def is_placement_claim(unit: str, doc: dict | None = None) -> bool:
-    """True when a unit names a concrete placement on a rotational device.
+def is_placement_claim(unit: str, doc: dict | None = None, host: str | None = None) -> bool:
+    """True when a unit names a concrete placement on a guarded device.
 
     A bare mount root is not a placement: it names a device, not an artifact on it, so the path
-    must carry at least one segment beyond the matched prefix. A placement on a non-rotational
+    must carry at least one segment beyond the matched prefix. A placement on an unguarded
     device can never violate the policy, so it is not a claim this guard reasons about.
     """
     for raw in paths_in(unit):
-        key, length = resolve_device(raw, doc)
-        if key is None or length == 0 or not is_slow(key, doc):
+        key, length = resolve_device(raw, doc, host)
+        if key is None or length == 0 or not is_guarded(key, doc, host):
             continue
         if len(_norm(raw)) > length + 1:
             return True
     return False
 
 
-def placements_in(unit: str, doc: dict | None = None) -> list[tuple[str, str, str]]:
+def placements_in(
+    unit: str, doc: dict | None = None, host: str | None = None
+) -> list[tuple[str, str, str]]:
     """(path, device_key, artifact_class) for every concrete placement a unit names."""
     out: list[tuple[str, str, str]] = []
     for raw in paths_in(unit):
-        key, length = resolve_device(raw, doc)
+        key, length = resolve_device(raw, doc, host)
         if key is None or length == 0:
             continue
         if len(_norm(raw)) <= length + 1:
@@ -213,12 +231,16 @@ def placements_in(unit: str, doc: dict | None = None) -> list[tuple[str, str, st
     return out
 
 
-def config_placements(doc: dict, manifest_doc: dict | None = None) -> list[tuple[str, str, str]]:
+def config_placements(
+    doc: dict, manifest_doc: dict | None = None, host: str | None = None
+) -> list[tuple[str, str, str]]:
     """(path, device_key, artifact_class) for the path-valued flags of a serving config.
 
     A config's `args` array is the authoritative statement of what a lane actually opens, so
-    the class comes from the flag rather than from the path's shape.
+    the class comes from the flag rather than from the path's shape. The host comes from the
+    config's own top-level `host` key when present, because a path alone cannot say.
     """
+    host = host or doc.get("host")
     args = doc.get("args")
     if not isinstance(args, list):
         return []
@@ -230,15 +252,23 @@ def config_placements(doc: dict, manifest_doc: dict | None = None) -> list[tuple
         value = args[i + 1]
         if not isinstance(value, str) or not value.startswith("/"):
             continue
-        key, _ = resolve_device(value, manifest_doc)
+        key, _ = resolve_device(value, manifest_doc, host)
         out.append((value, key or "", cls))
     return out
 
 
-def is_slow(device_key: str, doc: dict | None = None) -> bool:
-    """True when the device is rotational. Read the flag, never a hardcoded latency."""
-    entry = _devices(doc).get(device_key)
-    return isinstance(entry, dict) and bool(entry.get("rotational"))
+def is_guarded(device_key: str, doc: dict | None = None, host: str | None = None) -> bool:
+    """True when the device's placement is restricted.
+
+    A device is guarded when it is rotational, or when the manifest marks it
+    `placement_enforced`. The second flag exists so a fast device like the Optane can be
+    managed without lying that 3D XPoint is rotational: its placement is restricted because
+    bulk cold data does not belong on a premium low-latency device, not because it is slow.
+    """
+    entry = _devices(doc, host).get(device_key)
+    if not isinstance(entry, dict):
+        return False
+    return bool(entry.get("rotational") or entry.get("placement_enforced"))
 
 
 def allowed(device_key: str, artifact_class: str, policy_doc: dict | None = None) -> bool:
@@ -248,10 +278,19 @@ def allowed(device_key: str, artifact_class: str, policy_doc: dict | None = None
     return isinstance(row, list) and artifact_class in row
 
 
-def declaration_errors(decl: object, doc: dict | None = None) -> list[str]:
+def _all_devices(doc: dict | None = None) -> dict:
+    """Every device across every host, for validating a policy that may span hosts."""
+    full = doc if doc is not None else manifest()
+    return {
+        key: value for key, value in (full.get("devices") or {}).items() if isinstance(value, dict)
+    }
+
+
+def declaration_errors(decl: object, doc: dict | None = None, host: str | None = None) -> list[str]:
     """Validate one `strata_artifact_placement` declaration. Empty list means clean.
 
     Every error string begins with its rule code so the checker can split the code out.
+    The device must exist on the selected host.
     """
     if not isinstance(decl, dict):
         return ["P4 declaration is not an object"]
@@ -259,7 +298,7 @@ def declaration_errors(decl: object, doc: dict | None = None) -> list[str]:
     for key in REQUIRED_DECLARATION_KEYS:
         if decl.get(key) in (None, ""):
             errors.append(f"P4 declaration is missing {key}")
-    devices = _devices(doc)
+    devices = _devices(doc, host)
     key = decl.get("device_key")
     if key not in (None, "") and key not in devices:
         errors.append(f"P4 device_key {key!r} is not in the manifest")
@@ -299,7 +338,7 @@ def policy_errors(doc: dict | None = None) -> list[str]:
     if not isinstance(allow, dict):
         errors.append("P5 policy allow is not an object")
         return errors
-    devices = _devices()
+    devices = _all_devices()
     for key, classes in allow.items():
         entry = devices.get(key)
         if not isinstance(entry, dict):
