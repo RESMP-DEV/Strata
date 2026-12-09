@@ -477,6 +477,7 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
                           src/kernels/cuda/native_qsa_score.cu
                           src/kernels/cuda/ple.cu
                           src/kernels/cuda/kv_q8.cu
+                          src/kernels/cuda/kv_fp8.cu
                           src/kernels/cuda/kv_stream.cu
                           src/kernels/cuda/kv_q4.cu
                           src/kernels/cuda/fused_gr.cu
@@ -1328,6 +1329,15 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
   target_link_libraries(kv_q8_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
   add_test(NAME kv_q8_parity COMMAND kv_q8_parity)
 
+  # Emulated FP8 KV storage + E4M3fn/E5M2 codecs vs host reference and FP16/FP32 paths (GPU + host, no model).
+  add_executable(kv_fp8_parity src/kernels/kv_fp8_parity.cpp)
+  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
+    target_compile_definitions(kv_fp8_parity PRIVATE STRATA_ENABLE_CUDA=1)
+  endif()
+  target_include_directories(kv_fp8_parity PRIVATE ${_strata_gpu_include_directories})
+  target_link_libraries(kv_fp8_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+  add_test(NAME kv_fp8_parity COMMAND kv_fp8_parity)
+
   # KV streaming (docs/kv-streaming-design.md): streamed vs resident attention, bitwise (GPU, synthetic, no model).
   add_executable(kv_stream_parity src/kernels/kv_stream_parity.cpp)
   target_include_directories(kv_stream_parity PRIVATE ${_strata_gpu_include_directories})
@@ -1497,6 +1507,10 @@ if(STRATA_BUILD_TESTS OR STRATA_BUILD_CONVERSATION_TESTS)
   add_executable(bf16_bits_test src/kernels/bf16_bits_test.cpp)
   target_include_directories(bf16_bits_test PRIVATE include)
   add_test(NAME bf16_bits_test COMMAND bf16_bits_test)
+  # E4M3fn/E5M2 codecs + host FP8 KV quant/dequant + outlier comparison vs INT8 (header-only, CPU)
+  add_executable(kv_fp8_parity_host src/kernels/kv_fp8_parity.cpp)
+  target_include_directories(kv_fp8_parity_host PRIVATE include)
+  add_test(NAME kv_fp8_parity_host COMMAND kv_fp8_parity_host)
   # the batch window's row layout (a slot's group of proposed rows, the layer split's hand-off capacity; header-only, CPU)
   add_executable(batch_rows_test tests/core/batch_rows_test.cpp)
   target_include_directories(batch_rows_test PRIVATE include)
