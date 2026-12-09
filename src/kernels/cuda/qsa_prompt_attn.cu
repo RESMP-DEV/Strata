@@ -8,6 +8,8 @@
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/kernels/kv_q8.hpp"
 #include "strata/kernels/kv_q4.hpp"
+#include "strata/kernels/fp8_bits.hpp"
+#include "strata/kernels/kv_fp8.hpp"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -90,12 +92,16 @@ __device__ __forceinline__ uint32_t pack_h2(float lo_k, float hi_k) {   // eleme
 // KV_MODE 4 (Q4_0 K and V, `--kv q4_0`): mode 1 with a scale per 32 values - each q4_0 block's codes enter as exact
 // int8 (code - 8) and its fp16 scale is applied in FP32, as mode 1's are; the caller rotates q and un-rotates the
 // output (kv_q4.hpp).
+// KV_MODE 5 (FP8 E4M3fn K and V, `--kv fp8`): uint8_t E4M3fn codes + fp16 scale per 64 values, decoded to FP16x2
+// via fp8_bits.hpp (`e4m3x2_to_h2`) for mma16816.
 template <int KV_MODE, bool PF = false>
 struct Smem {
-    using KElem = typename std::conditional<KV_MODE == 0, __half, int8_t>::type;
-    using VElem = typename std::conditional<KV_MODE == 1 || KV_MODE == 4, int8_t, __half>::type;
+    using KElem = typename std::conditional<KV_MODE == 0, __half,
+                  typename std::conditional<KV_MODE == 5, uint8_t, int8_t>::type>::type;
+    using VElem = typename std::conditional<KV_MODE == 5, uint8_t,
+                  typename std::conditional<KV_MODE == 1 || KV_MODE == 4, int8_t, __half>::type>::type;
     static constexpr int KROW = KV_MODE == 0 ? HD + 8 : HD + 16;   // elements; 16-byte aligned rows, banks spread
-    static constexpr int VROW = (KV_MODE == 1 || KV_MODE == 4) ? HD + 16 : HD + 8;
+    static constexpr int VROW = (KV_MODE == 1 || KV_MODE == 4 || KV_MODE == 5) ? HD + 16 : HD + 8;
     static constexpr int NG = KV_MODE == 4 ? HD / QK4_0 : 4;      // scale groups per row (q4_0: 8 of 32, else 4 of 64)
     __half qh[16][QS];
     __half ql[16][QS];
@@ -103,7 +109,7 @@ struct Smem {
     // after the scores (prompt_attn_kernel).  37.9 -> 29.2 KB: two blocks fit an SM's 64 KB on Turing instead of one.
     struct Rows { KElem k[CH][KROW]; VElem v[CH][VROW]; };
     struct SharedRows { union { KElem k[CH][KROW]; VElem v[CH][VROW]; }; };
-    typename std::conditional<KV_MODE == 1 && PF, SharedRows, Rows>::type kv;
+    typename std::conditional<(KV_MODE == 1 || KV_MODE == 5) && PF, SharedRows, Rows>::type kv;
     float ks[CH][NG];
     float vs[CH][NG];
     float s[16][CH + 1];
@@ -159,7 +165,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
     // int8 K/V: the next chunk's rows are loaded into registers while this chunk computes (Turing has no cp.async, and
     // at 1 block per SM the gather's latency was the kernel's largest stall), then stored to shared memory exactly as
     // the gather below stores them: the same bytes in the same places, the same arithmetic after.
-    constexpr bool PREFETCH = KV_MODE == 1 && PF;
+    constexpr bool PREFETCH = (KV_MODE == 1 || KV_MODE == 5) && PF;
     constexpr int KP = HD / 16;                               // 16-byte pieces per int8 row
     constexpr int PPT = PREFETCH ? CH * KP / THREADS : 1;     // pieces per thread
     static_assert(!PREFETCH || (CH * KP) % THREADS == 0 && CH * 4 == THREADS, "prefetch layout");
@@ -177,8 +183,13 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
             for (int j = 0; j < PPT; ++j) {
                 const int i = t + j * THREADS, c = i / KP, pc = i % KP;
                 const long long r = row_of(c0, c);
-                pk[j] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.k_q + r * HD) + pc) : make_uint4(0, 0, 0, 0);
-                pv[j] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.v_q + r * HD) + pc) : make_uint4(0, 0, 0, 0);
+                if constexpr (KV_MODE == 5) {
+                    pk[j] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.k_fp8 + r * HD) + pc) : make_uint4(0, 0, 0, 0);
+                    pv[j] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.v_fp8 + r * HD) + pc) : make_uint4(0, 0, 0, 0);
+                } else {
+                    pk[j] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.k_q + r * HD) + pc) : make_uint4(0, 0, 0, 0);
+                    pv[j] = r >= 0 ? __ldg(reinterpret_cast<const uint4*>(p.v_q + r * HD) + pc) : make_uint4(0, 0, 0, 0);
+                }
             }
             const int c = t / 4, g = t % 4;
             const long long r = row_of(c0, c);
@@ -254,6 +265,8 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                 if (r >= 0) {
                     if constexpr (KV_MODE == 0)
                         kx = __ldg(reinterpret_cast<const uint4*>(p.k_pool + r * HD) + pc);
+                    else if constexpr (KV_MODE == 5)
+                        kx = __ldg(reinterpret_cast<const uint4*>(p.k_fp8 + r * HD) + pc);
                     else   // modes 1 and 3: the K side is INT8
                         kx = __ldg(reinterpret_cast<const uint4*>(p.k_q + r * HD) + pc);
                 }
@@ -287,6 +300,8 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                     if (r >= 0) {
                         if constexpr (KV_MODE == 1)
                             vx = __ldg(reinterpret_cast<const uint4*>(p.v_q + r * HD) + pc);
+                        else if constexpr (KV_MODE == 5)
+                            vx = __ldg(reinterpret_cast<const uint4*>(p.v_fp8 + r * HD) + pc);
                         else
                             vx = __ldg(reinterpret_cast<const uint4*>(p.v_pool + r * HD) + pc);
                     }
@@ -298,7 +313,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                 const long long r = S.row[c];
                 float a = 0.0f, b = 0.0f;
                 if (r >= 0) {
-                    if constexpr (KV_MODE == 1) {
+                    if constexpr (KV_MODE == 1 || KV_MODE == 5) {
                         a = __half2float(__ushort_as_half(p.k_scale[r * (HD / KV_Q8_GROUP) + g]));
                         b = __half2float(__ushort_as_half(p.v_scale[r * (HD / KV_Q8_GROUP) + g]));
                     } else if constexpr (KV_MODE == 3) {   // K as int8, V dequantized to fp16 (scale 1)
@@ -335,7 +350,10 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                     al[1] = *reinterpret_cast<const uint32_t*>(&S.ql[gid + 8][k0 + 2 * tig]);
                     al[2] = *reinterpret_cast<const uint32_t*>(&S.ql[gid][k0 + 2 * tig + 8]);
                     al[3] = *reinterpret_cast<const uint32_t*>(&S.ql[gid + 8][k0 + 2 * tig + 8]);
-                    if constexpr (KV_MODE != 0) {   // modes 1 and 3: the K side is INT8 codes
+                    if constexpr (KV_MODE == 5) {
+                        b[0] = e4m3x2_to_h2(*reinterpret_cast<const uint16_t*>(&S.kv.k[cb + gid][k0 + 2 * tig]));
+                        b[1] = e4m3x2_to_h2(*reinterpret_cast<const uint16_t*>(&S.kv.k[cb + gid][k0 + 2 * tig + 8]));
+                    } else if constexpr (KV_MODE != 0) {   // modes 1, 3 and 4: the K side is INT8 codes
                         b[0] = i8x2_to_h2(*reinterpret_cast<const uint16_t*>(&S.kv.k[cb + gid][k0 + 2 * tig]));
                         b[1] = i8x2_to_h2(*reinterpret_cast<const uint16_t*>(&S.kv.k[cb + gid][k0 + 2 * tig + 8]));
                     } else {
@@ -444,7 +462,12 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_kernel(const float* __res
                     const int j = gi * JPG + jj;
                     const int d = warp * 64 + j * 8 + gid;
                     uint32_t b[2];
-                    if constexpr (KV_MODE == 1 || KV_MODE == 4) {
+                    if constexpr (KV_MODE == 5) {
+                        const uint32_t x0 = (uint8_t) S.kv.v[cA][d] | ((uint32_t) (uint8_t) S.kv.v[cA + 1][d] << 8);
+                        const uint32_t x1 = (uint8_t) S.kv.v[cB][d] | ((uint32_t) (uint8_t) S.kv.v[cB + 1][d] << 8);
+                        b[0] = e4m3x2_to_h2(x0);
+                        b[1] = e4m3x2_to_h2(x1);
+                    } else if constexpr (KV_MODE == 1 || KV_MODE == 4) {
                         const uint32_t x0 = (uint8_t) S.kv.v[cA][d] | ((uint32_t) (uint8_t) S.kv.v[cA + 1][d] << 8);
                         const uint32_t x1 = (uint8_t) S.kv.v[cB][d] | ((uint32_t) (uint8_t) S.kv.v[cB + 1][d] << 8);
                         b[0] = i8x2_to_h2(x0);
@@ -538,6 +561,7 @@ __device__ __forceinline__ void cp_async_wait1() {
 #endif
 }
 
+template <bool FP8 = false>
 __global__ void __launch_bounds__(THREADS) prompt_attn_i8_kernel(const float* __restrict__ q, QsaAttnPools p,
                                                                  const int32_t* __restrict__ ids,
                                                                  const int32_t* __restrict__ steps, int n_kv_heads,
@@ -613,6 +637,8 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_i8_kernel(const float* __
         }
     };
 #endif
+    const uint8_t* ksrc = FP8 ? p.k_fp8 : reinterpret_cast<const uint8_t*>(p.k_q);
+    const uint8_t* vsrc = FP8 ? p.v_fp8 : reinterpret_cast<const uint8_t*>(p.v_q);
     auto issue = [&](long long r, int st, float& ksr, float& vsr) {
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
@@ -621,12 +647,12 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_i8_kernel(const float* __
             const bool ok = rr >= 0;
             const size_t off = ok ? (size_t) rr * HD + dim0 + pc * 16 : 0;
 #if STRATA_PA_SM80
-            cp_async16(&S.kv[st][warp][0][0][0] + swz(cell, pc * 16), p.k_q + off, ok);
-            cp_async16(&S.kv[st][warp][1][0][0] + swz(cell, pc * 16), p.v_q + off, ok);
+            cp_async16(&S.kv[st][warp][0][0][0] + swz(cell, pc * 16), ksrc + off, ok);
+            cp_async16(&S.kv[st][warp][1][0][0] + swz(cell, pc * 16), vsrc + off, ok);
 #else
             (void) st;
-            rk[j] = ok ? __ldg(reinterpret_cast<const uint4*>(p.k_q + off)) : make_uint4(0, 0, 0, 0);
-            rv[j] = ok ? __ldg(reinterpret_cast<const uint4*>(p.v_q + off)) : make_uint4(0, 0, 0, 0);
+            rk[j] = ok ? __ldg(reinterpret_cast<const uint4*>(ksrc + off)) : make_uint4(0, 0, 0, 0);
+            rv[j] = ok ? __ldg(reinterpret_cast<const uint4*>(vsrc + off)) : make_uint4(0, 0, 0, 0);
 #endif
         }
         ksr = r >= 0 ? __half2float(__ushort_as_half(__ldg(p.k_scale + r * (HD / KV_Q8_GROUP) + warp))) : 0.0f;
@@ -670,8 +696,10 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_i8_kernel(const float* __
 #pragma unroll
             for (int kk = 0; kk < 4; ++kk) {
                 uint32_t b[2];
-                b[0] = i8x2_to_h2(*reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig)));
-                b[1] = i8x2_to_h2(*reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig + 8)));
+                const uint16_t k0w = *reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig));
+                const uint16_t k1w = *reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig + 8));
+                b[0] = FP8 ? e4m3x2_to_h2(k0w) : i8x2_to_h2(k0w);
+                b[1] = FP8 ? e4m3x2_to_h2(k1w) : i8x2_to_h2(k1w);
                 mma16816(tg, qh[kk], b);
                 mma16816(tg, ql[kk], b);
             }
@@ -762,8 +790,8 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_i8_kernel(const float* __
                     const uint32_t x0 = (uint8_t) V[swz(cA, d)] | ((uint32_t) (uint8_t) V[swz(cA + 1, d)] << 8);
                     const uint32_t x1 = (uint8_t) V[swz(cB, d)] | ((uint32_t) (uint8_t) V[swz(cB + 1, d)] << 8);
                     uint32_t b[2];
-                    b[0] = i8x2_to_h2(x0);
-                    b[1] = i8x2_to_h2(x1);
+                    b[0] = FP8 ? e4m3x2_to_h2(x0) : i8x2_to_h2(x0);
+                    b[1] = FP8 ? e4m3x2_to_h2(x1) : i8x2_to_h2(x1);
                     mma16816(tmp[j], ah, b);
                     mma16816(tmp[j], al, b);
                 }
@@ -799,6 +827,7 @@ __global__ void __launch_bounds__(THREADS) prompt_attn_i8_kernel(const float* __
 }
 
 #undef PA2_PART
+template <bool FP8 = false>
 __global__ void __launch_bounds__(THREADS) decode_attn_i8_split_kernel(const float* __restrict__ q, QsaAttnPools p,
                                                                  const int32_t* __restrict__ ids,
                                                                  const int32_t* __restrict__ steps, int n_kv_heads,
@@ -863,6 +892,8 @@ __global__ void __launch_bounds__(THREADS) decode_attn_i8_split_kernel(const flo
         const long long page = (long long) __ldg(p.page_table + cell / page_size);
         return (page * n_kv_heads + kvh) * page_size + (cell % page_size);
     };
+    const uint8_t* ksrc = FP8 ? p.k_fp8 : reinterpret_cast<const uint8_t*>(p.k_q);
+    const uint8_t* vsrc = FP8 ? p.v_fp8 : reinterpret_cast<const uint8_t*>(p.v_q);
     auto issue = [&](long long r, int st, float& ksr, float& vsr) {
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
@@ -870,8 +901,8 @@ __global__ void __launch_bounds__(THREADS) decode_attn_i8_split_kernel(const flo
             const long long rr = __shfl_sync(0xffffffffu, r, cell);
             const bool ok = rr >= 0;
             const size_t off = ok ? (size_t) rr * HD + dim0 + pc * 16 : 0;
-            cp_async16(&S.kv[st][warp][0][0][0] + swz(cell, pc * 16), p.k_q + off, ok);
-            cp_async16(&S.kv[st][warp][1][0][0] + swz(cell, pc * 16), p.v_q + off, ok);
+            cp_async16(&S.kv[st][warp][0][0][0] + swz(cell, pc * 16), ksrc + off, ok);
+            cp_async16(&S.kv[st][warp][1][0][0] + swz(cell, pc * 16), vsrc + off, ok);
         }
         ksr = r >= 0 ? __half2float(__ushort_as_half(__ldg(p.k_scale + r * (HD / KV_Q8_GROUP) + warp))) : 0.0f;
         vsr = r >= 0 ? __half2float(__ushort_as_half(__ldg(p.v_scale + r * (HD / KV_Q8_GROUP) + warp))) : 0.0f;
@@ -907,8 +938,10 @@ __global__ void __launch_bounds__(THREADS) decode_attn_i8_split_kernel(const flo
 #pragma unroll
             for (int kk = 0; kk < 4; ++kk) {
                 uint32_t b[2];
-                b[0] = i8x2_to_h2(*reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig)));
-                b[1] = i8x2_to_h2(*reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig + 8)));
+                const uint16_t k0w = *reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig));
+                const uint16_t k1w = *reinterpret_cast<const uint16_t*>(K + swz(cell, kk * 16 + 2 * tig + 8));
+                b[0] = FP8 ? e4m3x2_to_h2(k0w) : i8x2_to_h2(k0w);
+                b[1] = FP8 ? e4m3x2_to_h2(k1w) : i8x2_to_h2(k1w);
                 mma16816(tg, qh[kk], b);
                 mma16816(tg, ql[kk], b);
             }
@@ -990,8 +1023,8 @@ __global__ void __launch_bounds__(THREADS) decode_attn_i8_split_kernel(const flo
                     const uint32_t x0 = (uint8_t) V[swz(cA, d)] | ((uint32_t) (uint8_t) V[swz(cA + 1, d)] << 8);
                     const uint32_t x1 = (uint8_t) V[swz(cB, d)] | ((uint32_t) (uint8_t) V[swz(cB + 1, d)] << 8);
                     uint32_t b[2];
-                    b[0] = i8x2_to_h2(x0);
-                    b[1] = i8x2_to_h2(x1);
+                    b[0] = FP8 ? e4m3x2_to_h2(x0) : i8x2_to_h2(x0);
+                    b[1] = FP8 ? e4m3x2_to_h2(x1) : i8x2_to_h2(x1);
                     mma16816(tmp[j], ah, b);
                     mma16816(tmp[j], al, b);
                 }
@@ -1044,6 +1077,7 @@ __global__ void __launch_bounds__(HD) decode_attn_merge_kernel(const float* __re
 
 
 
+template <bool FP8 = false>
 bool launch_i8(const float* q, const QsaAttnPools& pools, const int32_t* ids, const int32_t* steps, int64_t cap,
                const QsaShapes& s, float* attn, int64_t n_q, cudaStream_t st) {
     static bool attr[64] = {};   // the shared-memory opt-in is per device (a layer split runs this on several)
@@ -1058,7 +1092,7 @@ bool launch_i8(const float* q, const QsaAttnPools& pools, const int32_t* ids, co
     }
     const int bytes = (int) (t75[dev] == 1 ? sizeof(Smem2T) : sizeof(Smem2));
     if (!attr[dev]) {
-        if (cudaFuncSetAttribute(prompt_attn_i8_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes) !=
+        if (cudaFuncSetAttribute(prompt_attn_i8_kernel<FP8>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes) !=
             cudaSuccess) {
             cudaGetLastError();
             return false;
@@ -1068,7 +1102,7 @@ bool launch_i8(const float* q, const QsaAttnPools& pools, const int32_t* ids, co
     const float scale_log2 = 1.4426950408889634f / sqrtf((float) HD);
     for (int64_t q0 = 0; q0 < n_q; q0 += 65535) {
         const int64_t nb = n_q - q0 < 65535 ? n_q - q0 : 65535;
-        prompt_attn_i8_kernel<<<dim3((unsigned) nb, (unsigned) s.n_head_kv), THREADS, bytes, st>>>(
+        prompt_attn_i8_kernel<FP8><<<dim3((unsigned) nb, (unsigned) s.n_head_kv), THREADS, bytes, st>>>(
             q + q0 * s.n_head * HD, pools, ids + q0 * cap, steps + q0 * kStepCount, (int) s.n_head_kv,
             (int) s.page_size, scale_log2, attn + q0 * s.n_head * HD, (int) cap);
     }
@@ -2244,9 +2278,10 @@ bool qsa_decode_attn_split(const float* q, const QsaAttnPools& pools, const int3
     return false;
 #else
     if (n_q <= 0) return true;
+    const bool is_fp8 = pools.k_fp8 != nullptr;
     if (s.head_dim != HD || s.n_head != (int64_t) G * s.n_head_kv || cap <= 0 || !ids || !steps || !pools.page_table ||
-        pools.k_q == nullptr || pools.v_q == nullptr || pools.k_scale == nullptr || pools.v_scale == nullptr ||
-        pools.k_q4 != nullptr || pools.v_q4 != nullptr)
+        pools.k_q4 != nullptr || pools.v_q4 != nullptr || pools.k_scale == nullptr || pools.v_scale == nullptr ||
+        (is_fp8 ? (pools.v_fp8 == nullptr) : (pools.k_q == nullptr || pools.v_q == nullptr)))
         return false;
     static int cc[64] = {}, sms[64] = {};
     int dev = 0;
@@ -2259,15 +2294,7 @@ bool qsa_decode_attn_split(const float* q, const QsaAttnPools& pools, const int3
         cc[dev] = 10 * major + minor;
     }
     if (cc[dev] < 80) return false;
-    static bool attr[64] = {};
     const int bytes = (int) sizeof(Smem2);
-    if (!attr[dev]) {
-        if (cudaFuncSetAttribute(decode_attn_i8_split_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes) != cudaSuccess) {
-            cudaGetLastError();
-            return false;
-        }
-        attr[dev] = true;
-    }
     // splits: up to 20, about two blocks per SM in one wave, never more than the capacity's chunks (the scratch)
     const int64_t chunks_cap = (cap + CH2 - 1) / CH2;
     int64_t nsp = (2 * (int64_t) sms[dev] + n_q * s.n_head_kv - 1) / (n_q * s.n_head_kv);
@@ -2275,8 +2302,29 @@ bool qsa_decode_attn_split(const float* q, const QsaAttnPools& pools, const int3
     if ((uint64_t) (n_q * nsp * s.n_head * (HD + 2)) > scratch_floats) return false;   // the caller's scratch
     const float scale_log2 = 1.4426950408889634f / sqrtf((float) HD);
     cudaStream_t st = (cudaStream_t) stream;
-    decode_attn_i8_split_kernel<<<dim3((unsigned) n_q, (unsigned) s.n_head_kv, (unsigned) nsp), THREADS, bytes, st>>>(
-        q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale_log2, scratch, (int) cap);
+    if (is_fp8) {
+        static bool attr_fp8[64] = {};
+        if (!attr_fp8[dev]) {
+            if (cudaFuncSetAttribute(decode_attn_i8_split_kernel<true>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes) != cudaSuccess) {
+                cudaGetLastError();
+                return false;
+            }
+            attr_fp8[dev] = true;
+        }
+        decode_attn_i8_split_kernel<true><<<dim3((unsigned) n_q, (unsigned) s.n_head_kv, (unsigned) nsp), THREADS, bytes, st>>>(
+            q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale_log2, scratch, (int) cap);
+    } else {
+        static bool attr_i8[64] = {};
+        if (!attr_i8[dev]) {
+            if (cudaFuncSetAttribute(decode_attn_i8_split_kernel<false>, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes) != cudaSuccess) {
+                cudaGetLastError();
+                return false;
+            }
+            attr_i8[dev] = true;
+        }
+        decode_attn_i8_split_kernel<false><<<dim3((unsigned) n_q, (unsigned) s.n_head_kv, (unsigned) nsp), THREADS, bytes, st>>>(
+            q, pools, ids, steps, (int) s.n_head_kv, (int) s.page_size, scale_log2, scratch, (int) cap);
+    }
     decode_attn_merge_kernel<<<dim3((unsigned) n_q, (unsigned) s.n_head), HD, 0, st>>>(scratch, (int) s.n_head, (int) nsp, attn);
     const cudaError_t e = cudaGetLastError();
     if (e != cudaSuccess) {
@@ -2348,6 +2396,17 @@ bool qsa_prompt_attn_batch(const float* q, const QsaAttnPools& pools, const int3
         }();
         if (q4_off || volta || (turing && !q4_tc) || pools.v_q4 == nullptr) return false;
         return launch<4>(q, pools, ids, steps, cap, s, attn, n_q, st);
+    }
+    if (pools.k_fp8 != nullptr) {   // FP8 E4M3fn K and V (--kv fp8): software decode to FP16x2
+        if (!pools.v_fp8 || !pools.k_scale || !pools.v_scale || volta) return false;
+        static const bool v1 = std::getenv("STRATA_PROMPT_ATTN_V1") != nullptr;
+        static const bool v2t = [] { const char* e = std::getenv("STRATA_PA_V2T"); return e != nullptr && e[0] == '1'; }();
+        if (v1 || (turing && !v2t)) {
+            static const int pf_env = [] { const char* e = std::getenv("STRATA_PA_V1_PREFETCH"); return e ? (std::atoi(e) != 0 ? 1 : 0) : -1; }();
+            if (pf_env == 1 || (pf_env < 0 && t75 && strata::sm75_series())) return launch<5, true>(q, pools, ids, steps, cap, s, attn, n_q, st);
+            return launch<5>(q, pools, ids, steps, cap, s, attn, n_q, st);
+        }
+        return launch_i8<true>(q, pools, ids, steps, cap, s, attn, n_q, st);
     }
     if (pools.k_q != nullptr && pools.v_q4 != nullptr) {   // hybrid K8V4: int8 K + dequantized-q4 V
         if (!pools.k_scale) return false;

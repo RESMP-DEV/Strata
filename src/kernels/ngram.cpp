@@ -5,6 +5,7 @@
 #include "strata/artifact/gguf_reader.hpp"
 #include "strata/artifact/dequant.hpp"
 #include "strata/kernels/f16_bits.hpp"
+#include "strata/kernels/fp8_bits.hpp"
 #include "strata/ngram/ple_reader.hpp"
 #include "strata/platform/memory.hpp"
 
@@ -134,12 +135,8 @@ struct Fp8Table {
     float v[256];
     Fp8Table() {
         for (int x = 0; x < 256; ++x) {
-            const int s = x >> 7, e = (x >> 3) & 15, m = x & 7;
-            float f;
-            if (e == 15 && m == 7) f = 0.0f;                     // NaN in e4m3fn; never in a real table, read as 0
-            else if (e == 0) f = std::ldexp((float) m / 8.0f, -6);
-            else f = std::ldexp(1.0f + (float) m / 8.0f, e - 7);
-            v[x] = s ? -f : f;
+            // NaN in e4m3fn (0x7F/0xFF); never in a real table, read as signed 0 for bitwise PLE parity.
+            v[x] = (x & 0x7Fu) == 0x7Fu ? ((x & 0x80u) ? -0.0f : 0.0f) : e4m3_to_f32((uint8_t) x);
         }
     }
 };
