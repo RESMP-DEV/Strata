@@ -4628,3 +4628,65 @@ needed only because the lanes restrict `allowed_hosts`.
   }
 }
 ```
+
+## 2026-12-09 — The serve suite is in the quality gate, and keepawake was level-triggered
+
+Two gaps closed, and the second turned out to be a production bug rather than a test problem.
+
+**The serve suite now runs in `just quality`.** It never had: the dispatcher's own scope said "it does not
+start the server", and every check under `scripts/` asserted repo structure or storage placement. The
+suite also could not have run if it had been wired in, because `jinja2` and `regex` are declared in
+`requirements.txt` and `setup.py` installs them into `.venv`, and this checkout had no `.venv`. That is
+how 350 serve tests sat erroring on import without anyone noticing.
+
+`serve-tests` is now the 26th check. It runs `.venv/bin/python -m unittest discover -s serve -p
+'test_*.py' -t .`, and a missing `.venv` is a **failed check with a command to fix it**, never a silent
+pass. A `just serve-tests` target exposes it directly. The dispatcher also prints `FAIL <check>: <detail>`
+for any non-zero check now, because the `run_logged` checks only landed in the receipt and a failure
+there was invisible on the console.
+
+**The keepawake failure was a production bug.** `KeepAwake._loop` was level-triggered: it waited on
+`(self._count > 0) == held` and then read `self._count > 0`. A request that starts and ends inside the
+daemon thread's scheduling latency moves the count `0 -> 1 -> 0` without the thread ever seeing it, so
+the hold call never happened and the machine was never held awake for that request. The test asserts
+exactly that the hold was set, so it failed 9 times in 12 cold runs. On Windows with `prevent_sleep`
+this is a request the machine can sleep through.
+
+The fix queues edges instead of polling a level. `__init__` gains `self._pending`, `_loop` waits until
+there is something pending and then drains the queue in order applying each transition, `acquire`
+appends `True` when the count reaches 1, and `release` appends `False` when it reaches 0. The exit
+`ES_CONTINUOUS` is applied through the same `_apply` helper, which swallows errors as before.
+
+**Measured:** 12 of 12 module runs clean against an 8-of-12-failing cold baseline, and the full suite
+goes from 848 tests with 1 failure to 848 tests with 0.
+
+**Non-claims.** The fix is verified on macOS and Linux; `prevent_sleep` only takes effect on Windows, so
+the production path is fixed by construction and by the shared `_loop` logic, not by a Windows run. The
+suite takes about 300 s, so `just quality` now costs about 5 minutes where it cost 25 seconds; that is
+the price of the gate actually running. `.venv` is gitignored and is not reproduced by a fresh checkout
+without the two commands the failure message names.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium the lanes serve from while the gate runs against them"
+  }
+}
+```

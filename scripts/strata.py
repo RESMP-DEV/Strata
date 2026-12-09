@@ -150,6 +150,47 @@ def quality() -> int:
                     "script-tests",
                     [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-v"],
                 ),
+                # The serve suite needs the repo's own .venv: jinja2 and regex are in
+                # requirements.txt and setup.py installs them there, but a bare interpreter
+                # lacks them, which is how 350 serve tests sat erroring on import unnoticed.
+                # A missing venv is a failed check, never a silent pass.
+                (
+                    run_logged(
+                        "serve-tests",
+                        [
+                            str(ROOT / ".venv" / "bin" / "python"),
+                            "-m",
+                            "unittest",
+                            "discover",
+                            "-s",
+                            "serve",
+                            "-p",
+                            "test_*.py",
+                            "-t",
+                            ".",
+                        ],
+                    )
+                    if (ROOT / ".venv" / "bin" / "python").exists()
+                    else {
+                        "check": "serve-tests",
+                        "command": [
+                            ".venv/bin/python",
+                            "-m",
+                            "unittest",
+                            "discover",
+                            "-s",
+                            "serve",
+                        ],
+                        "exit": 1,
+                        "elapsed_seconds": 0.0,
+                        "log": None,
+                        "detail": (
+                            "no .venv: run `uv venv --python 3.12 .venv` then "
+                            "`uv pip install --python .venv/bin/python "
+                            "-r requirements.txt`"
+                        ),
+                    }
+                ),
                 run_logged(
                     "selected-setup-tests",
                     [sys.executable, "scripts/check_setup.py"],
@@ -347,6 +388,12 @@ def quality() -> int:
                 run_logged("git-whitespace", ["git", "diff", "--check"]),
             ]
         )
+        # The structure checks print as they go; the run_logged ones only land in the receipt, so a
+        # failure there would otherwise be silent on the console.
+        for entry in checks:
+            if entry["exit"] != 0:
+                detail = entry.get("detail") or f"see {entry.get('log')}"
+                print(f"FAIL {entry['check']}: {detail}")
         passed = structural_passed and all(entry["exit"] == 0 for entry in checks)
         write_receipt(passed=passed, checks=checks, state=state)
         return 0 if passed else 1
