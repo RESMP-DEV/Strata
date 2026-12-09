@@ -1,0 +1,102 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Test both B550 RTX 3090 Ti cards directly and verify whether any BIOS option can speed up PCIEX16_2",
+  "recorded_at": "2026-12-09T09:30:00Z",
+  "scope": "Standalone CUDA bandwidth, VRAM, memory, and cuBLAS parity probes on b550-zt, cold and uncached Strata comparisons with the same engine binary, and ASUS BIOS 3636 documentation audit. Both live lanes were temporarily stopped and restored clean.",
+  "source_revision": "2a1f47cac9371c3b60c7b94bda6ca2dbd12e0b2c",
+  "standalone_cuda_probes": {
+    "pcie_bandwidth_probe": {
+      "tool": "tools/pcie_bandwidth_probe.cu",
+      "compile": "/usr/bin/nvcc -O2 -std=c++17 -arch=sm_86 -ccbin /usr/bin/g++-13 tools/pcie_bandwidth_probe.cu -o build/pcie_bandwidth_probe",
+      "gpu0": {
+        "pci": "0000:04:00.0",
+        "h2d_best_GBps": 2.869,
+        "h2d_median_GBps": 2.862,
+        "d2h_best_GBps": 3.27,
+        "d2h_median_GBps": 3.269,
+        "small_64k_us": 30.7
+      },
+      "gpu1": {
+        "pci": "0000:08:00.0",
+        "h2d_best_GBps": 26.245,
+        "h2d_median_GBps": 26.209,
+        "d2h_best_GBps": 26.394,
+        "d2h_median_GBps": 26.393,
+        "small_64k_us": 7.4
+      },
+      "ratios": {
+        "h2d_best": 9.149,
+        "h2d_median": 9.157,
+        "d2h_best": 8.072
+      }
+    },
+    "vram_triad_and_cublas_parity": {
+      "gpu0": {
+        "sm_count": 84,
+        "mem_clock_khz": 10501000,
+        "vram_triad_best_GBps": 886.3,
+        "vram_triad_median_GBps": 883.7,
+        "mem_256mib_match": true,
+        "cublas_sgemm_2048_3runs": "b161b8471666a325 (all 3 identical)"
+      },
+      "gpu1": {
+        "sm_count": 84,
+        "mem_clock_khz": 10501000,
+        "vram_triad_best_GBps": 886.1,
+        "vram_triad_median_GBps": 884.6,
+        "mem_256mib_match": true,
+        "cublas_sgemm_2048_3runs": "b161b8471666a325 (all 3 identical)"
+      }
+    }
+  },
+  "strata_cold_and_uncached": {
+    "engine_binary": "/home/kearm/strata-build-lockup/build/strata",
+    "startup_cache_prefill_11_54_GiB": {
+      "gpu0": "4.3 s (2861 MB/s)",
+      "gpu1": "0.5 s (24419 MB/s)"
+    },
+    "cold_499_tokens": {
+      "gpu0_ttft_ms": 1887.98,
+      "gpu1_ttft_ms": 661.1,
+      "ratio": 2.86,
+      "gpu0_decode_ms_tok": 11.0,
+      "gpu1_decode_ms_tok": 9.4
+    },
+    "cold_14467_tokens": {
+      "gpu0_ttft_ms": 9200.84,
+      "gpu1_ttft_ms": 2963.23,
+      "ratio": 3.11,
+      "gpu0_decode_ms_tok": 10.94,
+      "gpu1_decode_ms_tok": 9.81
+    },
+    "warm_uncached_nonce_499_tokens": {
+      "gpu0_ttft_ms_med": 1177.6,
+      "gpu1_ttft_ms_med": 441.1,
+      "ratio": 2.67,
+      "gpu0_decode_ms_tok_med": 9.064,
+      "gpu1_decode_ms_tok_med": 8.574
+    },
+    "vram_reserve_960_check": "adding --vram-reserve-mib 960 eliminated the <512 MiB free driver-paging warning on GPU0 (0 warnings vs 1 at 896); decode 9.24 ms/tok on 1 rep",
+    "determinism_explanation": "Two fresh starts on GPU0 gave identical output sha256 prefixes across warmup+2 reps (31c35aaae700, 6ce70cfe4e76, 5d53fc7036e0). GPU1 diverged across starts because live PCIe share jitter adjusted pcie_frac (0.55->0.30->0.25 vs 0.55->0.30), shifting CPU vs GPU expert rounding."
+  },
+  "bios_3636_verdict": {
+    "result": "No firmware or configuration option can raise PCIEX16_2 above PCIe 3.0 x4.",
+    "details": "E16863 p. 29 + BIOS 3636 capsule expose SB Link Mode and PCIEX16_2 Mode capped at Gen3, PCIEX16_2 4X-1X Switch (x1 vs x4), PCIEX16_1 Bandwidth (CPU slot only), and Resize BAR (MMIO only). Target Link Speed is hidden. With PCIEX1_1..3 empty, PCIEX16_2 already has all 4 wired lanes.",
+    "sources": [
+      "https://dlcdnets.asus.com/pub/ASUS/mb/SocketAM4/TUF_GAMING_B550-PLUS_WIFI_II/E22526_TUF_GAMING_B550-PLUS_WI-FI_II_V2_WEB.pdf",
+      "https://dlcdnets.asus.com/pub/ASUS/misc/Manual/PRIME_TUF_GAMING_B550_Series_BIOS_EM_WEB_EN.pdf",
+      "https://dlcdnets.asus.com/pub/ASUS/mb/BIOS/TUF-GAMING-B550-PLUS-WIFI-II-ASUS-3636.zip",
+      "https://www.amd.com/en/products/processors/chipsets/am4.html"
+    ]
+  },
+  "restored_live_lanes": {
+    "lane_A_18081": "active, verified after restart: 1885.55 ms TTFT (cold first req), 10.982 ms/tok decode, ok=true",
+    "lane_B_18082": "active, verified after restart: 676.34 ms TTFT (cold first req), 9.373 ms/tok decode, ok=true",
+    "warm_timer": "strata-qwen4-warm.timer active"
+  },
+  "non_claims": [
+    "No hardware was swapped or modified; all PCIe slots remain populated as before.",
+    "The vram_bw and card_health probes were temporary /tmp programs run directly on B550, not committed to tools/ (only tools/pcie_bandwidth_probe.cu is tracked).",
+    "BIOS 3636 claims come from the vendor manual and capsule inspection by a read-only worker, not from rebooting B550 into setup."
+  ]
+}

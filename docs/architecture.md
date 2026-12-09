@@ -4819,3 +4819,46 @@ the lane count is board wiring and switch-port capability, so a retrain or an AS
 The only fix is physical, moving GPU0 into `PCIEX16_1`, which means swapping cards, because this board
 has exactly one Gen4 x16 slot. Neither M.2 interferes: `M.2_1` (CPU) does not share with `PCIEX16_1`,
 and `M.2_2` (the Optane) shares only with the disabled SATA6G_56.
+
+## 2026-12-09 — Tested both B550 3090 Ti cards directly and checked the BIOS: silicon matches, only PCIe differs, and no firmware setting can raise it
+
+Before any hardware exchange (all PCIe slots on the board are filled: CPU x16 holds GPU1, chipset
+x4 holds GPU0, the x1 slots are physically too small and electrically x1), we tested both cards
+directly with standalone CUDA programs and audited the ASUS TUF GAMING B550-PLUS WIFI II firmware.
+
+**Independent hardware tests (not Strata).** Both cards are identical in compute, VRAM speed, and
+memory integrity; only the PCIe bus differs, measured with `tools/pcie_bandwidth_probe.cu` and two
+standalone CUDA kernels compiled on B550 (`nvcc` 12.4, `sm_86`, `g++-13`):
+
+| Metric | GPU0 (`04:00.0`, chipset `PCIEX16_2`) | GPU1 (`08:00.0`, CPU `PCIEX16_1`) | Ratio / diff |
+| --- | --- | --- | --- |
+| Pinned H2D (256 MiB, best / median) | 2.869 / 2.862 GB/s | 26.245 / 26.209 GB/s | 9.15x H2D |
+| Pinned D2H (256 MiB, best / median) | 3.270 / 3.269 GB/s | 26.394 / 26.393 GB/s | 8.07x D2H |
+| Small H2D latency (64 KiB, avg) | 30.7 us | 7.4 us | 4.15x |
+| Device VRAM triad (256M floats, best / med) | 886.3 / 883.7 GB/s | 886.1 / 884.6 GB/s | <0.1% |
+| cuBLAS 2048x2048 SGEMM (3 runs) + 256 MiB mem | `b161b8471666a325` x3, match=1 | `b161b8471666a325` x3, match=1 | bit-identical |
+
+**Effect on Strata (same engine binary, cold and uncached).** A warm cached prefix hides the link
+gap; cold and uncached requests expose it cleanly:
+
+- Engine startup expert-cache prefill (6300 slots, 11.54 GiB): **4.3 s (2,861 MB/s) on GPU0 vs 0.5 s (24,419 MB/s) on GPU1**.
+- Cold start, 499 prompt tokens (1st request, cold expert cache): TTFT **1,888 ms on GPU0 vs 661 ms on GPU1 (2.86x)**, decode 11.00 vs 9.40 ms/token.
+- Cold start, 14,467 prompt tokens: TTFT **9,201 ms on GPU0 vs 2,963 ms on GPU1 (3.11x)**, decode 10.94 vs 9.81 ms/token.
+- Warm expert cache, uncached prefix (`tools/b550_hillclimb.py --nonce`): TTFT **1,178 ms on GPU0 vs 441 ms on GPU1 (2.67x)**, decode 9.06 vs 8.57 ms/token.
+
+**Why greedy outputs differed across cards and across restarts on GPU1.** Two fresh engine restarts on
+GPU0 produced bit-identical greedy outputs across every rep (`31c35aaae700`, `6ce70cfe4e76`,
+`5d53fc7036e0`). Two fresh restarts on GPU1 diverged because Strata's live `PCIe share` tuner adapts
+`pcie_frac` from `0.55 -> 0.30 -> 0.25` mid-request on CPU timing jitter (`61 us` vs `52 us`),
+whereas GPU0 starts at `pcie_frac 0.08` and keeps a static split; shifting missed experts between CPU
+and GPU changes floating-point rounding and flips near-tie greedy tokens. The cuBLAS and VRAM checks
+prove GPU1 itself is deterministic. A bonus test (`--vram-reserve-mib 960` vs `896` on GPU0) removed
+the `< 512 MiB free` driver-paging warning (0 vs 1 warnings).
+
+**BIOS 3636 audit.** Reading ASUS manual E22526, BIOS manual E16863, and the BIOS 3636 capsule shows no
+firmware option can raise `PCIEX16_2` above Gen3 x4: `SB Link Mode` and `PCIEX16_2 Mode` select only
+Gen1-Gen3, `PCIEX16_2 4X-1X Switch` chooses only x1 vs x4, `PCIEX16_1 Bandwidth` bifurcates only the
+CPU slot, `Above 4G` / `Resize BAR` only affect MMIO decoding, and `PCI Express Settings` ("Target
+Link Speed") is hidden in BIOS 3636. On AM4 B550, the 4 CPU-to-chipset uplink lanes are dedicated
+Gen3 x4 by silicon and board wiring. With `PCIEX1_1..3` empty, `PCIEX16_2` already receives all
+four wired lanes (`M.2_2` shares only with disabled `SATA6G_56`).
