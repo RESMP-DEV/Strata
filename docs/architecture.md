@@ -4931,3 +4931,47 @@ cards, put the head and the expert cache on the fast-link card, keep the slow ca
 route helper streaming or P2P across the tiers. The remaining lever is the one the layer-split search already
 flags: it called K=20 against K=13 a NEAR TIE at 18.6 ms per decode window, so the split point is worth a
 measured sweep rather than the prediction.
+
+## 2026-12-09 — Expert residency versus layer split, measured: on this fabric the split wins by 15 percent and residency trails a single GPU
+
+The question was whether a KTransformers-style per-expert residency with load balancing beats layer split for this
+workload. It does not on this host, and the reason is arithmetic rather than taste.
+
+**The measurement.** Same binary, same model, same nonce-unique prompts, 3 reps after 1 warm-up, both live lanes
+stopped so each arm had both cards:
+
+| Shape | Short prompt TTFT | Decode | Engine tok/s | 14.5k prompt TTFT | Engine tok/s |
+| --- | --- | --- | --- | --- | --- |
+| Peer residency, fast card primary | 532.3 ms | 8.99 ms/token | 110.8 | 2,829 ms | 107.7 |
+| Peer residency, slow card primary | 2,527.7 ms | 8.98 ms/token | 110.9 | 9,239 ms | 108.3 |
+| Layer split | 404.0 ms | **7.62 ms/token** | **130.7** | 2,176 ms | **126.8** |
+| Single GPU (controls) | 421.8 / 1,078.9 ms | 8.51 / 8.86 ms/token | 117.0 / 112.5 | — | — |
+
+Residency reached 100% expert residency across both cards, 6,321 slots (11.54 GiB) on the primary and 3,919 (7.22 GiB)
+on the peer, with a 100.0% decode hit rate. It still lost to layer split on both decode and TTFT, and it lost to a
+single GPU as well (110.8 against 117.0 engine tok/s).
+
+**Why, in bytes per token.** Layer split pays one activation hand-off per decode window: 8 rows x 10,244 floats x 4 B
+= 327,808 B per window, or **40 KiB per token**, and no expert bytes at all, because each stage's experts sit in that
+stage's VRAM. Per-expert residency pays per layer, per token: the activation block plus the peer's result rows twice
+(peer to host, host to primary) because P2P moves nothing here. At the default `STRATA_PEER_HOT` share of 0.45 that is
+**2.58 MiB per token, 66x the split's traffic**, and on a 2.9 GB/s staged link it consumes roughly 4.2 ms of every
+window. The arithmetic and the measurement agree: residency costs about 1.4 ms per token more than the split, which
+is the 15% decode gap.
+
+**Where the user's instinct is right.** Load balancing is the dominant lever, just not the per-expert kind here.
+Putting the primary on the slow card cost **4.7x TTFT** (532 against 2,528 ms) with identical decode, so the
+placement rule "fast link owns the primary role" is worth more than any residency policy. And on a single card the
+hot-expert ranking is what lets 11.54 GiB of cache cover the working set at a 99.7% hit rate; that is the load
+balancing that actually pays on this machine. Residency would also win if the fabric were fast, because the per-token
+peer round trip is cheap over NVLink or a real x16/x16 pair; the binding constraint on B550 is the 2.6-2.9 GB/s
+host-staged tier boundary, not the idea.
+
+**Why residency currently has more issues, not fewer.** The helper-cache path rejects this model outright:
+`src/core/remote_experts.cpp:261` refuses `k != 10` and `src/core/remote_expert_opt.cu:14` hardcodes `K = 10`, so
+`--expert-cache-device1/2/3` and `--remote-expert-opt` are Flash-Next only. The peer tier does accept K=8, but it has
+no placement policy (`PeerExperts::open` takes none, `src/core/peer_experts.cpp:140-231`), its adaptive swaps only take
+victims from its own residency (`src/core/peer_experts.cpp:370`), and the HIP build still gates on `peer_device >= 1`
+while CUDA uses `peer_device != primary_device`. Making residency the default path needs runtime-K generalization, a
+placement argument, a measured primary-to-peer rebalance, and a per-token reduce on the peer tier; even then the
+per-token reduce is 655,360 B per token, still 16x the split.
