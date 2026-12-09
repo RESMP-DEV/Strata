@@ -7147,7 +7147,7 @@ int main(int argc, char** argv) {
     int64_t native_dump_rows = 0;
     std::vector<float> native_dump_row;
     if (!o.dump_native_logits.empty()) {
-        if (native_dump_guard::collides(o.dump_native_logits, o.dump_native_residual)) {
+        if (strata::program::native_dump_guard::collides(o.dump_native_logits, o.dump_native_residual)) {
             std::fprintf(stderr, "strata generate: native logits, windows, and residual paths overlap\n");
             return 2;
         }
@@ -16362,7 +16362,8 @@ int main(int argc, char** argv) {
             while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
             if (native_dump != nullptr) {
                 const int64_t remaining = max_new - (int64_t) produced.size();
-                const int accepted_rows = native_dump_guard::accepted_rows(outv, a + 1, o.stop_eos, o.eos_ids);
+                const int accepted_rows =
+                    strata::program::native_dump_guard::accepted_rows(outv, a + 1, o.stop_eos, o.eos_ids);
                 const int emit_rows =
                     (int) std::max<int64_t>(0, std::min<int64_t>(accepted_rows, remaining));
                 for (int t = 0; t < emit_rows; ++t) {
