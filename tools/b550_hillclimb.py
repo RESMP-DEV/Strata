@@ -41,6 +41,7 @@ Exit codes: 0 every rep passed, 1 a rep failed, 2 a usage or key-file error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import socket
@@ -49,6 +50,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -128,6 +130,47 @@ def read_api_key(path: str) -> tuple[str, str]:
 def sha_prefix(text: str) -> str:
     """A short, stable digest of a text, so two runs can be compared without the text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:KEY_SHA_PREFIX_LEN]
+
+
+def parse_prompt_repeats(raw: str) -> list[int]:
+    """Parse a comma-separated list of positive prompt repeat counts."""
+    parts = [part.strip() for part in raw.split(",")]
+    if not parts or any(not part for part in parts):
+        raise ValueError(f"invalid --prompt-repeats list: {raw!r}")
+    repeats: list[int] = []
+    for part in parts:
+        try:
+            val = int(part)
+        except ValueError as exc:
+            raise ValueError(f"invalid integer in --prompt-repeats: {part!r}") from exc
+        if val < 1:
+            raise ValueError(f"--prompt-repeats values must be at least 1 (got {val})")
+        repeats.append(val)
+    return repeats
+
+
+def load_compare_sweeps(path: str) -> tuple[str | None, dict[int, dict[str, Any]]]:
+    """Load a companion JSON report for cold-vs-warm sweep comparison."""
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"cannot read --compare-json {path}: {exc}") from exc
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"--compare-json {path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"--compare-json {path} does not hold a JSON object")
+    nonce = data.get("nonce")
+    by_repeat: dict[int, dict[str, Any]] = {}
+    sweeps = data.get("sweeps")
+    if isinstance(sweeps, list) and sweeps:
+        for entry in sweeps:
+            if isinstance(entry, dict) and isinstance(entry.get("prompt_repeat"), int):
+                by_repeat[entry["prompt_repeat"]] = entry
+    elif isinstance(data.get("prompt_repeat"), int):
+        by_repeat[data["prompt_repeat"]] = data
+    return nonce if isinstance(nonce, str) else None, by_repeat
 
 
 def _extract_prompt(body: dict[str, Any]) -> str | None:
@@ -458,25 +501,14 @@ def build_report(
     concurrency: int,
     nonce: str | None = None,
     capture_output: str | None = None,
+    prompt_repeats: list[int] | None = None,
+    sweeps: list[dict[str, Any]] | None = None,
+    two_tier: dict[str, Any] | None = None,
+    ports: list[int] | None = None,
+    endpoints: list[str] | None = None,
 ) -> dict[str, Any]:
     """The one JSON object the harness writes: what was asked, what came back, what it means."""
-    failures = []
-    for phase, rounds in (("warmup", warmups), ("measured", reps)):
-        for round_index, rep in enumerate(rounds):
-            for request_index, record in enumerate(rep["requests"]):
-                if record["ok"]:
-                    continue
-                failures.append(
-                    {
-                        "phase": phase,
-                        "rep": round_index,
-                        "request": request_index,
-                        "error_kind": record["error_kind"],
-                        "http_status": record["http_status"],
-                        "error": record["error"],
-                        "error_body": record["error_body"],
-                    }
-                )
+    failures = _collect_failures(warmups, reps)
     served = sorted(
         {
             record["served_model"]
@@ -485,7 +517,7 @@ def build_report(
             if record.get("served_model")
         }
     )
-    return {
+    report: dict[str, Any] = {
         "schema": SCHEMA,
         "label": label,
         "host": HOST,
@@ -513,6 +545,128 @@ def build_report(
         "reps": reps,
         "summary": summarize(reps),
     }
+    if sweeps is not None:
+        report["prompt_repeats"] = prompt_repeats
+        report["sweeps"] = sweeps
+    if two_tier is not None:
+        if ports is not None:
+            report["ports"] = ports
+        if endpoints is not None:
+            report["endpoints"] = endpoints
+        report["two_tier"] = two_tier
+    return report
+
+
+def _collect_failures(
+    warmups: list[dict[str, Any]], reps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Collect all failed request entries across warmup and measured rounds."""
+    failures: list[dict[str, Any]] = []
+    for phase, rounds in (("warmup", warmups), ("measured", reps)):
+        for round_index, rep in enumerate(rounds):
+            for request_index, record in enumerate(rep["requests"]):
+                if record["ok"]:
+                    continue
+                entry: dict[str, Any] = {
+                    "phase": phase,
+                    "rep": round_index,
+                    "request": request_index,
+                    "error_kind": record["error_kind"],
+                    "http_status": record["http_status"],
+                    "error": record["error"],
+                    "error_body": record["error_body"],
+                }
+                if "prompt_repeat" in rep:
+                    entry["prompt_repeat"] = rep["prompt_repeat"]
+                if "tier" in rep:
+                    entry["tier"] = rep["tier"]
+                failures.append(entry)
+    return failures
+
+
+def _ok_ttft_values(rounds: list[dict[str, Any]]) -> list[float]:
+    """Return valid numeric TTFT values from successful requests in `rounds`."""
+    values: list[float] = []
+    for rep in rounds:
+        for req in rep["requests"]:
+            val = req.get("ttft_ms")
+            if req.get("ok") and isinstance(val, (int, float)) and not isinstance(val, bool):
+                values.append(float(val))
+    return values
+
+
+def _round_ttft_ms(rep: dict[str, Any]) -> float | None:
+    """Median valid TTFT across successful requests in a single round."""
+    vals = _ok_ttft_values([rep])
+    if not vals:
+        return None
+    return round(statistics.median(vals), 4)
+
+
+def _compute_cold_warm(
+    *,
+    warmups: list[dict[str, Any]],
+    reps: list[dict[str, Any]],
+    summary: dict[str, Any],
+    nonce: str | None,
+    paired_warm_summary: dict[str, Any] | None = None,
+    compare_entry: dict[str, Any] | None = None,
+    compare_nonce: str | None = None,
+) -> dict[str, Any]:
+    """Compute cold-minus-warm TTFT delta for a sweep point."""
+    measured_med = summary["ttft_ms"]["median"]
+    warmup0_ttft = _round_ttft_ms(warmups[0]) if warmups else None
+    warmup_minus_measured = (
+        round(warmup0_ttft - measured_med, 3)
+        if warmup0_ttft is not None and measured_med is not None
+        else None
+    )
+    cold_ttft: float | None = None
+    warm_ttft: float | None = None
+    delta: float | None = None
+    source: str | None = None
+
+    if paired_warm_summary is not None:
+        warm_ttft = paired_warm_summary["ttft_ms"]["median"]
+        cold_ttft = measured_med
+        source = "nonce_paired_vs_cached"
+        if cold_ttft is not None and warm_ttft is not None:
+            delta = round(cold_ttft - warm_ttft, 3)
+    elif compare_entry is not None:
+        other_med = (compare_entry.get("summary") or {}).get("ttft_ms", {}).get("median")
+        if nonce is not None and compare_nonce is None:
+            cold_ttft, warm_ttft, source = measured_med, other_med, "nonce_vs_compare_json"
+        elif nonce is None and compare_nonce is not None:
+            cold_ttft, warm_ttft, source = other_med, measured_med, "compare_json_nonce_vs_cached"
+        else:
+            cold_ttft, warm_ttft, source = measured_med, other_med, "run_vs_compare_json"
+        if cold_ttft is not None and warm_ttft is not None:
+            delta = round(cold_ttft - warm_ttft, 3)
+    elif nonce is None:
+        if warmups:
+            cold_ttft, warm_ttft = warmup0_ttft, measured_med
+            delta = warmup_minus_measured
+            source = "warmup_vs_measured" if delta is not None else None
+        elif len(reps) >= 2:
+            cold_ttft = _round_ttft_ms(reps[0])
+            rest_vals = _ok_ttft_values(reps[1:])
+            warm_ttft = round(statistics.median(rest_vals), 4) if rest_vals else None
+            if cold_ttft is not None and warm_ttft is not None:
+                delta = round(cold_ttft - warm_ttft, 3)
+                source = "rep0_vs_rest"
+        elif reps:
+            cold_ttft = _round_ttft_ms(reps[0])
+    else:
+        cold_ttft = measured_med
+        source = "nonce_uncached_only"
+
+    return {
+        "cold_ttft_ms": cold_ttft,
+        "warm_ttft_ms": warm_ttft,
+        "cold_minus_warm_ttft_ms": delta,
+        "cold_warm_source": source,
+        "warmup_minus_measured_ttft_ms": warmup_minus_measured,
+    }
 
 
 def build_capture_report(
@@ -525,6 +679,8 @@ def build_capture_report(
     reps: list[dict[str, Any]],
     warmup_texts: list[list[str]],
     rep_texts: list[list[str]],
+    prompt_repeats: list[int] | None = None,
+    two_tier_capture: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Deterministic JSON artifact of streamed outputs, for byte-for-byte lane comparison."""
 
@@ -550,9 +706,13 @@ def build_capture_report(
         if len(req_entries) == 1:
             entry["output_sha256_prefix"] = req_entries[0]["output_sha256_prefix"]
             entry["text"] = req_entries[0]["text"]
+        if "prompt_repeat" in rep:
+            entry["prompt_repeat"] = rep["prompt_repeat"]
+        if "tier" in rep:
+            entry["tier"] = rep["tier"]
         return entry
 
-    return {
+    capture: dict[str, Any] = {
         "schema": CAPTURE_SCHEMA,
         "nonce": nonce,
         "model": MODEL,
@@ -564,6 +724,11 @@ def build_capture_report(
         "warmup": [round_entry(warmups[i], warmup_texts[i]) for i in range(len(warmups))],
         "reps": [round_entry(reps[i], rep_texts[i]) for i in range(len(reps))],
     }
+    if prompt_repeats is not None:
+        capture["prompt_repeats"] = prompt_repeats
+    if two_tier_capture is not None:
+        capture["two_tier"] = two_tier_capture
+    return capture
 
 
 def _fmt(value: Any, digits: int = 2) -> str:
@@ -652,6 +817,473 @@ def print_summary(stream: Any, report: dict[str, Any]) -> None:
     )
 
 
+def print_sweep_summary(stream: Any, sweeps: list[dict[str, Any]]) -> None:
+    """Print one summary line per prompt-repeat sweep entry."""
+    for entry in sweeps:
+        summary = entry["summary"]
+        ttft = summary["ttft_ms"]["median"]
+        tok_s = summary["tok_s_total"]["median"]
+        delta = entry.get("cold_minus_warm_ttft_ms")
+        print(
+            f"sweep repeat={entry['prompt_repeat']} | chars {entry['prompt_chars']}"
+            f" | ttft_med {_fmt(ttft)} ms | cold_warm_delta {_fmt(delta)} ms"
+            f" | tok_s_med {_fmt(tok_s, 1)} | ok {entry['ok']}",
+            file=stream,
+        )
+
+
+def print_two_tier_summary(stream: Any, two_tier: dict[str, Any]) -> None:
+    """Print a compact summary of the concurrent two-tier run."""
+    t1 = two_tier["tier1"]
+    t2 = two_tier["tier2"]
+    tp = two_tier["throughput_tok_s"]
+    imb = two_tier["imbalance"]
+    print(
+        f"two_tier | wall {_fmt(two_tier['concurrent_wall_ms'])} ms"
+        f" | tier1 port {t1['port']} tok/s {_fmt(tp['tier1_effective'], 1)}"
+        f" ttft_p50 {_fmt(t1['ttft_p50_ms'])} ttft_max {_fmt(t1['ttft_max_ms'])}"
+        f" | tier2 port {t2['port']} tok/s {_fmt(tp['tier2_effective'], 1)}"
+        f" ttft_p50 {_fmt(t2['ttft_p50_ms'])} ttft_max {_fmt(t2['ttft_max_ms'])}"
+        f" | combined {_fmt(tp['combined_effective'], 1)} tok/s"
+        f" | tput_ratio {_fmt(imb['throughput_ratio_tier1_over_tier2'], 3)}"
+        f" | skew {_fmt(imb['throughput_skew_index'], 3)}",
+        file=stream,
+    )
+
+
+def _safe_ratio(num: float | None, den: float | None) -> float | None:
+    """Return rounded num / den, or None when inputs are missing or non-positive."""
+    if num is None or den is None or den <= 0:
+        return None
+    return round(num / den, 4)
+
+
+def _asym_ratio(first: float | None, second: float | None) -> float | None:
+    """Return rounded max(first, second) / min(first, second), or None."""
+    if first is None or second is None or min(first, second) <= 0:
+        return None
+    return round(max(first, second) / min(first, second), 4)
+
+
+def _build_round_bodies(
+    prompt_repeat: int,
+    max_tokens: int,
+    concurrency: int,
+    nonce: str | None,
+    phase: str,
+    rep_index: int,
+) -> list[dict[str, Any]]:
+    """Construct request bodies for one round at `prompt_repeat`."""
+    if nonce is None:
+        base_body = build_body(build_prompt(prompt_repeat), max_tokens)
+        return [base_body] * concurrency
+    if concurrency == 1:
+        round_prompt = build_prompt(prompt_repeat, nonce, phase=phase, rep_index=rep_index)
+        return [build_body(round_prompt, max_tokens)]
+    return [
+        build_body(
+            build_prompt(
+                prompt_repeat,
+                nonce,
+                phase=phase,
+                rep_index=rep_index,
+                request_index=req_index,
+            ),
+            max_tokens,
+        )
+        for req_index in range(concurrency)
+    ]
+
+
+def _run_repeat_once(
+    *,
+    url: str,
+    key: str,
+    prompt_repeat: int,
+    max_tokens: int,
+    concurrency: int,
+    warmup_rounds: int,
+    measured_rounds: int,
+    timeout: float,
+    nonce: str | None,
+    human: Any,
+    print_lock: threading.Lock | None = None,
+    tag: str | None = None,
+    tag_prompt_repeat: bool = False,
+    barrier: threading.Barrier | None = None,
+) -> dict[str, Any]:
+    """Execute warmup + measured rounds for a single prompt_repeat on one lane."""
+    warmups: list[dict[str, Any]] = []
+    warmup_texts: list[list[str]] = []
+    phase_prefix = f"{tag} " if tag else ""
+
+    def emit_rep(phase_label: str, rep_obj: dict[str, Any]) -> None:
+        if print_lock is None:
+            print_rep(human, phase_label, rep_obj)
+        else:
+            with print_lock:
+                print_rep(human, phase_label, rep_obj)
+
+    for index in range(max(0, warmup_rounds)):
+        texts: list[str] = []
+        bodies = _build_round_bodies(
+            prompt_repeat, max_tokens, concurrency, nonce, "warmup", index
+        )
+        rep = run_round(
+            url, key, bodies[0], concurrency, timeout, bodies=bodies, texts_out=texts
+        )
+        rep["index"] = index
+        if tag_prompt_repeat:
+            rep["prompt_repeat"] = prompt_repeat
+        if tag is not None:
+            rep["tier"] = tag
+        warmups.append(rep)
+        warmup_texts.append(texts)
+        emit_rep(f"{phase_prefix}warmup", rep)
+
+    if barrier is not None:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+
+    measured_started = time.perf_counter()
+    reps: list[dict[str, Any]] = []
+    rep_texts: list[list[str]] = []
+    for index in range(measured_rounds):
+        texts = []
+        bodies = _build_round_bodies(
+            prompt_repeat, max_tokens, concurrency, nonce, "measured", index
+        )
+        rep = run_round(
+            url, key, bodies[0], concurrency, timeout, bodies=bodies, texts_out=texts
+        )
+        rep["index"] = index
+        if tag_prompt_repeat:
+            rep["prompt_repeat"] = prompt_repeat
+        if tag is not None:
+            rep["tier"] = tag
+        reps.append(rep)
+        rep_texts.append(texts)
+        emit_rep(f"{phase_prefix}measured", rep)
+    measured_ended = time.perf_counter()
+
+    return {
+        "warmups": warmups,
+        "reps": reps,
+        "warmup_texts": warmup_texts,
+        "rep_texts": rep_texts,
+        "measured_started": measured_started,
+        "measured_ended": measured_ended,
+    }
+
+
+def _run_lane_sweeps(
+    *,
+    url: str,
+    key: str,
+    repeat_list: list[int],
+    max_tokens: int,
+    concurrency: int,
+    warmup_rounds: int,
+    measured_rounds: int,
+    timeout: float,
+    nonce: str | None,
+    pair_cold_warm: bool,
+    compare_nonce: str | None,
+    compare_sweeps: dict[int, dict[str, Any]],
+    human: Any,
+    print_lock: threading.Lock | None = None,
+    tag: str | None = None,
+    tag_prompt_repeat: bool = False,
+    barrier: threading.Barrier | None = None,
+) -> dict[str, Any]:
+    """Run one or more prompt_repeats on a lane, returning sweeps and flattened rounds."""
+    all_warmups: list[dict[str, Any]] = []
+    all_reps: list[dict[str, Any]] = []
+    all_warmup_texts: list[list[str]] = []
+    all_rep_texts: list[list[str]] = []
+    sweeps: list[dict[str, Any]] = []
+    measured_started: float | None = None
+    measured_ended: float | None = None
+
+    for idx, repeat in enumerate(repeat_list):
+        base_prompt = build_prompt(repeat)
+        sweep_barrier = barrier if idx == 0 else None
+        if pair_cold_warm:
+            warm_run = _run_repeat_once(
+                url=url,
+                key=key,
+                prompt_repeat=repeat,
+                max_tokens=max_tokens,
+                concurrency=concurrency,
+                warmup_rounds=max(1, warmup_rounds),
+                measured_rounds=measured_rounds,
+                timeout=timeout,
+                nonce=None,
+                human=human,
+                print_lock=print_lock,
+                tag=f"{tag}-warm" if tag else "warm",
+                tag_prompt_repeat=tag_prompt_repeat,
+                barrier=sweep_barrier,
+            )
+            cold_nonce = nonce if nonce is not None else "pair-cold"
+            cold_run = _run_repeat_once(
+                url=url,
+                key=key,
+                prompt_repeat=repeat,
+                max_tokens=max_tokens,
+                concurrency=concurrency,
+                warmup_rounds=warmup_rounds,
+                measured_rounds=measured_rounds,
+                timeout=timeout,
+                nonce=cold_nonce,
+                human=human,
+                print_lock=print_lock,
+                tag=f"{tag}-cold" if tag else "cold",
+                tag_prompt_repeat=tag_prompt_repeat,
+                barrier=None,
+            )
+            if measured_started is None:
+                measured_started = warm_run["measured_started"]
+            measured_ended = cold_run["measured_ended"]
+            warm_summary = summarize(warm_run["reps"])
+            cold_summary = summarize(cold_run["reps"])
+            warm_failures = _collect_failures(warm_run["warmups"], warm_run["reps"])
+            cold_failures = _collect_failures(cold_run["warmups"], cold_run["reps"])
+            sweep_failures = warm_failures + cold_failures
+            cold_warm = _compute_cold_warm(
+                warmups=cold_run["warmups"],
+                reps=cold_run["reps"],
+                summary=cold_summary,
+                nonce=cold_nonce,
+                paired_warm_summary=warm_summary,
+            )
+            all_warmups.extend(cold_run["warmups"])
+            all_reps.extend(cold_run["reps"])
+            all_warmup_texts.extend(cold_run["warmup_texts"])
+            all_rep_texts.extend(cold_run["rep_texts"])
+            sweeps.append(
+                {
+                    "prompt_repeat": repeat,
+                    "prompt_chars": len(base_prompt),
+                    "prompt_sha256_prefix": sha_prefix(base_prompt),
+                    "ok": not sweep_failures,
+                    "error_count": len(sweep_failures),
+                    "failures": sweep_failures,
+                    "warmup": cold_run["warmups"],
+                    "reps": cold_run["reps"],
+                    "summary": cold_summary,
+                    "warm_warmup": warm_run["warmups"],
+                    "warm_reps": warm_run["reps"],
+                    "warm_summary": warm_summary,
+                    **cold_warm,
+                }
+            )
+        else:
+            run = _run_repeat_once(
+                url=url,
+                key=key,
+                prompt_repeat=repeat,
+                max_tokens=max_tokens,
+                concurrency=concurrency,
+                warmup_rounds=warmup_rounds,
+                measured_rounds=measured_rounds,
+                timeout=timeout,
+                nonce=nonce,
+                human=human,
+                print_lock=print_lock,
+                tag=f"{tag} r={repeat}" if tag and tag_prompt_repeat else tag,
+                tag_prompt_repeat=tag_prompt_repeat,
+                barrier=sweep_barrier,
+            )
+            if measured_started is None:
+                measured_started = run["measured_started"]
+            measured_ended = run["measured_ended"]
+            sweep_summary = summarize(run["reps"])
+            sweep_failures = _collect_failures(run["warmups"], run["reps"])
+            cold_warm = _compute_cold_warm(
+                warmups=run["warmups"],
+                reps=run["reps"],
+                summary=sweep_summary,
+                nonce=nonce,
+                compare_entry=compare_sweeps.get(repeat),
+                compare_nonce=compare_nonce,
+            )
+            all_warmups.extend(run["warmups"])
+            all_reps.extend(run["reps"])
+            all_warmup_texts.extend(run["warmup_texts"])
+            all_rep_texts.extend(run["rep_texts"])
+            sweeps.append(
+                {
+                    "prompt_repeat": repeat,
+                    "prompt_chars": len(base_prompt),
+                    "prompt_sha256_prefix": sha_prefix(base_prompt),
+                    "ok": not sweep_failures,
+                    "error_count": len(sweep_failures),
+                    "failures": sweep_failures,
+                    "warmup": run["warmups"],
+                    "reps": run["reps"],
+                    "summary": sweep_summary,
+                    **cold_warm,
+                }
+            )
+
+    return {
+        "warmups": all_warmups,
+        "reps": all_reps,
+        "warmup_texts": all_warmup_texts,
+        "rep_texts": all_rep_texts,
+        "sweeps": sweeps,
+        "measured_started": measured_started or 0.0,
+        "measured_ended": measured_ended or 0.0,
+    }
+
+
+def build_two_tier_section(
+    *,
+    tier1_port: int,
+    tier1_url: str,
+    tier1_key_prefix: str,
+    tier1_repeats: list[int],
+    tier1_result: dict[str, Any],
+    tier2_port: int,
+    tier2_url: str,
+    tier2_key_prefix: str,
+    tier2_repeats: list[int],
+    tier2_result: dict[str, Any],
+    concurrent_wall_ms: float,
+) -> dict[str, Any]:
+    """Build the `two_tier` report section from concurrent Tier 1 and Tier 2 results."""
+
+    def lane_block(
+        *,
+        role: str,
+        port: int,
+        url: str,
+        key_prefix: str,
+        repeat_list: list[int],
+        res: dict[str, Any],
+    ) -> dict[str, Any]:
+        reps = res["reps"]
+        warmups = res["warmups"]
+        summary = summarize(reps)
+        failures = _collect_failures(warmups, reps)
+        ttfts = _ok_ttft_values(reps)
+        ttft_p50 = round(statistics.median(ttfts), 4) if ttfts else None
+        ttft_max = round(max(ttfts), 4) if ttfts else None
+        wall_ms = round((res["measured_ended"] - res["measured_started"]) * 1000.0, 3)
+        total_tokens = sum(rep["total_completion_tokens"] for rep in reps)
+        any_ok = any(rep["ok"] for rep in reps)
+        eff_tok_s = (
+            round(total_tokens / (wall_ms / 1000.0), 3)
+            if wall_ms > 0 and total_tokens > 0 and any_ok
+            else None
+        )
+        base_prompt = build_prompt(repeat_list[0])
+        block: dict[str, Any] = {
+            "role": role,
+            "port": port,
+            "endpoint": url,
+            "api_key_sha256_prefix": key_prefix,
+            "prompt_repeat": repeat_list[0],
+            "prompt_chars": len(base_prompt),
+            "prompt_sha256_prefix": sha_prefix(base_prompt),
+            "ok": not failures,
+            "error_count": len(failures),
+            "failures": failures,
+            "lane_wall_ms": wall_ms,
+            "total_completion_tokens": total_tokens,
+            "effective_tok_s": eff_tok_s,
+            "ttft_p50_ms": ttft_p50,
+            "ttft_max_ms": ttft_max,
+            "tok_s_total_median": summary["tok_s_total"]["median"],
+            "tok_s_decode_median": summary["tok_s_decode"]["median"],
+            "aggregate_tok_s_median": summary["aggregate_tok_s"]["median"],
+            "warmup": warmups,
+            "reps": reps,
+            "summary": summary,
+        }
+        if len(repeat_list) > 1:
+            block["prompt_repeats"] = repeat_list
+            block["sweeps"] = res["sweeps"]
+        return block
+
+    t1 = lane_block(
+        role="fast_link_prefill",
+        port=tier1_port,
+        url=tier1_url,
+        key_prefix=tier1_key_prefix,
+        repeat_list=tier1_repeats,
+        res=tier1_result,
+    )
+    t2 = lane_block(
+        role="slow_link_decode",
+        port=tier2_port,
+        url=tier2_url,
+        key_prefix=tier2_key_prefix,
+        repeat_list=tier2_repeats,
+        res=tier2_result,
+    )
+    all_ttfts = _ok_ttft_values(tier1_result["reps"] + tier2_result["reps"])
+    t1_tokens = t1["total_completion_tokens"]
+    t2_tokens = t2["total_completion_tokens"]
+    total_tokens = t1_tokens + t2_tokens
+    combined_eff = (
+        round(total_tokens / (concurrent_wall_ms / 1000.0), 3)
+        if concurrent_wall_ms > 0 and total_tokens > 0 and (t1["ok"] or t2["ok"])
+        else None
+    )
+    t1_eff = t1["effective_tok_s"]
+    t2_eff = t2["effective_tok_s"]
+    skew_idx = (
+        round(abs(t1_eff - t2_eff) / max(t1_eff, t2_eff), 4)
+        if t1_eff is not None and t2_eff is not None and max(t1_eff, t2_eff) > 0
+        else None
+    )
+    return {
+        "mode": "dual_lane_concurrent",
+        "concurrent_wall_ms": round(concurrent_wall_ms, 3),
+        "tier1": t1,
+        "tier2": t2,
+        "ttft_p50_ms": {
+            "tier1": t1["ttft_p50_ms"],
+            "tier2": t2["ttft_p50_ms"],
+            "combined": round(statistics.median(all_ttfts), 4) if all_ttfts else None,
+        },
+        "ttft_max_ms": {
+            "tier1": t1["ttft_max_ms"],
+            "tier2": t2["ttft_max_ms"],
+            "combined": round(max(all_ttfts), 4) if all_ttfts else None,
+        },
+        "throughput_tok_s": {
+            "tier1_effective": t1_eff,
+            "tier2_effective": t2_eff,
+            "tier1_median": t1["tok_s_total_median"],
+            "tier2_median": t2["tok_s_total_median"],
+            "tier1_decode_median": t1["tok_s_decode_median"],
+            "tier2_decode_median": t2["tok_s_decode_median"],
+            "combined_effective": combined_eff,
+            "combined_completion_tokens": total_tokens,
+        },
+        "imbalance": {
+            "throughput_ratio_tier1_over_tier2": _safe_ratio(t1_eff, t2_eff),
+            "throughput_ratio_max_over_min": _asym_ratio(t1_eff, t2_eff),
+            "median_tok_s_ratio_tier1_over_tier2": _safe_ratio(
+                t1["tok_s_total_median"], t2["tok_s_total_median"]
+            ),
+            "decode_tok_s_ratio_tier1_over_tier2": _safe_ratio(
+                t1["tok_s_decode_median"], t2["tok_s_decode_median"]
+            ),
+            "ttft_p50_ratio_tier2_over_tier1": _safe_ratio(t2["ttft_p50_ms"], t1["ttft_p50_ms"]),
+            "ttft_max_ratio_tier2_over_tier1": _safe_ratio(t2["ttft_max_ms"], t1["ttft_max_ms"]),
+            "wall_ms_ratio": _asym_ratio(t1["lane_wall_ms"], t2["lane_wall_ms"]),
+            "wall_skew_ms": round(abs(t1["lane_wall_ms"] - t2["lane_wall_ms"]), 3),
+            "token_share_tier1": round(t1_tokens / total_tokens, 4) if total_tokens > 0 else None,
+            "token_share_tier2": round(t2_tokens / total_tokens, 4) if total_tokens > 0 else None,
+            "throughput_skew_index": skew_idx,
+        },
+    }
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """The command line of the sweep."""
     parser = argparse.ArgumentParser(
@@ -668,6 +1300,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--key-file",
         help="the lane's JSON server config; its \"api_key\" is the key the harness sends",
     )
+    parser.add_argument(
+        "--tier1-port",
+        type=int,
+        help="Tier 1 fast-link / prefill lane port on 127.0.0.1 for concurrent dual-lane mode",
+    )
+    parser.add_argument(
+        "--tier1-key-file",
+        help="Tier 1 lane JSON server config containing \"api_key\"",
+    )
+    parser.add_argument(
+        "--tier2-port",
+        type=int,
+        help="Tier 2 slow-link / decode lane port on 127.0.0.1 for concurrent dual-lane mode",
+    )
+    parser.add_argument(
+        "--tier2-key-file",
+        help="Tier 2 lane JSON server config containing \"api_key\"",
+    )
     parser.add_argument("--reps", type=int, default=3, help="the measured rounds (default 3)")
     parser.add_argument("--max-tokens", type=int, default=256, help="completion cap (default 256)")
     parser.add_argument(
@@ -675,6 +1325,35 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=12,
         help="how often the control context sentence is repeated (default 12, 500 prompt tokens)",
+    )
+    parser.add_argument(
+        "--prompt-repeats",
+        metavar="LIST",
+        default=None,
+        help="comma-separated prompt repeat counts to sweep in one run (e.g. 12,100,400)",
+    )
+    parser.add_argument(
+        "--tier1-prompt-repeat",
+        type=int,
+        default=None,
+        help="prompt repeat count for Tier 1 in dual-lane mode (defaults to --prompt-repeat)",
+    )
+    parser.add_argument(
+        "--tier2-prompt-repeat",
+        type=int,
+        default=None,
+        help="prompt repeat count for Tier 2 in dual-lane mode (defaults to --prompt-repeat)",
+    )
+    parser.add_argument(
+        "--pair-cold-warm",
+        action="store_true",
+        help="run both cached (warm) and --nonce uncached (cold) arms for cold-minus-warm TTFT",
+    )
+    parser.add_argument(
+        "--compare-json",
+        metavar="PATH",
+        default=None,
+        help="companion JSON report to compute cold-minus-warm TTFT delta across --prompt-repeats",
     )
     parser.add_argument("--label", default="", help="the name of this point in the sweep")
     parser.add_argument(
@@ -721,9 +1400,37 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.selftest:
         return selftest()
-    if args.port is None or not args.key_file:
-        print("error: --port and --key-file are required (or run --selftest)", file=sys.stderr)
-        return 2
+    two_tier_vals = (
+        args.tier1_port,
+        args.tier1_key_file,
+        args.tier2_port,
+        args.tier2_key_file,
+    )
+    is_two_tier = any(val is not None for val in two_tier_vals)
+    if is_two_tier:
+        if not all(val is not None for val in two_tier_vals):
+            print(
+                "error: --tier1-port, --tier1-key-file, --tier2-port, and --tier2-key-file "
+                "are all required in two-tier mode",
+                file=sys.stderr,
+            )
+            return 2
+        if args.port is not None or args.key_file is not None:
+            print(
+                "error: cannot combine --port/--key-file with --tier1-*/--tier2-*",
+                file=sys.stderr,
+            )
+            return 2
+    else:
+        if args.tier1_prompt_repeat is not None or args.tier2_prompt_repeat is not None:
+            print(
+                "error: --tier1-prompt-repeat/--tier2-prompt-repeat require two-tier mode",
+                file=sys.stderr,
+            )
+            return 2
+        if args.port is None or not args.key_file:
+            print("error: --port and --key-file are required (or run --selftest)", file=sys.stderr)
+            return 2
     if args.reps < 1:
         print("error: --reps must be at least 1", file=sys.stderr)
         return 2
@@ -736,89 +1443,252 @@ def main(argv: list[str] | None = None) -> int:
     if args.prompt_repeat < 1:
         print("error: --prompt-repeat must be at least 1", file=sys.stderr)
         return 2
+    if args.tier1_prompt_repeat is not None and args.tier1_prompt_repeat < 1:
+        print("error: --tier1-prompt-repeat must be at least 1", file=sys.stderr)
+        return 2
+    if args.tier2_prompt_repeat is not None and args.tier2_prompt_repeat < 1:
+        print("error: --tier2-prompt-repeat must be at least 1", file=sys.stderr)
+        return 2
+    prompt_repeats_list: list[int] | None = None
+    if args.prompt_repeats is not None:
+        try:
+            prompt_repeats_list = parse_prompt_repeats(args.prompt_repeats)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    compare_nonce: str | None = None
+    compare_sweeps: dict[int, dict[str, Any]] = {}
+    if args.compare_json is not None:
+        try:
+            compare_nonce, compare_sweeps = load_compare_sweeps(args.compare_json)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     if args.capture_output and Path(args.capture_output).is_dir():
         print(
             f"error: --capture-output points to a directory: {args.capture_output}",
             file=sys.stderr,
         )
         return 2
-    try:
-        key, key_prefix = read_api_key(args.key_file)
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    base_prompt = build_prompt(args.prompt_repeat)
-    base_body = build_body(base_prompt, args.max_tokens)
-    url = f"http://{HOST}:{args.port}{ENDPOINT_PATH}"
     human = sys.stdout if args.json_out else sys.stderr
     nonce_note = f" | nonce {args.nonce!r}" if args.nonce is not None else ""
-    print(
-        f"lane {url} | key sha256 {key_prefix} | prompt sha256 {sha_prefix(base_prompt)}"
-        f"{nonce_note} | {args.reps} reps x {args.concurrency} | max_tokens {args.max_tokens}",
-        file=human,
-    )
 
-    def round_bodies(phase: str, rep_index: int) -> list[dict[str, Any]]:
-        if args.nonce is None:
-            return [base_body] * args.concurrency
-        if args.concurrency == 1:
-            round_prompt = build_prompt(
-                args.prompt_repeat, args.nonce, phase=phase, rep_index=rep_index
-            )
-            return [build_body(round_prompt, args.max_tokens)]
-        return [
-            build_body(
-                build_prompt(
-                    args.prompt_repeat,
-                    args.nonce,
-                    phase=phase,
-                    rep_index=rep_index,
-                    request_index=req_index,
-                ),
-                args.max_tokens,
-            )
-            for req_index in range(args.concurrency)
-        ]
+    if is_two_tier:
+        try:
+            t1_key, t1_key_prefix = read_api_key(args.tier1_key_file)
+            t2_key, t2_key_prefix = read_api_key(args.tier2_key_file)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        default_repeats = prompt_repeats_list or [args.prompt_repeat]
+        t1_repeats = (
+            [args.tier1_prompt_repeat]
+            if args.tier1_prompt_repeat is not None
+            else default_repeats
+        )
+        t2_repeats = (
+            [args.tier2_prompt_repeat]
+            if args.tier2_prompt_repeat is not None
+            else default_repeats
+        )
+        t1_url = f"http://{HOST}:{args.tier1_port}{ENDPOINT_PATH}"
+        t2_url = f"http://{HOST}:{args.tier2_port}{ENDPOINT_PATH}"
+        print(
+            f"two-tier | tier1 {t1_url} repeat={t1_repeats} key {t1_key_prefix}"
+            f" | tier2 {t2_url} repeat={t2_repeats} key {t2_key_prefix}"
+            f"{nonce_note} | {args.reps} reps x {args.concurrency} | max_tokens {args.max_tokens}",
+            file=human,
+        )
+        print_lock = threading.Lock()
+        barrier = threading.Barrier(2)
+        lane_results: dict[str, dict[str, Any]] = {}
+        lane_errors: list[tuple[str, BaseException]] = []
 
-    warmups: list[dict[str, Any]] = []
-    warmup_texts: list[list[str]] = []
-    for index in range(max(0, args.warmup)):
-        texts: list[str] = []
-        bodies = round_bodies("warmup", index)
-        rep = run_round(
-            url, key, bodies[0], args.concurrency, args.timeout, bodies=bodies, texts_out=texts
+        def run_tier_worker(
+            tier_name: str, url: str, key: str, repeat_list: list[int]
+        ) -> None:
+            try:
+                lane_results[tier_name] = _run_lane_sweeps(
+                    url=url,
+                    key=key,
+                    repeat_list=repeat_list,
+                    max_tokens=args.max_tokens,
+                    concurrency=args.concurrency,
+                    warmup_rounds=args.warmup,
+                    measured_rounds=args.reps,
+                    timeout=args.timeout,
+                    nonce=args.nonce,
+                    pair_cold_warm=args.pair_cold_warm,
+                    compare_nonce=compare_nonce,
+                    compare_sweeps=compare_sweeps,
+                    human=human,
+                    print_lock=print_lock,
+                    tag=tier_name,
+                    tag_prompt_repeat=len(repeat_list) > 1,
+                    barrier=barrier,
+                )
+            except BaseException as exc:  # noqa: BLE001 - capture worker failures
+                barrier.abort()
+                lane_errors.append((tier_name, exc))
+
+        thread1 = threading.Thread(
+            target=run_tier_worker,
+            args=("tier1", t1_url, t1_key, t1_repeats),
+            daemon=True,
         )
-        rep["index"] = index
-        warmups.append(rep)
-        warmup_texts.append(texts)
-        print_rep(human, "warmup", rep)
-    reps: list[dict[str, Any]] = []
-    rep_texts: list[list[str]] = []
-    for index in range(args.reps):
-        texts = []
-        bodies = round_bodies("measured", index)
-        rep = run_round(
-            url, key, bodies[0], args.concurrency, args.timeout, bodies=bodies, texts_out=texts
+        thread2 = threading.Thread(
+            target=run_tier_worker,
+            args=("tier2", t2_url, t2_key, t2_repeats),
+            daemon=True,
         )
-        rep["index"] = index
-        reps.append(rep)
-        rep_texts.append(texts)
-        print_rep(human, "measured", rep)
-    report = build_report(
-        label=args.label,
-        port=args.port,
-        prompt=base_prompt,
-        key_prefix=key_prefix,
-        reps=reps,
-        warmups=warmups,
-        max_tokens=args.max_tokens,
-        prompt_repeat=args.prompt_repeat,
-        timeout=args.timeout,
-        concurrency=args.concurrency,
-        nonce=args.nonce,
-        capture_output=args.capture_output,
-    )
-    print_summary(human, report)
+        thread1.start()
+        thread2.start()
+        thread1.join()
+        thread2.join()
+        if lane_errors:
+            tier_name, exc = lane_errors[0]
+            print(f"error: {tier_name} worker failed: {exc}", file=sys.stderr)
+            return 1
+        t1_res = lane_results["tier1"]
+        t2_res = lane_results["tier2"]
+        concurrent_started = min(t1_res["measured_started"], t2_res["measured_started"])
+        concurrent_ended = max(t1_res["measured_ended"], t2_res["measured_ended"])
+        concurrent_wall_ms = max(0.0, (concurrent_ended - concurrent_started) * 1000.0)
+        two_tier = build_two_tier_section(
+            tier1_port=args.tier1_port,
+            tier1_url=t1_url,
+            tier1_key_prefix=t1_key_prefix,
+            tier1_repeats=t1_repeats,
+            tier1_result=t1_res,
+            tier2_port=args.tier2_port,
+            tier2_url=t2_url,
+            tier2_key_prefix=t2_key_prefix,
+            tier2_repeats=t2_repeats,
+            tier2_result=t2_res,
+            concurrent_wall_ms=concurrent_wall_ms,
+        )
+        warmups = t1_res["warmups"] + t2_res["warmups"]
+        reps = t1_res["reps"] + t2_res["reps"]
+        warmup_texts = t1_res["warmup_texts"] + t2_res["warmup_texts"]
+        rep_texts = t1_res["rep_texts"] + t2_res["rep_texts"]
+        base_prompt = build_prompt(t1_repeats[0])
+        report = build_report(
+            label=args.label,
+            port=args.tier1_port,
+            prompt=base_prompt,
+            key_prefix=t1_key_prefix,
+            reps=reps,
+            warmups=warmups,
+            max_tokens=args.max_tokens,
+            prompt_repeat=t1_repeats[0],
+            timeout=args.timeout,
+            concurrency=args.concurrency,
+            nonce=args.nonce,
+            capture_output=args.capture_output,
+            two_tier=two_tier,
+            ports=[args.tier1_port, args.tier2_port],
+            endpoints=[t1_url, t2_url],
+        )
+        print_summary(human, report)
+        print_two_tier_summary(human, two_tier)
+        two_tier_capture: dict[str, Any] | None = {
+            "tier1": build_capture_report(
+                nonce=args.nonce,
+                prompt_repeat=t1_repeats[0],
+                max_tokens=args.max_tokens,
+                concurrency=args.concurrency,
+                warmups=t1_res["warmups"],
+                reps=t1_res["reps"],
+                warmup_texts=t1_res["warmup_texts"],
+                rep_texts=t1_res["rep_texts"],
+                prompt_repeats=t1_repeats if len(t1_repeats) > 1 else None,
+            ),
+            "tier2": build_capture_report(
+                nonce=args.nonce,
+                prompt_repeat=t2_repeats[0],
+                max_tokens=args.max_tokens,
+                concurrency=args.concurrency,
+                warmups=t2_res["warmups"],
+                reps=t2_res["reps"],
+                warmup_texts=t2_res["warmup_texts"],
+                rep_texts=t2_res["rep_texts"],
+                prompt_repeats=t2_repeats if len(t2_repeats) > 1 else None,
+            ),
+        }
+        prompt_repeat_for_capture = t1_repeats[0]
+        capture_repeats = prompt_repeats_list
+    else:
+        try:
+            key, key_prefix = read_api_key(args.key_file)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        repeat_list = prompt_repeats_list or [args.prompt_repeat]
+        base_prompt = build_prompt(repeat_list[0])
+        url = f"http://{HOST}:{args.port}{ENDPOINT_PATH}"
+        repeat_note = (
+            f" | repeats {','.join(str(r) for r in prompt_repeats_list)}"
+            if prompt_repeats_list is not None
+            else ""
+        )
+        print(
+            f"lane {url} | key sha256 {key_prefix} | prompt sha256 {sha_prefix(base_prompt)}"
+            f"{nonce_note}{repeat_note} | {args.reps} reps x {args.concurrency}"
+            f" | max_tokens {args.max_tokens}",
+            file=human,
+        )
+        lane_res = _run_lane_sweeps(
+            url=url,
+            key=key,
+            repeat_list=repeat_list,
+            max_tokens=args.max_tokens,
+            concurrency=args.concurrency,
+            warmup_rounds=args.warmup,
+            measured_rounds=args.reps,
+            timeout=args.timeout,
+            nonce=args.nonce,
+            pair_cold_warm=args.pair_cold_warm,
+            compare_nonce=compare_nonce,
+            compare_sweeps=compare_sweeps,
+            human=human,
+            tag_prompt_repeat=prompt_repeats_list is not None,
+        )
+        warmups = lane_res["warmups"]
+        reps = lane_res["reps"]
+        warmup_texts = lane_res["warmup_texts"]
+        rep_texts = lane_res["rep_texts"]
+        sweeps_out = lane_res["sweeps"] if prompt_repeats_list is not None else None
+        report = build_report(
+            label=args.label,
+            port=args.port,
+            prompt=base_prompt,
+            key_prefix=key_prefix,
+            reps=reps,
+            warmups=warmups,
+            max_tokens=args.max_tokens,
+            prompt_repeat=repeat_list[0],
+            timeout=args.timeout,
+            concurrency=args.concurrency,
+            nonce=args.nonce,
+            capture_output=args.capture_output,
+            prompt_repeats=prompt_repeats_list,
+            sweeps=sweeps_out,
+        )
+        if prompt_repeats_list is None and (args.pair_cold_warm or args.compare_json is not None):
+            sweep0 = lane_res["sweeps"][0]
+            for key_name in (
+                "cold_ttft_ms",
+                "warm_ttft_ms",
+                "cold_minus_warm_ttft_ms",
+                "cold_warm_source",
+            ):
+                report[key_name] = sweep0[key_name]
+        print_summary(human, report)
+        if sweeps_out is not None:
+            print_sweep_summary(human, sweeps_out)
+        two_tier_capture = None
+        prompt_repeat_for_capture = repeat_list[0]
+        capture_repeats = prompt_repeats_list
     payload = json.dumps(report, indent=2) + "\n"
     if args.json_out:
         try:
@@ -830,13 +1700,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.capture_output:
         capture = build_capture_report(
             nonce=args.nonce,
-            prompt_repeat=args.prompt_repeat,
+            prompt_repeat=prompt_repeat_for_capture,
             max_tokens=args.max_tokens,
             concurrency=args.concurrency,
             warmups=warmups,
             reps=reps,
             warmup_texts=warmup_texts,
             rep_texts=rep_texts,
+            prompt_repeats=capture_repeats,
+            two_tier_capture=two_tier_capture,
         )
         capture_payload = json.dumps(capture, indent=2, ensure_ascii=False) + "\n"
         try:
@@ -950,7 +1822,6 @@ def selftest() -> int:
     the nonce uniqueness, the captured output parity, the failure kinds (401, timeout, an
     error chunk in the stream, a closed port) and the report's median and spread math.
     """
-    import contextlib
     import http.server
     import io
     import tempfile
@@ -958,6 +1829,7 @@ def selftest() -> int:
     from email import message_from_bytes
 
     key = "selftest-key"
+    tier2_key = "selftest-tier2-key"
     tokens = SELFTEST_TOKENS
     pre_delay = SELFTEST_PRE_DELAY
     engine_rate = SELFTEST_ENGINE_RATE
@@ -965,41 +1837,69 @@ def selftest() -> int:
     seen_lock = threading.Lock()
     seen_prompts: list[str] = []
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
+    def iter_sse(
+        payload_obj: dict[str, Any],
+        *,
+        extra_pre_delay: float = 0.0,
+        extra_token_gap: float = 0.0,
+    ) -> Iterator[bytes]:
+        for idx, chunk_bytes in enumerate(_fabricated_sse(payload_obj)):
+            if idx == 1 and extra_pre_delay > 0:
+                time.sleep(extra_pre_delay)
+            yield chunk_bytes
+            if 1 <= idx <= tokens and extra_token_gap > 0:
+                time.sleep(extra_token_gap)
 
-        def log_message(self, *args: Any) -> None:
-            pass                                     # the self test keeps its output clean
+    def make_handler(
+        expected_key: str, *, extra_pre: float = 0.0, extra_gap: float = 0.0
+    ) -> type:
+        class LaneHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
 
-        def do_POST(self) -> None:                 # noqa: N802 - the name http.server uses
-            length = int(self.headers.get("Content-Length") or 0)
-            try:
-                body = json.loads(self.rfile.read(length) or b"{}")
-            except ValueError:
-                body = {}
-            if self.headers.get("Authorization") != "Bearer " + key:
-                payload = json.dumps({"error": {"message": "invalid api key"}}).encode("utf-8")
-                self.send_response(401)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
+            def log_message(self, *args: Any) -> None:
+                pass  # the self test keeps its output clean
+
+            def do_POST(self) -> None:  # noqa: N802 - the name http.server uses
+                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = json.loads(self.rfile.read(length) or b"{}")
+                except ValueError:
+                    body = {}
+                if self.headers.get("Authorization") != "Bearer " + expected_key:
+                    payload = json.dumps({"error": {"message": "invalid api key"}}).encode("utf-8")
+                    self.send_response(401)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                model = body.get("model") or ""
+                if model == "selftest-timeout":
+                    time.sleep(5.0)  # longer than the timeout the test uses
+                    return
+                prompt_text = _extract_prompt(body)
+                if prompt_text is not None:
+                    with seen_lock:
+                        seen_prompts.append(prompt_text)
+                cold_delay = (
+                    0.025 if prompt_text and prompt_text.startswith("selftest-cold-") else 0.0
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
                 self.end_headers()
-                self.wfile.write(payload)
-                return
-            model = body.get("model") or ""
-            if model == "selftest-timeout":
-                time.sleep(5.0)                      # longer than the timeout the test uses
-                return
-            prompt_text = _extract_prompt(body)
-            if prompt_text is not None:
-                with seen_lock:
-                    seen_prompts.append(prompt_text)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Connection", "close")
-            self.end_headers()
-            for line in _fabricated_sse(body):      # the same bytes the in-process path parses
-                self.wfile.write(line)
-                self.wfile.flush()
+                for line in iter_sse(
+                    body,
+                    extra_pre_delay=extra_pre + cold_delay,
+                    extra_token_gap=extra_gap,
+                ):
+                    self.wfile.write(line)
+                    self.wfile.flush()
+
+        return LaneHandler
+
+    Handler = make_handler(key)
+    Tier2Handler = make_handler(tier2_key, extra_pre=0.03, extra_gap=0.004)
 
     def check(name: str, condition: bool, detail: str = "") -> None:
         if condition:
@@ -1009,10 +1909,13 @@ def selftest() -> int:
             print(f"FAIL {name}: {detail}")
 
     server = None
+    server2 = None
     port = 0
+    port2 = 0
     url = ""
     try:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Tier2Handler)
     except OSError as exc:
         print(f"note: this host forbids listening sockets ({exc}); the in-process path is used")
     if server is not None:
@@ -1021,6 +1924,10 @@ def selftest() -> int:
         port = server.server_address[1]
         url = f"http://{HOST}:{port}{ENDPOINT_PATH}"
         print(f"note: the loopback server is on {url}")
+    if server2 is not None:
+        server2.daemon_threads = True
+        threading.Thread(target=server2.serve_forever, daemon=True).start()
+        port2 = server2.server_address[1]
     body = build_body("selftest prompt", 32)
 
     def request(model: str, request_key: str, timeout: float) -> dict[str, Any]:
@@ -1300,9 +2207,19 @@ def selftest() -> int:
         )
 
         class _FakeSSEResponse:
-            def __init__(self, payload_obj: dict[str, Any]) -> None:
+            def __init__(
+                self,
+                payload_obj: dict[str, Any],
+                *,
+                extra_pre_delay: float = 0.0,
+                extra_token_gap: float = 0.0,
+            ) -> None:
                 self.status = 200
-                self._chunks = _fabricated_sse(payload_obj)
+                self._chunks = iter_sse(
+                    payload_obj,
+                    extra_pre_delay=extra_pre_delay,
+                    extra_token_gap=extra_token_gap,
+                )
 
             def getcode(self) -> int:
                 return self.status
@@ -1317,25 +2234,48 @@ def selftest() -> int:
             def __exit__(self, *args: Any) -> None:
                 pass
 
+        cli_port = port if server is not None else 18081
+        tier2_cli_port = port2 if server2 is not None else 18082
+
         def fake_urlopen(req: urllib.request.Request, timeout: float = 0.0) -> _FakeSSEResponse:
             del timeout
+            parsed_port = urllib.parse.urlparse(req.full_url).port
+            expected = tier2_key if parsed_port == tier2_cli_port else key
+            if req.get_header("Authorization") != "Bearer " + expected:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    401,
+                    "Unauthorized",
+                    {},
+                    io.BytesIO(b'{"error": {"message": "invalid api key"}}'),
+                )
             payload_obj = json.loads((req.data or b"{}").decode("utf-8"))
             prompt_text = _extract_prompt(payload_obj)
             if prompt_text is not None:
                 with seen_lock:
                     seen_prompts.append(prompt_text)
-            return _FakeSSEResponse(payload_obj)
+            cold_delay = (
+                0.025 if prompt_text and prompt_text.startswith("selftest-cold-") else 0.0
+            )
+            if parsed_port == tier2_cli_port:
+                return _FakeSSEResponse(
+                    payload_obj,
+                    extra_pre_delay=0.03 + cold_delay,
+                    extra_token_gap=0.004,
+                )
+            return _FakeSSEResponse(payload_obj, extra_pre_delay=cold_delay)
 
         transport_ctx: Any = (
             contextlib.nullcontext()
             if server is not None
             else unittest.mock.patch("urllib.request.urlopen", side_effect=fake_urlopen)
         )
-        cli_port = port if server is not None else 18081
         with transport_ctx, tempfile.TemporaryDirectory() as tmp_dir:
             tmp = Path(tmp_dir)
             key_path = tmp / "server.json"
             key_path.write_text(json.dumps({"api_key": key}), encoding="utf-8")
+            tier2_key_path = tmp / "server-b.json"
+            tier2_key_path.write_text(json.dumps({"api_key": tier2_key}), encoding="utf-8")
             rep_a_path = tmp / "laneA-report.json"
             cap_a_path = tmp / "laneA-capture.json"
             rep_b_path = tmp / "laneB-report.json"
@@ -1490,10 +2430,219 @@ def selftest() -> int:
                 and rep_d["reps"][1]["prompt_sha256_prefix"] == sha_prefix(base_prompt),
                 str(rep_d.get("nonce")),
             )
+
+            sweep_warm_path = tmp / "sweep-warm.json"
+            exit_sw, _ = run_quiet(
+                [
+                    "--port",
+                    str(cli_port),
+                    "--key-file",
+                    str(key_path),
+                    "--prompt-repeats",
+                    "12,30",
+                    "--reps",
+                    "2",
+                    "--warmup",
+                    "1",
+                    "--json-out",
+                    str(sweep_warm_path),
+                ]
+            )
+            rep_sw = json.loads(sweep_warm_path.read_text(encoding="utf-8"))
+            sweeps_w = rep_sw.get("sweeps") or []
+            check(
+                "--prompt-repeats sweeps each prompt length and records sweeps[]",
+                exit_sw == 0
+                and rep_sw.get("prompt_repeats") == [12, 30]
+                and len(sweeps_w) == 2
+                and sweeps_w[0]["prompt_repeat"] == 12
+                and sweeps_w[1]["prompt_repeat"] == 30
+                and sweeps_w[1]["prompt_chars"] > sweeps_w[0]["prompt_chars"]
+                and all(s["summary"]["ttft_ms"]["n"] == 2 for s in sweeps_w)
+                and all(s["cold_minus_warm_ttft_ms"] is not None for s in sweeps_w),
+                repr([s.get("prompt_repeat") for s in sweeps_w]),
+            )
+
+            sweep_pair_path = tmp / "sweep-pair.json"
+            exit_sp, _ = run_quiet(
+                [
+                    "--port",
+                    str(cli_port),
+                    "--key-file",
+                    str(key_path),
+                    "--prompt-repeats",
+                    "12,30",
+                    "--nonce",
+                    "selftest-cold",
+                    "--pair-cold-warm",
+                    "--reps",
+                    "2",
+                    "--warmup",
+                    "1",
+                    "--json-out",
+                    str(sweep_pair_path),
+                ]
+            )
+            rep_sp = json.loads(sweep_pair_path.read_text(encoding="utf-8"))
+            sweeps_p = rep_sp.get("sweeps") or []
+            check(
+                "--prompt-repeats with --nonce and --pair-cold-warm records positive TTFT delta",
+                exit_sp == 0
+                and len(sweeps_p) == 2
+                and all(s["cold_warm_source"] == "nonce_paired_vs_cached" for s in sweeps_p)
+                and all(
+                    (s["cold_minus_warm_ttft_ms"] or 0.0) > 10.0
+                    and s["warm_summary"]["ttft_ms"]["n"] == 2
+                    for s in sweeps_p
+                ),
+                repr([
+                    (s.get("cold_minus_warm_ttft_ms"), s.get("cold_warm_source"))
+                    for s in sweeps_p
+                ]),
+            )
+
+            sweep_cmp_path = tmp / "sweep-cmp.json"
+            exit_sc, _ = run_quiet(
+                [
+                    "--port",
+                    str(cli_port),
+                    "--key-file",
+                    str(key_path),
+                    "--prompt-repeats",
+                    "12,30",
+                    "--nonce",
+                    "selftest-cold",
+                    "--compare-json",
+                    str(sweep_warm_path),
+                    "--reps",
+                    "2",
+                    "--warmup",
+                    "1",
+                    "--json-out",
+                    str(sweep_cmp_path),
+                ]
+            )
+            rep_sc = json.loads(sweep_cmp_path.read_text(encoding="utf-8"))
+            sweeps_c = rep_sc.get("sweeps") or []
+            check(
+                "--prompt-repeats with --nonce and --compare-json computes cold-minus-warm delta",
+                exit_sc == 0
+                and len(sweeps_c) == 2
+                and all(s["cold_warm_source"] == "nonce_vs_compare_json" for s in sweeps_c)
+                and all((s["cold_minus_warm_ttft_ms"] or 0.0) > 10.0 for s in sweeps_c),
+                repr([
+                    (s.get("cold_minus_warm_ttft_ms"), s.get("cold_warm_source"))
+                    for s in sweeps_c
+                ]),
+            )
+
+            exit_bad_sw, _ = run_quiet(
+                [
+                    "--port",
+                    str(cli_port),
+                    "--key-file",
+                    str(key_path),
+                    "--prompt-repeats",
+                    "12,0",
+                ]
+            )
+            check(
+                "invalid --prompt-repeats returns exit code 2",
+                exit_bad_sw == 2,
+                str(exit_bad_sw),
+            )
+
+            two_tier_path = tmp / "two-tier.json"
+            exit_tt, _ = run_quiet(
+                [
+                    "--tier1-port",
+                    str(cli_port),
+                    "--tier1-key-file",
+                    str(key_path),
+                    "--tier2-port",
+                    str(tier2_cli_port),
+                    "--tier2-key-file",
+                    str(tier2_key_path),
+                    "--tier1-prompt-repeat",
+                    "40",
+                    "--tier2-prompt-repeat",
+                    "12",
+                    "--reps",
+                    "2",
+                    "--warmup",
+                    "1",
+                    "--label",
+                    "selftest-two-tier",
+                    "--json-out",
+                    str(two_tier_path),
+                ]
+            )
+            rep_tt_raw = two_tier_path.read_text(encoding="utf-8")
+            rep_tt = json.loads(rep_tt_raw)
+            tt = rep_tt.get("two_tier") or {}
+            t1 = tt.get("tier1") or {}
+            t2 = tt.get("tier2") or {}
+            imb = tt.get("imbalance") or {}
+            tp = tt.get("throughput_tok_s") or {}
+            wall_sum = t1.get("lane_wall_ms", 0.0) + t2.get("lane_wall_ms", 0.0)
+            check(
+                "two-tier dual-lane mode runs concurrently and writes two_tier{}",
+                exit_tt == 0
+                and tt.get("mode") == "dual_lane_concurrent"
+                and t1.get("port") == cli_port
+                and t2.get("port") == tier2_cli_port
+                and t1.get("prompt_repeat") == 40
+                and t2.get("prompt_repeat") == 12
+                and t1.get("prompt_chars", 0) > t2.get("prompt_chars", 0)
+                and tt["concurrent_wall_ms"] < wall_sum * 0.9,
+                repr(
+                    {
+                        "exit": exit_tt,
+                        "wall": tt.get("concurrent_wall_ms"),
+                        "t1": t1.get("lane_wall_ms"),
+                        "t2": t2.get("lane_wall_ms"),
+                    }
+                ),
+            )
+            check(
+                "two_tier records asymmetric throughput, TTFT p50/max, and tier imbalance",
+                (tp.get("tier1_effective") or 0) > (tp.get("tier2_effective") or 0)
+                and (tp.get("combined_effective") or 0) > (tp.get("tier1_effective") or 0)
+                and (tt["ttft_p50_ms"]["tier2"] or 0) > (tt["ttft_p50_ms"]["tier1"] or 0)
+                and (tt["ttft_max_ms"]["combined"] or 0) >= (tt["ttft_p50_ms"]["combined"] or 0)
+                and (imb.get("throughput_ratio_tier1_over_tier2") or 0) > 1.0
+                and (imb.get("ttft_p50_ratio_tier2_over_tier1") or 0) > 1.0
+                and 0.0 < (imb.get("throughput_skew_index") or 0) < 1.0,
+                repr({"tp": tp, "ttft_p50": tt.get("ttft_p50_ms"), "imb": imb}),
+            )
+            check(
+                "two-tier report never leaks either API key",
+                key not in rep_tt_raw and tier2_key not in rep_tt_raw,
+                "API key leaked in two-tier JSON",
+            )
+
+            exit_bad_tt, _ = run_quiet(
+                [
+                    "--tier1-port",
+                    str(cli_port),
+                    "--tier1-key-file",
+                    str(key_path),
+                    "--tier2-port",
+                    str(tier2_cli_port),
+                ]
+            )
+            check(
+                "incomplete two-tier arguments return exit code 2",
+                exit_bad_tt == 2,
+                str(exit_bad_tt),
+            )
     finally:
         if server is not None:
             server.shutdown()
             server.server_close()
+        if server2 is not None:
+            server2.shutdown()
+            server2.server_close()
 
     if server is not None:
         record = measure_request(url, key, body, 5.0)
