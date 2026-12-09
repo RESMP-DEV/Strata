@@ -4783,3 +4783,39 @@ for the 256x8 geometry rather than Flash-Next's 512x10, a native multimodal ViT,
 llama.cpp merged the model (PR 33626) with GDN, QSA, PLE, and MTP complete and a three-tier MoE cache;
 SGLang has Paged Experts and merged the `qwen4_moe` mapping; vLLM merged the architecture but has no
 expert paging; MLX-LM is a draft PR; KTransformers has no Qwen4 architecture at all.
+
+## 2026-12-09 — The two 3090 Ti cards are identical; their slots are not
+
+The earlier note said the x4 path "needs the card in a CPU x16 slot" without naming the board. The board
+is an **ASUS TUF GAMING B550-PLUS WIFI II**, BIOS 3636, with an AMD Ryzen 9 5900XT, and the firmware
+itself answers the question in `dmidecode -t slot`:
+
+- `PCIEX16_1`, bus `0000:00:03.1`, **Data Bus Width 16x or x16**, In Use: GPU1.
+- `PCIEX16_2`, bus `0000:03:00.0`, **Data Bus Width 4x or x4**, In Use: GPU0.
+
+`PCIEX16_2` is mechanically a long x16 slot and electrically a **x4 Gen3** slot fed by the B550 chipset.
+ASUS's own spec page and manual E22526 say the same: the chipset slot is "PCIe 3.0 x16 slot (supports
+x4 mode)", and the x16 CPU slot is the only Gen4 one. The live tree agrees with the firmware table:
+GPU0 sits behind `00:01.2 -> 02:00.2 -> 03:00.0 -> 04:00.0`, where `02:00.2` is the AMD 500-Series
+chipset switch upstream port and `03:00.0` its downstream port, both `LnkCap 8GT/s, Width x4`, while
+GPU1 hangs directly off the CPU root port `00:03.1` at `16GT/s, Width x16`.
+
+**The cards are the same hardware.** Both report `NVIDIA GeForce RTX 3090 Ti`, device id `0x220310DE`,
+VBIOS `94.02.A0.00.01`, board part `900-1G136-2505-RF2`, GPU part `2203-350-A1`, and the standard LNKCAP
+register reads identically (`0x0000293f`) on both; only the serial and the system Board ID differ. The
+speed difference lspci prints for `04:00.0` lives in LNKCAP2, the list of supported speeds, not in the
+card's own capability: sysfs reports `max_link_speed 16.0 GT/s` and `max_link_width 16` for both.
+
+**Nothing is broken.** No AER, retrain, badTLP, or Xid entries in the kernel log, no replay counters,
+and `LnkCtl` shows ASPM disabled on every bridge and both endpoints. The 2.5 GT/s that both cards show
+while idle is the P8 downclock; GPU1 shows it too. The negotiated link on GPU0's path is the minimum of
+every hop, and two of those hops are x4 Gen3, including the CPU-to-chipset uplink at `00:01.2`, which
+runs `8GT/s, Width x4` on a port capable of `16GT/s, Width x8`.
+
+**Consequences.** The ninefold host-bandwidth deficit on GPU0 is currently masked because the expert
+cache hit rate is high, so most expert lookups never cross the link; it will bite first on a cold
+expert cache, a larger model, or a prefill-heavy workload. No software command can widen the link:
+the lane count is board wiring and switch-port capability, so a retrain or an ASPM change buys nothing.
+The only fix is physical, moving GPU0 into `PCIEX16_1`, which means swapping cards, because this board
+has exactly one Gen4 x16 slot. Neither M.2 interferes: `M.2_1` (CPU) does not share with `PCIEX16_1`,
+and `M.2_2` (the Optane) shares only with the disabled SATA6G_56.
