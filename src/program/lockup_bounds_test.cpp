@@ -15,6 +15,12 @@
 #include "generate.cpp"
 #undef main
 
+#ifndef CUDA_CB
+// The host compiler has no __host__ __device__ qualifier: the CUDA headers define CUDA_CB only under __CUDACC__,
+// and this TU is compiled by the host compiler, not by nvcc.
+#define CUDA_CB
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
