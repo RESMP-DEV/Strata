@@ -15,8 +15,16 @@ rem All of it in one block: cmd reads a .bat file while it runs it, and the git 
       pause
       exit /b 1
     )
-    echo  Getting the newest Strata ^(git pull^) ...
-    git pull --ff-only
+    echo  Getting the newest Strata ^(git pull, up to 10 minutes^) ...
+    rem #1608: the pull is bounded: a hung network or a locked index must not leave this window waiting for good
+    call :pull
+    if errorlevel 124 (
+      echo.
+      echo  git pull did not finish in 10 minutes ^(it was stopped^): nothing was updated.
+      echo  Run UPDATE.bat again, or fetch the newest files by hand.
+      pause
+      exit /b 1
+    )
     if errorlevel 1 (
       rem The history was rewritten on 2026-10-06, see #1276: a clone from before has no commit in common with origin/main.
       set "REWR="
@@ -78,3 +86,8 @@ rem All of it in one block: cmd reads a .bat file while it runs it, and the git 
   if not errorlevel 1 pause
   exit /b
 )
+
+:pull
+rem the newest code, with a time limit: the caller says what a stopped pull means
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Start-Process -FilePath git -ArgumentList 'pull','--ff-only' -PassThru -NoNewWindow; if (-not $p.WaitForExit(600000)) { $p.Kill(); exit 124 }; exit $p.ExitCode"
+exit /b %errorlevel%

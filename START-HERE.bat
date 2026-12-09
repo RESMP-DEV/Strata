@@ -12,12 +12,20 @@ echo.
 echo  Python 3.10 or newer is not installed. Installing Python 3.12 for your user account ...
 where winget >nul 2>nul
 if errorlevel 1 goto pyorg
-winget install -e --id Python.Python.3.12 --scope user --silent --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+echo  Installing Python with winget ^(up to 15 minutes^) ...
+rem #1608: the step is bounded: a winget that hangs is stopped, and the other way is tried
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Start-Process -FilePath winget -ArgumentList 'install','-e','--id','Python.Python.3.12','--scope','user','--silent','--source','winget','--accept-package-agreements','--accept-source-agreements','--disable-interactivity' -PassThru -NoNewWindow; if (-not $p.WaitForExit(900000)) { $p.Kill(); exit 124 }; exit $p.ExitCode"
+if errorlevel 124 (
+  echo  winget did not finish in 15 minutes ^(it was stopped^). Trying the other way ...
+) else if errorlevel 1 (
+  echo  winget did not install Python. Trying the other way ...
+)
 call :findpy
 if defined PY goto venv
 :pyorg
-echo  Downloading the Python installer from python.org ...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile \"$env:TEMP\strata-python-setup.exe\""
+echo  Downloading the Python installer from python.org ^(about 25 MB, up to 10 minutes^) ...
+rem #1608: the download is bounded: a download that hangs is stopped and the step below says what to do
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -TimeoutSec 600 https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile \"$env:TEMP\strata-python-setup.exe\""
 if exist "%TEMP%\strata-python-setup.exe" "%TEMP%\strata-python-setup.exe" /quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0
 call :findpy
 if defined PY goto venv
