@@ -160,7 +160,15 @@ bool PeerExperts::open(int device, const std::vector<std::pair<int32_t, int32_t>
         int a = 0, b = 0;
         cudaDeviceCanAccessPeer(&a, primary_device(), device);
         cudaDeviceCanAccessPeer(&b, device, primary_device());
-        if (const char* np = std::getenv("STRATA_PEER_NO_P2P"); np != nullptr && std::atoi(np) != 0) a = 0;   // test knob: pretend the pair has no P2P
+        // P2P is OFF by default: on this class of pair (two cards behind a PCIe host bridge, "PHB") the driver
+        // reports peer access as available and cudaMemcpyPeer as successful while moving nothing at all, so the
+        // host route is the only path that has ever been verified here.  STRATA_PEER_P2P=1 opts back in, and
+        // STRATA_PEER_NO_P2P=1 still forces it off for a test.
+        const char* want_p2p = std::getenv("STRATA_PEER_P2P");
+        const bool opt_in = want_p2p != nullptr && std::atoi(want_p2p) != 0;
+        const char* no_p2p = std::getenv("STRATA_PEER_NO_P2P");
+        const bool forced_off = no_p2p != nullptr && std::atoi(no_p2p) != 0;
+        if (!opt_in || forced_off) a = 0;
         p2p_ = a && b;
         if (p2p_) {
             On on0(primary_device());
