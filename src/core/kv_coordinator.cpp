@@ -3,11 +3,25 @@
 #include "strata/core/kv_read_batch.hpp"
 
 #include <cstring>
+#include <chrono>
+#include <cstdlib>
 #include <sstream>
 
 namespace strata::core {
 
 namespace {
+
+/// The deadline of a store wait.  STRATA_IO_TIMEOUT_MS: how long a store operation may take before the wait is
+/// treated as a wedge.  Default 180 s, the repository's own direct-read chunk deadline on the drive that wedged
+/// (docs/architecture.md, 2026-10-13): a healthy group read or write is milliseconds, so a healthy run never
+/// reaches the default.  The same knob bounds the storage reads of the n-gram table (src/platform/direct_file.cpp).
+constexpr int kKvIoTimeoutMs = 180000;
+int kv_io_timeout_ms() {
+    const char* v = std::getenv("STRATA_IO_TIMEOUT_MS");
+    if (v == nullptr || *v == 0) return kKvIoTimeoutMs;
+    const int n = std::atoi(v);
+    return n > 0 ? n : kKvIoTimeoutMs;
+}
 
 }  // namespace
 
@@ -732,6 +746,7 @@ bool KvTierCoordinator::wait(uint64_t operation, std::string& error) {
         error = "kv coordinator: asynchronous I/O is not enabled";
         return false;
     }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kv_io_timeout_ms());
     std::unique_lock<std::mutex> lock(io_mutex_);
     for (;;) {
         const auto it = operations_.find(operation);
@@ -744,7 +759,13 @@ bool KvTierCoordinator::wait(uint64_t operation, std::string& error) {
             error = it->second.error.empty() ? "kv coordinator: the operation did not succeed" : it->second.error;
             return false;
         }
-        io_ready_.wait(lock);
+        // The wait is bounded: a store that never answers (a wedged disk, a wedged network store) must fail the
+        // request instead of hanging it.
+        if (io_ready_.wait_until(lock, deadline) == std::cv_status::timeout) {
+            error = "kv coordinator: the operation did not finish within " + std::to_string(kv_io_timeout_ms()) +
+                    " ms (the store did not answer)";
+            return false;
+        }
     }
 }
 
@@ -760,14 +781,21 @@ void KvTierCoordinator::clear_slot_locked(int32_t slot) {
 bool KvTierCoordinator::drain_async_completions(std::string& error) {
     if (!async_enabled_) return true;
     std::unique_lock<std::mutex> lock(io_mutex_);
-    io_ready_.wait(lock, [this] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kv_io_timeout_ms());
+    // Bounded for the same reason as `wait`: the drain is what a shutdown or a tier release calls, so a store
+    // that never answers must fail it instead of hanging the caller.
+    if (!io_ready_.wait_until(lock, deadline, [this] {
         if (!queue_.empty()) return false;
         for (const auto& entry : operations_) {
             const auto state = entry.second.state;
             if (state == KvAsyncState::kQueued || state == KvAsyncState::kRunning) return false;
         }
         return true;
-    });
+    })) {
+        error = "kv coordinator: the background I/O did not finish within " + std::to_string(kv_io_timeout_ms()) +
+                " ms (the store did not answer)";
+        return false;
+    }
     bool ok = true;
     for (auto it = operations_.begin(); it != operations_.end();) {
         AsyncRecord& record = it->second;
