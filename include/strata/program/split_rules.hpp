@@ -164,4 +164,16 @@ inline int64_t min_spare(const std::vector<int64_t>& cuts, int64_t n_layers, con
     return lo;
 }
 
+// ---- Two-tier asymmetric PCIe links: disable prompt expert streaming onto a slow helper/peer GPU (>= 4x narrower link).
+inline double helper_stream_cap(double primary_gbps, double helper_gbps, double base_frac) {
+    if (primary_gbps > 0.0 && helper_gbps > 0.0 && primary_gbps >= 4.0 * helper_gbps) return 0.0;
+    return base_frac;
+}
+
+/// PcieAuto per-stage split floor: allow floors down to 0.04 when probed asymmetric link < 0.10, preserving 0.10 otherwise.
+inline double pcie_auto_split_floor(double probed_frac) {
+    if (probed_frac > 0.0 && probed_frac < 0.10) return std::max(0.04, probed_frac);
+    return 0.10;
+}
+
 }  // namespace strata::program::split_rules

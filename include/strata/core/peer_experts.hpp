@@ -1,6 +1,6 @@
 // include/strata/core/peer_experts.hpp - multi-GPU: a second expert tier on another GPU.
 //
-// The primary GPU (device 0) keeps everything it had: the dense weights, the KV cache, the MTP layer, its own
+// The primary GPU (primary_device()) keeps everything it had: the dense weights, the KV cache, the MTP layer, its own
 // adaptive expert tier and the captured verify graph.  This class adds an expert tier on a SECOND card.  From
 // the verify graph's point of view nothing changes: for each layer the pool thread decides which routed experts
 // the primary computes (its VRAM tier, the PCIe share), and every remaining expert is a "CPU row" the graph reads
@@ -32,6 +32,10 @@ namespace strata::core {
 void set_peer_portable(bool on);
 bool peer_portable();
 
+/// Records/reads probed host->device PCIe bandwidth (GB/s) per visible device ordinal (0 = unknown).
+void set_device_link_gbps(int device, double gbps);
+double device_link_gbps(int device);
+
 class PeerExperts {
 public:
     PeerExperts() = default;
@@ -56,7 +60,7 @@ public:
         const int32_t sl = res_[(size_t) (layer * n_expert_ + expert)];
         return sl >= 0 ? cache_.device_slot(sl) : nullptr;
     }
-    /// Whether the primary (device 0) and the peer can read each other's memory directly (NVLink / PCIe P2P).
+    /// Whether the primary (primary_device()) and the peer can read each other's memory directly (NVLink / PCIe P2P).
     bool p2p() const { return p2p_; }
 
     /// Starts the peer's share of one layer: the entries i with kind[i] == 2 (x: n_tok rows of n_embd floats).
@@ -81,9 +85,17 @@ public:
     int64_t experts() const { return experts_; }      ///< distinct (layer, expert) the peer computed
     int64_t swaps() const { return swaps_; }
     double ms_wait = 0;                               ///< host time spent in finish() waiting for the peer
+    void set_link_gbps(double primary_gbps, double peer_gbps) {
+        primary_link_gbps_ = primary_gbps;
+        peer_link_gbps_ = peer_gbps;
+    }
+    double primary_link_gbps() const { return primary_link_gbps_; }
+    double peer_link_gbps() const { return peer_link_gbps_; }
 
 private:
     int device_ = -1;
+    double primary_link_gbps_ = 0.0;
+    double peer_link_gbps_ = 0.0;
     bool p2p_ = false;
     int64_t n_layers_ = 0, n_expert_ = 0;
     ExpertCache cache_;
