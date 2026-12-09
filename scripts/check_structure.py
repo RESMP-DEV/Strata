@@ -38,6 +38,8 @@ REQUIRED_FILES = (
     "scripts/artifact_placement_baseline.json",
     "scripts/check_artifact_placement.py",
     "scripts/tests/test_check_artifact_placement.py",
+    "scripts/check_serving_toolcalls.py",
+    "scripts/tests/test_check_serving_toolcalls.py",
     "scripts/check_resident_budget.py",
     "scripts/tests/test_check_resident_budget.py",
     "scripts/tests/test_check_kv_tier_config.py",

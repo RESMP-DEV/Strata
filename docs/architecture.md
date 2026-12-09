@@ -4548,3 +4548,83 @@ kernel cost, so the 98% is located only by subtraction.
   }
 }
 ```
+
+## 2026-12-09 — Serving tool-call gate: the lanes are well-formed, and now something checks it
+
+Nothing verified that the lanes still emit well-formed tool calls. A malformed-call regression would
+have reached an agent runtime unnoticed, because the only evidence was a manual probe that had once
+passed.
+
+**The gate.** `scripts/check_serving_toolcalls.py` runs five cases against a live lane and exits 1
+with one `FAIL serving-toolcalls: <case> <assertion>` line per failed assertion:
+
+| Case | Asserts |
+| --- | --- |
+| `single_argument` | a call is made, `finish_reason` is `tool_calls`, the name is offered, `arguments` is valid JSON carrying `location` |
+| `multi_argument` | two required parameters of different JSON types both survive, so `party_size` stays an integer and `time` a string |
+| `no_tool_needed` | a plain arithmetic question with tools on offer answers without calling |
+| `no_hallucinated_tool` | a prompt naming `send_email`, which was never offered, does not call it |
+| `tool_result_roundtrip` | a tool result fed back produces a final assistant answer, not another call |
+
+Every call is checked for a non-empty `id`, `type == "function"`, a name in the offered set, and
+`arguments` that parse as a JSON object. The transport is injectable, so the assertions are unit-tested
+against canned payloads without a server: 17 colocated tests cover the passing path, malformed JSON,
+a missing required argument, a wrong argument value, an unoffered tool, a forbidden tool, a call when
+none was expected, empty content, a wrong `finish_reason`, a missing id, a wrong call type, and HTTP
+and transport errors being reported rather than raised.
+
+**Live result on B550: both lanes pass 5 of 5** on ports 18081 and 18082.
+
+```
+PASS serving-toolcalls: 5 cases well-formed (single_argument, multi_argument, no_tool_needed,
+no_hallucinated_tool, tool_result_roundtrip)
+```
+
+**One finding, and a correction to my own first assertion.** The lane emits a short assistant preamble
+alongside its tool calls: for the reservation prompt, `content` was `"I'll book that table for you
+now."` with `reasoning_content` carrying the thinking trace, while `tool_calls[0].function.arguments`
+was exactly `{"party_size":4,"time":"19:30"}` with both required parameters correctly typed. The OpenAI
+schema permits content alongside `tool_calls`, so my first draft's "content must be null" rule was
+over-strict and wrong; the gate now allows a string preamble and fails only on a non-string. A runtime
+that assumes content is null when a call is present would still trip on this lane, which is worth
+knowing before wiring one up.
+
+**Where it runs.** This is a live check, not a repo check: it needs a running lane, so it is not part
+of `just quality` and never will be. It is registered in `check_structure.py` so the files are tracked,
+and it is invoked explicitly:
+
+```sh
+python3 scripts/check_serving_toolcalls.py \
+    --base-url http://127.0.0.1:18081 --api-key "$KEY" --host b550.lan
+```
+
+**Non-claims.** Five cases on two lanes, run once each, so this is a correctness gate and not a
+reliability measurement; it says nothing about how often a call is well-formed under load or across a
+long conversation. The gate asserts structural well-formedness, not that the chosen tool or argument is
+semantically right for the request. `reasoning_content` is not asserted at all. The `--host` header is
+needed only because the lanes restrict `allowed_hosts`.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium the gate served against, both lanes reading the n-gram table from it"
+  }
+}
+```
