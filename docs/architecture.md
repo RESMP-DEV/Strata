@@ -4472,3 +4472,79 @@ would live in Elliot's DMs or on Tetra itself.
   }
 }
 ```
+
+## 2026-12-09 — The PLE path is not the bottleneck: a five-way parameter sweep moves nothing
+
+The open question after moving the n-gram table to the Optane was whether the PLE reader's own knobs
+still had headroom. They do not. A five-condition sweep on B550, one fixed 1,086-token prompt, GPU 1,
+`--ple-io direct --spec 4 --prefill auto --kv q4_0 --max-context 32768`, `strata --stats`:
+
+| Condition | ms/token | row-cache hits | SSD reads | read p50 | read p99 | blocked total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline (cache 1,048,576 / inflight 256) | 12.094 | 1.8% | 5,184 | 61 us | 1,496 us | 15.159 ms |
+| cache 4,194,304 | 12.097 | 1.8% | 5,184 | 61 us | 472 us | 13.953 ms |
+| cache off | 12.080 | 0.0% | 5,592 | 63 us | 447 us | 13.180 ms |
+| inflight 64 | 12.072 | 1.8% | 5,184 | 61 us | 145 us | 13.312 ms |
+| inflight 1,024 | 12.104 | 1.8% | 5,184 | 61 us | 874 us | 14.603 ms |
+
+**Decode throughput is flat: 12.072 to 12.104 ms/token, a 0.27% spread.** No PLE knob moves it.
+
+**The row cache is provably useless at this workload.** It holds 5,176 rows of its 1,048,576 capacity,
+0.49% full, at a 1.8% hit rate. Quadrupling it to 4,194,304 changed nothing at all: the same 5,176 rows,
+the same 1.8% hits, the same 5,184 reads. Turning it off cost only 408 extra reads out of 22,288 row
+requests, so the whole cache buys 1.8% of reads and 0.5% of its own capacity. There is nothing to tune
+because there is nothing to cache: 22,288 requests collapse to 5,184 unique reads, and the working set
+is tiny relative to the table.
+
+**PLE blocking is negligible.** 13.2 to 15.2 ms total across a run of about 1,393 tokens, against
+12.09 ms/token of decode, so PLE reads are about **0.08% of wall clock**. That is the cleanest
+confirmation that the `direct` switch on the Optane was right: the table is not on the critical path
+at all.
+
+**The p99 spread is noise, not a finding.** 1,496, 472, 447, 145, and 874 us across the five runs is
+non-monotonic in `--ple-inflight`, so it is run-to-run variation rather than an effect. The one
+attractive number, 145 us at inflight 64, is not reproducible evidence and should not be promoted to a
+recommendation.
+
+**Where the 12 ms/token actually goes.** Neither I/O path is the cost:
+
+- `the CPU expert pool 0.193 ms/token over 40 layers` is **1.6%** of the 12.094 ms/token.
+- `R4 expert-cache hits 16590 of 16640 = 0.9970`, so the expert cache is **99.70%** effective.
+- `pool phases wait-park 0.000 drain 0.111 re-park 0.000 ms/token`, so the pool is not stalling on
+  synchronisation either.
+
+PLE and the expert pool together account for about **1.7%** of decode. The remaining 98% is elsewhere,
+in GPU compute and attention, which is where any further work would have to look. This also explains
+why the earlier `--ple-io` A/B was a wash: the setting was never on the critical path.
+
+**Non-claims.** One prompt, one GPU, five single runs each, so the ms/token figures carry run-to-run
+noise of the same order as the 0.27% spread and no confidence interval is claimed. The p99 numbers are
+single-run samples and explicitly not evidence of an inflight effect. The 12 ms/token here is
+`generate` mode, not the 130 tok/s of the serving lanes, because the settings differ; the sweep
+compares conditions to each other, not to the served rate. Nothing here measures attention or GPU
+kernel cost, so the 98% is located only by subtraction.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium the PLE table streams from, measured to be 0.08 percent of decode wall clock"
+  }
+}
+```
