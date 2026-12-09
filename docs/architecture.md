@@ -4690,3 +4690,96 @@ without the two commands the failure message names.
   }
 }
 ```
+
+## 2026-12-09 — B550 hill-climb: the incumbent flags are a local optimum, GPU0 is wired for x4, and the request-path waits are bounded
+
+Three results from one campaign on the live Qwen4-35B-A3B lanes: the serving flags are already at a
+local optimum, GPU0's PCIe link is structurally x4, and the engine's request-path waits no longer hang
+when a driver, device, or storage path never answers.
+
+**The control.** A same-day measurement with `tools/b550_hillclimb.py` (a stdlib-only harness added
+here, with a `--selftest` that proves the timing math). Lane A (GPU0, port 18081) decodes at a median
+8.80 ms/token (110.9 tok/s, TTFT 57.6 ms) on 500 prompt and 256 completion tokens, 5 reps after 2
+warm-ups. Lane B (GPU1, port 18082) decodes at 8.45 ms/token (118.42 tok/s). Two concurrent requests
+on lane A do not batch: they serialize with no error and no aggregate gain (112.01 vs 112.76 tok/s),
+which is what `--batch` being off predicts.
+
+**The hill-climb.** Six arms, one flag each, every arm a fresh engine on 127.0.0.1:18085 carrying the
+production arguments plus one delta, measured 3 reps after 1 warm-up. A control arm run through the
+identical path (5 reps after 3 warm-ups) reproduced the production number within 0.3% (8.821 vs 8.796
+ms/token), so the arms are comparable and the deltas are the flags, not the restart.
+
+| Arm | Decode ms/token | tok/s | Against control |
+| --- | --- | --- | --- |
+| control, same path | 8.821 | 110.6 | — |
+| `--spec 8` | 9.034 | 108.0 | 2.4% slower |
+| `--suffix-draft 6` | 9.016 | 108.2 | 2.2% slower |
+| `--ple-io ram` | 9.041 | 107.9 | 2.5% slower |
+| `--prefill auto:16384` | 9.082 | 107.4 | 3.0% slower |
+| `--batch 2` | 12.361 | 78.6 | 40% slower single-stream |
+| `--expert-cache-per-layer 64` | did not start | — | — |
+
+Every single-flag move regresses, so the incumbent configuration is a local optimum for this decode
+workload. The prefill arm is inconclusive rather than negative: with a 14,467-token prompt the measured
+TTFT was 71.8 ms (control) against 70.3 ms (`auto:16384`), because the warm-up rep already populated the
+prompt cache, so the measured reps reused a prefilled prefix. A prefill claim needs a unique prompt per
+rep, which this harness does not yet do.
+
+**The hardware finding.** GPU0 is not on equal footing with GPU1, and it is not a software defect. The
+path to GPU0 is `00:01.2 -> 02:00.2 -> 03:00.0 -> 04:00.0`, and the upstream port at `02:00.2` advertises
+`LnkCap: Speed 8GT/s, Width x4`: the whole downstream path is capped at PCIe Gen3 x4. GPU1 at `08:00.0`
+advertises `16GT/s, Width x16` and reaches Gen4 x16 under load. The engine's own startup probe measures
+the consequence: lane A reports `2.9 GB/s host->device (pcie_frac 0.08)` on every one of its five
+recorded startups, against 26.2 GB/s (`0.55`) on lane B. Lane A's decode is only 5% slower because its
+expert cache hit rate is high (69.9-98.0% across the logged windows, against 96.0-98.7% on lane B), so
+most expert lookups never cross the link. Fixing this needs the card in a CPU x16 slot; no kernel or
+driver setting can widen `02:00.2`.
+
+**The lockup fixes.** A read-only audit traced ten unbounded waits; five are in the engine and are
+fixed here. `JobThread::wait` span `while (!idle()) yield` (generate.cpp:1755); the CUDA event waits
+called `cudaEventSynchronize` with no deadline at four sites, three of them unchecked;
+`StageThreads::run` waited on `pending_ == 0` with no deadline while assuming a stage cannot throw; the
+direct-file read took the unbounded branch whenever a caller passed `-1`, which the PLE reader did at
+three sites; and `kv_coordinator.cpp:747` waited on a condition variable with neither a predicate nor a
+deadline. Each now has a deadline and a defined failure path, and the success path is unchanged: only
+the never-returning path changes, from a hang to a reported error. The knobs are
+`STRATA_LOCKUP_TIMEOUT_MS` and `STRATA_IO_TIMEOUT_MS`, both defaulting to 180000 ms on the repository's
+own 180-second direct-read chunk deadline.
+
+The server and installer side is bounded too, in the same commit series: the response write carries an
+idle bound that fires only when a client stops reading (`STRATA_WRITE_IDLE_S`, 120 s, on the 90 s
+engine stall bound), the engine turn and the control lines have deadlines, the engine queues are
+bounded with backpressure, and the installer build gets a timeout plus a still-building heartbeat.
+
+**The build break this exposed.** `generate.cpp` did not compile under `STRATA_ENABLE_CUDA` at
+`3d7b80a34`: `native_dump_guard::collides` and `::accepted_rows` were called unqualified while the
+header declares them in `strata::program`. `just quality` cannot see a break like this because it never
+compiles the engine, and the two errors reproduce at the pre-merge commit, so this was pre-existing. It
+is fixed by qualifying the two call sites.
+
+**The gate.** `just quality` exits 0 on the merged tree: 26 of 26 checks pass, including the 865-test
+serve suite. An earlier run on the merge commit failed one check on
+`test_queue_wait_and_loading_are_attributed_separately`; that test fails at `3d7b80a34` in module scope
+and passes on the merged tree, so it is an order-dependent flake that the merge happened to fix, not a
+regression.
+
+**Measured on the hardware that matters.** The fixed engine builds under the production toolchain
+(Ninja, nvcc, g++-13, `-DSTRATA_GEOMETRY_QWEN4_35B`, sm_86) and its three new tests pass there:
+`direct_file_timeout_test` (an unbounded wait returned after 400 ms with 0 completions, and the
+completion path still delivers in 1 ms), `kv_coordinator_wait_test` (a silent store ended the wait after
+400 ms, an answering store in 0 ms), and `lockup_bounds_test` (a wedged job, stage, and CUDA event each
+returned in 300 ms). Deployed to lane A, the fixed engine decodes at 8.794 ms/token (110.9 tok/s)
+against 8.796 ms/token before the change: the bounds cost nothing on the success path.
+
+**Qwen4-35B-A3B against the other engines.** The phrase means `Qwen/Qwen4-35B-A3B` (~35B total, ~3.8B
+active, 256 routed experts, top-8, 1M context), not Qwen3.5-35B-A3B and not the `qwen4_exp`
+Flash-Next checkpoint that a naive `qwen4` grep credits. Strata already implements the hard parts:
+256x8 routing (`src/core/layer.cpp:419`, `src/core/mtp.cpp:1110`), the GDN plus QSA hybrid at 3:1 with
+`full_attention_interval` 4 (`include/strata/core/geometry.hpp:79`), hyper-connections, PLE n-gram with
+seven table formats, and the expert residency tiers. What it lacks, ranked by user-visible impact on
+one GPU plus system RAM: FP8 KV cache (`include/strata/kernels/kv_stream.hpp:48` offers only F16,
+Int8, Q4, and Hybrid), an expert disk-offload tier below the host-resident one, an MTP drafter derived
+for the 256x8 geometry rather than Flash-Next's 512x10, a native multimodal ViT, and FP8 trunk weights.
+llama.cpp merged the model (PR 33626) with GDN, QSA, PLE, and MTP complete and a three-tier MoE cache;
+SGLang has Paged Experts and merged the `qwen4_moe` mapping; vLLM merged the architecture but has no
+expert paging; MLX-LM is a draft PR; KTransformers has no Qwen4 architecture at all.
