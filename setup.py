@@ -60,6 +60,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 WIN = os.name == "nt"
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """A number of seconds from the environment (a bad or empty value is the default)."""
+    try:
+        value = float(os.environ.get(name) or default)
+    except ValueError:
+        value = default
+    return value if value > 0 else default
+
+
+# #1608: how long the engine build may take before it is ended and reported, and how often it says it is still
+# alive.  The bound is three times the 10-20 minutes docs/INSTALL.md gives for a source build, so a healthy build
+# never reaches it; a wedged nvcc or ninja is ended with a message instead of hanging the console for good.
+# STRATA_BUILD_TIMEOUT_S overrides the bound (in seconds).
+BUILD_TIMEOUT_S = _env_seconds("STRATA_BUILD_TIMEOUT_S", 3600.0)
+BUILD_BEAT_S = 60.0                # how often a long build says that it is still running
 # #214: every Hugging Face file comes from a fixed commit of its repository (the `sha` of
 # https://huggingface.co/api/models/<repo> when this was pinned), so a checkout installs the same files on any
 # day.  A revision the repository no longer has falls back to its current files, with a message (download()).
@@ -463,15 +480,61 @@ def ask(question, choices, default, yes):
         say(f"  please answer one of: {', '.join(choices)}")
 
 
-def run(cmd, cwd=None, env=None, check=True, quiet=False):
+def run(cmd, cwd=None, env=None, check=True, quiet=False, timeout=None, label=None):
+    """Run a command.  With `timeout` (seconds) the command is ended and reported when it overruns it, and a
+    heartbeat says it is still alive: a wedged compiler must not hang this console for good (#1608)."""
     say("  > " + " ".join(str(c) for c in cmd))
-    r = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env,
+    args = [str(c) for c in cmd]
+    if timeout:
+        return run_bounded(args, cwd=cwd, env=env, check=check, quiet=quiet, timeout=timeout, label=label)
+    r = subprocess.run(args, cwd=cwd, env=env,
                        stdout=subprocess.PIPE if quiet else None, stderr=subprocess.STDOUT if quiet else None,
                        text=True)
     if check and r.returncode != 0:
         if quiet and r.stdout:
             say(r.stdout[-4000:])
         fail(f"command failed (exit {r.returncode}): {Path(str(cmd[0])).name}")
+    return r
+
+
+def run_bounded(args, cwd=None, env=None, check=True, quiet=False, timeout=0, label=None):
+    """A command with a time limit and a heartbeat: a long build says that it is alive, and one that overruns the
+    limit is ended and reported instead of hanging the console for good (#1608)."""
+    name = label or Path(str(args[0])).name
+    started = time.monotonic()
+    if quiet:                                    # the output is collected: subprocess.run reads it while it runs
+        try:
+            r = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            if e.stdout:
+                say(e.stdout[-4000:] if isinstance(e.stdout, str) else e.stdout.decode("utf-8", "replace")[-4000:])
+            fail(f"{name} did not finish in {timeout:g} s (it was ended)")
+        if check and r.returncode != 0:
+            if r.stdout:
+                say(r.stdout[-4000:])
+            fail(f"command failed (exit {r.returncode}): {Path(str(args[0])).name}")
+        return r
+    proc = subprocess.Popen(args, cwd=cwd, env=env)
+    while True:
+        try:
+            proc.wait(timeout=BUILD_BEAT_S)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        left = time.monotonic() - started
+        if left > timeout:
+            proc.kill()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            fail(f"{name} did not finish in {timeout:g} s (it was ended): it is probably wedged - run it again and "
+                 "read the compiler's output above")
+        say(f"  still {name} ({int(left)} s so far) ...")
+    r = subprocess.CompletedProcess(args, proc.returncode, None, None)
+    if check and r.returncode != 0:
+        fail(f"command failed (exit {r.returncode}): {Path(str(args[0]).name)}")
     return r
 
 
@@ -3405,12 +3468,12 @@ def cmake_build(src, bdir, target, defs, vcvars, bat_name):
         bat.write_text(f'@echo off\r\ncall "{vcvars}" >nul\r\n{q(conf)} || exit /b 1\r\n{q(build)} && exit /b 0\r\n'
                        f'echo   (the build stopped - trying it once more)\r\n{q(build)} || exit /b 1\r\n',
                        encoding="utf-8")
-        run(["cmd", "/c", str(bat)])
+        run(["cmd", "/c", str(bat)], timeout=BUILD_TIMEOUT_S, label="the engine build")
     else:
-        run(conf)
-        if run(build, check=False).returncode != 0:
+        run(conf, timeout=BUILD_TIMEOUT_S, label="the build setup")
+        if run(build, check=False, timeout=BUILD_TIMEOUT_S, label="the engine build").returncode != 0:
             say("  (the build stopped - trying it once more)")
-            run(build)
+            run(build, timeout=BUILD_TIMEOUT_S, label="the engine build")
 
 
 ENGINE_SOURCES = ("CMakeLists.txt", "cmake", "src", "include", "third_party/ggml")

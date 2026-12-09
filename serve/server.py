@@ -264,8 +264,64 @@ try:
 except ValueError:
     ADMIT_SHORT_FIRST = 0
 ADMIT_MAX_WAIT_S = _timeout_env("STRATA_ADMIT_MAX_WAIT_S", 30.0) or 0.0
+# #1608: the bounds that keep a stalled client, a wedged engine or a dead request thread from pinning a thread or a
+# console for good.  Each one is an environment variable with a generous default, so a healthy request, a healthy
+# stream and a healthy build never reach them.
+
+# The response phase is bounded per write, not per response: an SSE stream is idle between tokens by design, so a
+# total deadline would end healthy streams.  One write may wait this long for the client to read it; a client that
+# stopped reading fills the socket buffer, the write blocks and this fires (a client disconnect, not a server
+# error).  STRATA_WRITE_IDLE_S overrides it (0 = off).  The default is above the engine's own stall bound
+# (ENGINE_STALL_S = 90 s): a client that read nothing for two minutes is not reading.
+WRITE_IDLE_S = _timeout_env("STRATA_WRITE_IDLE_S", 120.0)
+
+# The engine's turn (the FIFO) and its control lines: a request that waits longer than either ends with a loud
+# error instead of waiting for good.  STRATA_FIFO_WAIT_S and STRATA_CONTROL_WAIT_S override them (0 = off).  The
+# default is the repo's longest engine step (ENGINE_READY_S = 900 s).
+FIFO_WAIT_S = _timeout_env("STRATA_FIFO_WAIT_S", 900.0)
+CONTROL_WAIT_S = _timeout_env("STRATA_CONTROL_WAIT_S", 900.0)
+
+# The engine's line queues are bounded: a request thread that died (its reader is gone) cannot let them grow
+# without limit.  STRATA_ENGINE_QUEUE_MAX changes the bound (0 = the default).  The engine writes a line per prompt
+# chunk (PP) and a handful more per request, so 4096 is far above a healthy request's line count (a 100k-token
+# prompt read is a few hundred lines) and caps what a dead reader can hold at a few MiB.
+try:
+    ENGINE_QUEUE_MAX = int(os.environ.get("STRATA_ENGINE_QUEUE_MAX") or 4096)
+except ValueError:
+    ENGINE_QUEUE_MAX = 4096
+if ENGINE_QUEUE_MAX <= 0:
+    ENGINE_QUEUE_MAX = 4096
+# How long the engine's reader may hold up its output before the queue counts as stuck: backpressure first (the
+# producer waits for room), then a loud failure.  STRATA_QUEUE_BACKPRESSURE_S overrides it (0 = do not wait).  The
+# default is under the engine's stall bound (ENGINE_STALL_S = 90 s): a reader that takes a minute to take a line
+# is gone, not slow.
+QUEUE_BACKPRESSURE_S = _timeout_env("STRATA_QUEUE_BACKPRESSURE_S", 60.0)
 STALL_CPU_EPS_S = 0.5       # CPU seconds the engine may use in the whole stall window and still count as frozen
 STALL_IO_EPS_B = 1 << 20    # bytes read or written in that window
+
+
+def engine_queue() -> queue.Queue:
+    """The engine's line queue: bounded (ENGINE_QUEUE_MAX), so a request thread that died - its reader is gone -
+ cannot let it grow without limit."""
+    return queue.Queue(maxsize=ENGINE_QUEUE_MAX)
+
+
+def queue_put(q: queue.Queue, item, wait_s: float | None) -> bool:
+    """Put a line into a bounded queue with backpressure: the producer waits (up to wait_s) for room, so a slow
+    reader slows the engine down instead of losing its output.  False when the queue stays full: its reader is
+    gone, and the caller says so out loud instead of waiting for good."""
+    try:
+        q.put_nowait(item)
+        return True
+    except queue.Full:
+        pass
+    if not wait_s:
+        return False
+    try:
+        q.put(item, timeout=wait_s)
+        return True
+    except queue.Full:
+        return False
 
 
 def engine_frozen(base: tuple[float, int], now: tuple[float, int]) -> bool:
@@ -326,6 +382,11 @@ class ClientGone(Exception):
 
 class ModelBusy(RuntimeError):
     """Explicit model controls must not interrupt active or queued requests."""
+
+
+class EngineBusy(RuntimeError):
+    """#1608: the engine's control lines did not free up in time: the request that waited for them ends with a loud
+    error instead of waiting for good.  The engine itself may be fine - it is the turn that did not come."""
 
 
 class EngineSilent(EngineDied):
@@ -917,8 +978,9 @@ class StrataEngine:
         if self.info.get("engine"):
             self.info["version"] = str(self.info["engine"])
         self.ended = False                              # READY: alive from here (restart() set it True, #344)
+        self.overflow = None                            # #1608: why the engine's output queue stayed full (once)
         # the engine's stdout on a thread, so a request can wait with a timeout (heartbeats, cancel checks)
-        self.lines: queue.Queue = queue.Queue()
+        self.lines: queue.Queue = engine_queue()          # #1608: bounded, so a dead reader cannot grow it for good
         # --batch: concurrent requests in the engine's batch slots (see generate_batched).  The engine says how many
         # it runs (INFO batch_slots=N: it may have fewer than asked, or none, when they do not fit)
         asked = next((int(args[args.index(k) + 1]) for k in ("--batch", "--slots") if k in args), 0)
@@ -941,7 +1003,7 @@ class StrataEngine:
         # conversation cache - see pick_slot
         groups_run = int(self.info.get("batch_groups") or groups)
         self.slot_gs = gs if groups > 1 and groups_run > 1 else 0
-        self.slot_q = [queue.Queue() for _ in range(self.batch)]
+        self.slot_q = [engine_queue() for _ in range(self.batch)]
         self.slot_busy = [False] * self.batch
         # #1603: who owns a busy flag.  slot_claims: slots a request of this server picked or reserved and has not
         # given back; slot_releasing: slots handed to the background BDONE wait.  A busy slot in neither has no owner
@@ -991,18 +1053,38 @@ class StrataEngine:
                 break                           # publish EOF, never the trailing DONE
             if line.startswith(("BT ", "BDONE ")) and slot_q:   # --batch: a batch slot's own lines
                 try:
-                    slot_q[int(line.split()[1])].put(line)
-                    continue
+                    q = slot_q[int(line.split()[1])]
                 except (IndexError, ValueError):
-                    pass
-            lines.put(line)
+                    q = None
+                if q is not None:
+                    if queue_put(q, line, QUEUE_BACKPRESSURE_S):
+                        continue
+                    self._overflow(q)                   # that slot's reader is gone: its lines cannot be read
+                    break
+            if not queue_put(lines, line, QUEUE_BACKPRESSURE_S):
+                self._overflow(lines)                   # the reader is gone: the engine's output cannot be read
+                break
         if self.proc is proc:                           # a killed engine's pump must not mark its successor dead
             self.ended = True                           # its output closed: it is gone, even before the OS says so
             if line and line.startswith("ERR"):         # #997 #890: why it exited, though no request may read it
                 self.last_err = line[4:].strip()        # (a failed batch window: every request reads its slot)
-        lines.put(None)
+        queue_put(lines, None, 1.0)                      # the EOF: a full queue means the reader is gone (it timed out)
         for q in slot_q:
-            q.put(None)
+            queue_put(q, None, 1.0)
+
+    def _overflow(self, q) -> None:
+        """#1608: the engine's line queue stayed full: its reader is gone (a request thread that died), so the output
+        cannot be delivered.  The engine is ended (as a frozen one is) and the fact is said out loud: the request
+        ends with an error instead of waiting for a line nobody will read."""
+        if not getattr(self, "overflow", None):
+            self.overflow = "the engine's output queue stayed full: its reader is gone"
+            print(f"[strata] {self.overflow}; the engine is ended", flush=True)
+        proc = self.proc
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
 
     def death_note(self) -> str:
         """Why the engine most likely ended, from the end of its log: its own watchdog (issue #29), else RAM."""
@@ -1459,6 +1541,7 @@ class StrataEngine:
             self.waiting += 1
             self.wait_lens.append(entry)
         beat = time.monotonic()
+        waited = time.monotonic()
         try:
             while True:
                 if not self.alive() and not getattr(self, "starting", False):
@@ -1488,6 +1571,10 @@ class StrataEngine:
                         self.slot_cv.wait(timeout=0.5)
                 if cancel.is_set():
                     return False
+                if CONTROL_WAIT_S and time.monotonic() - waited >= CONTROL_WAIT_S:
+                    # #1608: the control lines did not free up (the engine is alive but never gives them): this
+                    # request ends with a loud error instead of waiting for good.
+                    raise EngineBusy(f"the engine's control lines did not free up in {CONTROL_WAIT_S:g} s")
                 if time.monotonic() - beat >= 10.0:     # a heartbeat every 10 s, as the engine's own wait
                     beat = time.monotonic()
                     yield None
@@ -3905,13 +3992,19 @@ class Service:
     @contextlib.contextmanager
     def _turn(self, cancel=None):
         """The engine's single turn (self.fifo) for an image encode.  #1999: a client that leaves while this request
-        waits for it gives its place up (ClientGone), as a queued generation does (#1619)."""
-        if cancel is None:
-            self.fifo.acquire()
-        else:
-            while not self.fifo.acquire(timeout=0.25):
-                if cancel.is_set():
-                    raise ClientGone()
+        waits for it gives its place up (ClientGone), as a queued generation does (#1619).  #1608: the wait itself
+        is bounded (FIFO_WAIT_S): a turn that never frees up ends the request with a loud error, not a wait for
+        good."""
+        deadline = None if not FIFO_WAIT_S else time.monotonic() + FIFO_WAIT_S
+        while True:
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                raise ModelBusy(f"the engine's turn did not free up in {FIFO_WAIT_S:g} s; try again when the "
+                                "running request has finished")
+            if self.fifo.acquire(timeout=0.25 if left is None else min(0.25, left)):
+                break
+            if cancel is not None and cancel.is_set():
+                raise ClientGone()
         try:
             yield
         finally:
@@ -5105,6 +5198,34 @@ def body_limit() -> int:
     return mib << 20 if mib > 0 else CHUNKED_BODY_MAX
 
 
+class IdleWriter:
+    """#1608: the response writer with an idle bound.  One write may not wait longer than WRITE_IDLE_S for the
+    client to read it.  The bound is on a blocked write, not on the gap between writes: an SSE stream is idle
+    between tokens by design, and a healthy client drains the buffer as it fills and never notices the bound.  A
+    client that stopped reading fills the buffer, the write blocks and the timeout ends it - that is a client
+    disconnect, not a server error."""
+
+    def __init__(self, wfile, sock):
+        self._w, self._sock = wfile, sock
+
+    def write(self, data):
+        idle = WRITE_IDLE_S
+        if not idle:
+            return self._w.write(data)
+        old = self._sock.gettimeout()
+        try:
+            self._sock.settimeout(idle)
+            return self._w.write(data)
+        finally:
+            self._sock.settimeout(old)
+
+    def flush(self):
+        return self._w.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__["_w"], name)
+
+
 class BadBody(Exception):
     """A request body that cannot be read (a malformed or oversized chunked body): the status and the sentence."""
 
@@ -5121,6 +5242,12 @@ def make_handler(svc: Service):
         watch_done = None                                   # #430 #431: stops this request's disconnect watcher
         body_read = False                                   # whether a handler took this request's body
         DRAIN_SECONDS = 5                                   # the longest an unread body is read and dropped
+
+        def setup(self):
+            # #1608: every write of the response phase is bounded (IdleWriter): a client that stopped reading
+            # cannot pin this thread for good.  The reads (the request body) keep their own bounds.
+            super().setup()
+            self.wfile = IdleWriter(self.wfile, self.connection)
 
         def log_message(self, fmt, *args):
             pass
@@ -5295,6 +5422,8 @@ def make_handler(svc: Service):
                     try:
                         readable, _, _ = select.select([sock], [], [], 0)
                         gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+                    except socket.timeout:
+                        continue                          # #1608: the socket had the write bound set on it: no hang-up
                     except (ConnectionError, TimeoutError):
                         gone = True
                     except (OSError, ValueError):            # the socket was closed here: the request has ended
@@ -5663,7 +5792,7 @@ def make_handler(svc: Service):
             except StructuredOutputError as e:
                 self._json(502, {"error": {"type": "structured_output_failed", "code": "structured_output_failed",
                                           "message": str(e)}})
-            except (GpuBusy, EngineStarting) as e:
+            except (GpuBusy, EngineStarting, EngineBusy) as e:   # #1608: the control lines did not free up
                 ra = getattr(e, "retry_after", None)       # #1997 / #1994: a refusal that is worth retrying
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}},
                            headers={"Retry-After": int(ra)} if ra else None)
@@ -5980,6 +6109,10 @@ def make_handler(svc: Service):
                 self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 chunks.close()
+            except EngineBusy as e:                          # #1608: mid-stream: the control lines did not free up
+                err = {"error": {"type": "server_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
             except EngineDied as e:                          # mid-stream: say so, then end the stream properly
                 err = {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}}
                 self._note(error=err["error"])
@@ -6085,6 +6218,8 @@ def make_handler(svc: Service):
                 self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 items.close()
+            except EngineBusy as e:                          # #1608: mid-stream: the control lines did not free up
+                self._responses_failed(asm, str(e), "server_error", send)
             except EngineDied as e:                          # mid-stream: response.failed, then the stream ends
                 self._responses_failed(asm, f"{e}; the next request restarts it", "server_error", send)
             except StructuredOutputError as e:
@@ -6204,6 +6339,10 @@ def make_handler(svc: Service):
                 self._note(outcome="disconnected")
                 cancel.set()
                 events.close()
+            except EngineBusy as e:                          # #1608: mid-stream: Anthropic's error event
+                err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
             except EngineDied as e:                          # mid-stream: Anthropic's error event
                 err = {"type": "error", "error": {"type": "api_error", "message": f"{e}; the next request restarts it"}}
                 self._note(error=err["error"])
