@@ -3014,7 +3014,18 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    strata::core::set_peer_portable(o.peer_device >= 1);   // multi-GPU: the Portable flag on mapped host buffers only with a peer device (before any allocation)
+    // STRATA_PRIMARY_DEVICE: which VISIBLE device the engine's own session runs on.  The Windows HIP runtime
+    // enumerates the cards in a fixed order no HIP_VISIBLE_DEVICES list can change (it only filters), so with a
+    // slower card first a run could only put the model on it (RX 6600 before RX 6800).  0 (unset) is upstream's
+    // behavior; the helper caches and the peer tier follow it, a layer split still assumes device 0 (see below).
+    const int primary_device = [] {
+        const char* v = std::getenv("STRATA_PRIMARY_DEVICE");
+        const int n = v != nullptr ? std::atoi(v) : 0;
+        return n > 0 ? n : 0;
+    }();
+    strata::core::set_primary_device(primary_device);
+    const bool peer_active = o.peer_device >= 0 && o.peer_device != primary_device;
+    strata::core::set_peer_portable(peer_active);   // multi-GPU: the Portable flag on mapped host buffers only with a peer device (before any allocation)
     {   // the RAM guard (parking, session save/restore): --memory-limit-mib, else STRATA_MEMORY_LIMIT_MIB, else none
         int64_t mib = o.memory_limit_mib;
         if (mib < 0) {
@@ -3050,16 +3061,6 @@ int main(int argc, char** argv) {
     if (o.serve && o.conversation_cache_mib > 0 && (o.prompt_cache == 0 || o.conversation_cache_slots == 0))
         std::fprintf(stderr, "strata serve: warning: conversation caching is disabled by %s\n",
                      o.prompt_cache == 0 ? "--prompt-cache 0" : "--conversation-cache-slots 0");
-    // STRATA_PRIMARY_DEVICE: which VISIBLE device the engine's own session runs on.  The Windows HIP runtime
-    // enumerates the cards in a fixed order no HIP_VISIBLE_DEVICES list can change (it only filters), so with a
-    // slower card first a run could only put the model on it (RX 6600 before RX 6800).  0 (unset) is upstream's
-    // behavior; the helper caches and the peer tier follow it, a layer split still assumes device 0 (see below).
-    const int primary_device = [] {
-        const char* v = std::getenv("STRATA_PRIMARY_DEVICE");
-        const int n = v != nullptr ? std::atoi(v) : 0;
-        return n > 0 ? n : 0;
-    }();
-    strata::core::set_primary_device(primary_device);
     // parking with --layer-split saves every stage (SavedConversation::stage_images)
     // Layer split (multi-GPU): the later stages run layers [K_i, K_i+1) on their own GPUs (--split-device, default
     // the next visible ones); "auto" places the K from each GPU's free VRAM once the weights are in (below).  KV
@@ -3521,7 +3522,12 @@ int main(int argc, char** argv) {
     }
     // the peer tier is the second card's only user: a layer split or a remote expert cache would put a second engine
     // part (and a second copy of the same experts) on it
-    if (o.peer_device >= 1 && (!o.layer_split.empty() || o.expert_cache_remote[0] > 0)) {
+    if (o.peer_device >= 0 && o.peer_device == primary_device) {
+        std::fprintf(stderr, "strata generate: --peer-device %d cannot be the primary device "
+                             "(STRATA_PRIMARY_DEVICE=%d)\n", o.peer_device, primary_device);
+        return 2;
+    }
+    if (peer_active && (!o.layer_split.empty() || o.expert_cache_remote[0] > 0)) {
         std::fprintf(stderr, "strata generate: --peer-device cannot be combined with %s\n",
                      !o.layer_split.empty() ? "--layer-split (use one or the other)"
                                             : "--expert-cache-device1..3 (the peer tier already caches experts there)");
@@ -3714,6 +3720,7 @@ int main(int argc, char** argv) {
             o.pcie_frac_auto = o.layer_split.empty();
             o.pcie_probe_gbps = bw;
 #endif
+            strata::core::set_device_link_gbps(primary_device, bw);
         } else if (bw > 0.0) {
             o.pcie_frac = pcie_frac_for_gbps(bw, base);
             std::fprintf(stderr, "strata generate: PCIe probe: %.1f GB/s host->device (best of %s) -> pcie_frac %.2f "
@@ -3724,9 +3731,17 @@ int main(int argc, char** argv) {
             o.pcie_frac_auto = (o.layer_split.empty() || pcie_auto_split_ok()) && !pf_old &&
                                (decode_defaults_arch_ok() || pcie_auto_fork_arch_ok());
             o.pcie_probe_gbps = bw;
+            strata::core::set_device_link_gbps(primary_device, bw);
         } else {
             o.pcie_frac = base;
             std::fprintf(stderr, "strata generate: PCIe probe failed -> pcie_frac default %.2f\n", base);
+        }
+    }
+    if (strata::core::device_link_gbps(primary_device) <= 0.0 && (peer_active || multi_gpu || remote_caches)) {
+        const double bw = probe_pcie_h2d_gbps();
+        if (bw > 0.0) {
+            o.pcie_probe_gbps = bw;
+            strata::core::set_device_link_gbps(primary_device, bw);
         }
     }
     // STRATA_PCIE_BALANCE=1 (opt-in): each verify layer's PCIe count from measured costs (Verifier::set_pcie_balance)
@@ -4411,7 +4426,7 @@ int main(int argc, char** argv) {
                         : split_devs.size() > 1 && o.adapt_async ? "not with --adapt-async on three or more stages"
                         : o.mtp.empty() || o.spec < 2 ? "it needs the MTP drafter (--mtp, --spec)"
                         : o.batch != 0 ? "not with --batch slots"
-                        : o.peer_device >= 1 ? "not with --peer-device"
+                        : peer_active ? "not with --peer-device"
                         : helpers ? "not with the helper caches (--expert-cache-device1..3, --remote-expert-opt)"
                         : nullptr;
         if (off != nullptr) {
@@ -4518,10 +4533,17 @@ int main(int argc, char** argv) {
         if (!pcie_given && native_pack) {
             std::string bursts;
             const double bw = probe_pcie_h2d_gbps(&bursts);
-            if (bw > 0.0) st.pcie_frac = pcie_frac_for_gbps(bw, 0.55);
+            if (bw > 0.0) {
+                st.pcie_frac = pcie_frac_for_gbps(bw, 0.55);
+                strata::core::set_device_link_gbps(st.dev, bw);
+            }
             st.link_gbps = bw;
             std::fprintf(stderr, "strata generate: layer split: CUDA%d PCIe probe %.1f GB/s (best of %s) -> pcie_frac "
                                  "%.2f\n", st.dev, bw, bursts.c_str(), st.pcie_frac);
+        } else if (strata::core::device_link_gbps(st.dev) <= 0.0) {
+            const double bw = probe_pcie_h2d_gbps();
+            st.link_gbps = bw;
+            if (bw > 0.0) strata::core::set_device_link_gbps(st.dev, bw);
         }
         if (!late_weights) {
             size_t fb = 0, tb = 0;
@@ -4558,7 +4580,7 @@ int main(int argc, char** argv) {
         // STRATA_PEER_HOT_AT (default 8700, ~ the primary's slots) ranks, every pair with floor((r+1)f) > floor(rf)
         // moves to just after that point: the primary fills past them, the peer (which takes what the primary does
         // not hold, in order) gets them first.
-        if (o.peer_device >= 1) {   // default 0.45 (measured: 0.3-0.6 all better than 0; 0 = off, e.g. for the gate)
+        if (peer_active) {   // default 0.45 (measured: 0.3-0.6 all better than 0; 0 = off, e.g. for the gate)
             const char* ph = std::getenv("STRATA_PEER_HOT");
             const double f = ph ? std::atof(ph) : 0.45;
             const char* pa = std::getenv("STRATA_PEER_HOT_AT");
@@ -4740,6 +4762,7 @@ int main(int argc, char** argv) {
             const strata::core::OnDevice on(dev);
             std::string bursts;
             link_gbps[(size_t) i] = native_pack ? probe_pcie_h2d_gbps(&bursts) : -1.0;
+            if (link_gbps[(size_t) i] > 0.0) strata::core::set_device_link_gbps(dev, link_gbps[(size_t) i]);
         }
         // #2007: relative to the fastest stage's link and only from a 4x gap on (split_rules::link_miss_scale): a
         // symmetric rig, or a moderate gap, keeps the fitted formula.  STRATA_SPLIT_LINK_ABS=1: 0.1.41's 20 GB/s rule.
@@ -5946,7 +5969,7 @@ int main(int argc, char** argv) {
         size_t pin_nonres = 0;                               // (how many of them are the non-resident estimate)
         if (const char* pn = std::getenv("STRATA_PIN_BY_NEED"); pn != nullptr && pn[0] != '\0' && pn[0] != '0') {
             const char* off_why = profile.empty() ? "it needs --expert-profile (the ranking)"
-                                : multi_gpu || o.peer_device >= 1 ? "not with a layer split or a peer GPU"
+                                : multi_gpu || peer_active ? "not with a layer split or a peer GPU"
                                 : std::any_of(o.expert_cache_remote.begin(), o.expert_cache_remote.end(),
                                               [](int n) { return n > 0; }) ? "not with helper caches on other GPUs"
                                 : nullptr;
@@ -6781,6 +6804,11 @@ int main(int argc, char** argv) {
                     claimed[(size_t) pr.first * (size_t) g.n_expert + (size_t) pr.second] = 1;
         for (int r = 0; r < 3; ++r) if (o.expert_cache_remote[(size_t) r] > 0) {
             if (remote_opt) remote_opt->attach(remote_experts[(size_t) r]);
+            if (strata::core::device_link_gbps(remote_dev[r]) <= 0.0) {
+                const strata::core::OnDevice on_rem(remote_dev[r]);
+                const double bw = probe_pcie_h2d_gbps();
+                if (bw > 0.0) strata::core::set_device_link_gbps(remote_dev[r], bw);
+            }
             if (!remote_experts[(size_t) r].open(remote_dev[r], o.expert_cache_remote[(size_t) r],
                      g.n_layers, g.n_expert, by_device[(size_t) r], xcache, *srcp, claimed, err,
                      o.expert_cache_remote_auto[(size_t) r])) {
@@ -6795,11 +6823,18 @@ int main(int argc, char** argv) {
 
     // ---- Multi-GPU: the second GPU's expert tier, filled with the ranked pairs the primary does not hold
     strata::core::PeerExperts peer;
-    if (o.peer_device >= 1) {
+    if (peer_active) {
         if (profile.empty() || srcp == nullptr || o.expert_cache <= 0) {
             std::fprintf(stderr, "strata generate: --peer-device needs --expert-profile and the expert cache\n");
             return 1;
         }
+        double peer_bw = strata::core::device_link_gbps(o.peer_device);
+        if (peer_bw <= 0.0) {
+            const strata::core::OnDevice on_peer(o.peer_device);
+            peer_bw = probe_pcie_h2d_gbps();
+            if (peer_bw > 0.0) strata::core::set_device_link_gbps(o.peer_device, peer_bw);
+        }
+        peer.set_link_gbps(strata::core::device_link_gbps(primary_device), peer_bw);
         const auto tp0 = Clock::now();
         if (!peer.open(o.peer_device, profile, xcache, *srcp, g.n_layers, g.n_expert, o.peer_reserve_mib, o.peer_slots,
                        err)) {
@@ -6810,6 +6845,33 @@ int main(int argc, char** argv) {
                              "%lld that is %lld of %lld on the GPUs\n", o.peer_device, (long long) peer.resident(), peer.gib(),
                      std::chrono::duration<double>(Clock::now() - tp0).count(), (long long) xcache.slots(),
                      (long long) (peer.resident() + xcache.slots()), (long long) (g.n_layers * g.n_expert));
+    }
+    {
+        std::vector<int> active_devs{primary_device};
+        if (multi_gpu)
+            for (const auto& st : stages) active_devs.push_back(st->dev);
+        if (peer.valid()) active_devs.push_back(peer.device());
+        for (int r = 0; r < 3; ++r)
+            if (o.expert_cache_remote[(size_t) r] > 0 && remote_experts[(size_t) r].resident() > 0)
+                active_devs.push_back(remote_dev[r]);
+        if (active_devs.size() > 1) {
+            int hi_dev = active_devs[0], lo_dev = active_devs[0];
+            double hi_bw = strata::core::device_link_gbps(hi_dev), lo_bw = hi_bw;
+            for (size_t i = 1; i < active_devs.size(); ++i) {
+                const int d = active_devs[i];
+                const double bw = strata::core::device_link_gbps(d);
+                if (bw > 0.0 && (hi_bw <= 0.0 || bw > hi_bw)) { hi_dev = d; hi_bw = bw; }
+                if (bw > 0.0 && (lo_bw <= 0.0 || bw <= lo_bw)) { lo_dev = d; lo_bw = bw; }
+            }
+            if (hi_bw > 0.0 && lo_bw > 0.0) {
+                const double ratio = hi_bw / lo_bw;
+                const bool helper_off = strata::program::split_rules::helper_stream_cap(hi_bw, lo_bw, 1.0) == 0.0;
+                std::fprintf(stderr, "strata generate: [two-tier] Tier-1 CUDA%d %.1f GB/s vs Tier-2 CUDA%d %.1f GB/s, "
+                                     "ratio %.1fx%s\n",
+                             hi_dev, hi_bw, lo_dev, lo_bw, ratio,
+                             helper_off ? ", helper streaming disabled on slow tier" : "");
+            }
+        }
     }
 
     if (remote_opt && !remote_opt->init(err)) { std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }
@@ -9991,7 +10053,9 @@ int main(int argc, char** argv) {
             for (int st = 1; st < n_stages; ++st) {
                 GpuStage& gs = *stages[(size_t) st - 1];
                 if (!(gs.link_gbps > 0.0)) continue;
-                gs.pcie_frac = std::min(0.60, std::max(0.10, std::round(gs.link_gbps / (gs.link_gbps +
+                const double floor = strata::program::split_rules::pcie_auto_split_floor(
+                    pcie_frac_for_gbps(gs.link_gbps, 0.55));
+                gs.pcie_frac = std::min(0.60, std::max(floor, std::round(gs.link_gbps / (gs.link_gbps +
                                    PcieAuto::kPoolFactor * rate) * 20.0) / 20.0));
                 split_drive.pcie_num[st] = num_of(gs.pcie_frac);
                 split_drive_b.pcie_num[st] = split_drive.pcie_num[st];
@@ -12053,7 +12117,7 @@ int main(int argc, char** argv) {
                 strata::core::progress_at(save ? "saving a session" : "restoring a session");
                 if (path.empty()) { refuse("missing path"); continue; }
                 if (!stages.empty() || multi_gpu) { refuse("session files do not support --layer-split"); continue; }
-                if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
+                if (peer_active) { refuse("session files do not support --peer-device"); continue; }
                 if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
                 if (o.prompt_cache <= 0) { refuse("session files need --prompt-cache > 0"); continue; }
                 if (!ver.wait_commit(err)) {

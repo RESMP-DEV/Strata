@@ -42,6 +42,7 @@
 #include "strata/prefill/moe_mmq.hpp"
 #include "strata/core/peer_experts.hpp"
 #include "strata/prefill/kernels.hpp"
+#include "strata/program/split_rules.hpp"
 
 #include <cuda_runtime.h>
 
@@ -1840,14 +1841,17 @@ bool split_help_env() {
 // 1440 (1609), 6K 1811 / 1660 / 1471 (2038), 8K 1895 / 1804 / 1663 (2230) - the best share falls with T and from ~4K
 // none pays, which this rule follows (0.41 at 1.5K, 0.32 at 3K, off from ~3.3K).
 // STRATA_PREFILL_HELP_FRAC sets the share for every T.
-double split_help_frac(int64_t T) {
+double split_help_frac(int64_t T, double primary_gbps = 0.0, double helper_gbps = 0.0) {
     static const double fixed = [] {
         const char* e = std::getenv("STRATA_PREFILL_HELP_FRAC");
         return e ? std::clamp(std::atof(e), 0.0, 1.0) : -1.0;
     }();
-    if (fixed >= 0.0) return fixed;
-    const double f = std::min(0.45, 0.5 - (double) T / 16384.0);
-    return f >= 0.3 ? f : 0.0;
+    const double base = [&] {
+        if (fixed >= 0.0) return fixed;
+        const double f = std::min(0.45, 0.5 - (double) T / 16384.0);
+        return f >= 0.3 ? f : 0.0;
+    }();
+    return strata::program::split_rules::helper_stream_cap(primary_gbps, helper_gbps, base);
 }
 }  // namespace
 
@@ -1857,6 +1861,9 @@ bool Prefill::set_stage_helper(Prefill* helper, std::string& err) {
     if (helper == nullptr || helper == this || !split_help_env()) return true;
     const Impl& h = *helper->impl_;
     if (m.device < 0 || h.device < 0 || h.device == m.device || !mmq_plan().any) return true;
+    if (strata::program::split_rules::helper_stream_cap(
+            core::device_link_gbps(m.device), core::device_link_gbps(h.device), 1.0) == 0.0)
+        return true;
     auto pp = std::make_unique<PeerPrefill>();
     pp->peer = nullptr;   // stream-only: it holds no experts, it streams a share of this stage's
     pp->compact = true;
@@ -1896,7 +1903,8 @@ bool Prefill::set_stage_helper(Prefill* helper, std::string& err) {
 bool Prefill::bind_stage_helper(int64_t T) {
     Impl& m = *impl_;
     if (!m.help_pp || helper_ == nullptr || m.pp) return false;
-    const double frac = split_help_frac(T);
+    const double frac = split_help_frac(T, core::device_link_gbps(m.device),
+                                        core::device_link_gbps(helper_->impl_->device));
     if (frac <= 0.0 || T < stream_all_min() || m.src == nullptr || m.ring <= STAGE || fused_ring()) return false;
     const strata::kernels::cpu::ExpertLayout& lay = strata::kernels::cpu::expert_layout();
     for (int64_t l = stage_lb_; l < stage_le_; ++l) {
@@ -2024,7 +2032,14 @@ bool Prefill::set_peer(core::PeerExperts* peer, int64_t cap_rows, std::string& e
         pp->Dm_b[1] = (float*) take((size_t) Gr * N * 4);
         for (int b = 0; b < 2 && ok; ++b) ok = cudaEventCreateWithFlags(&pp->ev_dm[b], cudaEventDisableTiming) == cudaSuccess;
         const char* fs = std::getenv("STRATA_PF_PEER_STREAM");
-        pp->ps_frac = fs ? std::atof(fs) : 0.35;   // measured: 0.25-0.5 all ~1950-1970 at 32K, 0.35 best
+        const double base_ps = fs ? std::atof(fs) : 0.35;   // measured: 0.25-0.5 all ~1950-1970 at 32K, 0.35 best
+        const double primary_gbps = peer->primary_link_gbps() > 0.0
+                                        ? peer->primary_link_gbps()
+                                        : core::device_link_gbps(m.device);
+        const double peer_gbps = peer->peer_link_gbps() > 0.0
+                                     ? peer->peer_link_gbps()
+                                     : core::device_link_gbps(peer->device());
+        pp->ps_frac = strata::program::split_rules::helper_stream_cap(primary_gbps, peer_gbps, base_ps);
         if (pp->ps_frac > 0.0 && !mp.fallback && m.T_max >= stream_all_min()) {
             pp->RP = 48;
             if (const char* pr = std::getenv("STRATA_PF_PEER_RING"); pr != nullptr) pp->RP = std::atoi(pr);

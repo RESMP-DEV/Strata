@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -21,6 +23,22 @@ namespace strata::core {
 static bool g_peer_portable = false;
 void set_peer_portable(bool on) { g_peer_portable = on; }
 bool peer_portable() { return g_peer_portable; }
+
+static std::mutex g_link_mu;
+static std::map<int, double> g_link_gbps;
+
+void set_device_link_gbps(int device, double gbps) {
+    if (device < 0 || !(gbps > 0.0)) return;
+    std::lock_guard<std::mutex> lk(g_link_mu);
+    g_link_gbps[device] = gbps;
+}
+
+double device_link_gbps(int device) {
+    if (device < 0) return 0.0;
+    std::lock_guard<std::mutex> lk(g_link_mu);
+    const auto it = g_link_gbps.find(device);
+    return it != g_link_gbps.end() ? it->second : 0.0;
+}
 
 namespace {
 
@@ -36,7 +54,7 @@ struct Meta {                           // one block, uploaded with one copy per
     int32_t out_row[CAP];               // multi-GPU: compact row -> entry row in the host `out`
 };
 
-/// Switches the calling thread to `dev` and back.  The engine's own thread lives on device 0.
+/// Switches the calling thread to `dev` and back.  The engine's own thread lives on primary_device().
 struct On {
     int prev = 0;
     explicit On(int dev) { cudaGetDevice(&prev); if (prev != dev) cudaSetDevice(dev); }
@@ -53,13 +71,13 @@ bool p2p_copies_data(int device) {
     std::vector<float> h(kN), back(kN);
     for (size_t i = 0; i < kN; ++i) h[i] = 1.0f + (float) ((i * 2654435761u) % 4093u);
     float* d[2] = {nullptr, nullptr};
-    const int dev[2] = {0, device};
+    const int dev[2] = {primary_device(), device};
     bool ok = true, tested = true;
     for (int k = 0; k < 2 && tested; ++k) {
         On on(dev[k]);
         if (cudaMalloc((void**) &d[k], kN * 4) != cudaSuccess) { cudaGetLastError(); tested = false; }
     }
-    for (int dir = 0; dir < 2 && tested && ok; ++dir) {   // 0: device 0 -> peer, 1: peer -> device 0
+    for (int dir = 0; dir < 2 && tested && ok; ++dir) {   // 0: primary -> peer, 1: peer -> primary
         const int from = dir == 0 ? 0 : 1, to = 1 - from;
         {
             On on(dev[from]);
@@ -125,9 +143,12 @@ bool PeerExperts::open(int device, const std::vector<std::pair<int32_t, int32_t>
     close();
     int count = 0;
     if (!ck(cudaGetDeviceCount(&count), "cudaGetDeviceCount", err)) return false;
-    if (device < 1 || device >= count) {
-        err = "peer experts: CUDA device " + std::to_string(device) + " is not visible (" + std::to_string(count) +
-              " devices; set CUDA_VISIBLE_DEVICES)";
+    if (device < 0 || device >= count || device == primary_device()) {
+        err = device == primary_device()
+                  ? "peer experts: CUDA device " + std::to_string(device) +
+                        " is already the primary device (STRATA_PRIMARY_DEVICE)"
+                  : "peer experts: CUDA device " + std::to_string(device) + " is not visible (" +
+                        std::to_string(count) + " devices; set CUDA_VISIBLE_DEVICES)";
         return false;
     }
     const auto& lay = strata::kernels::cpu::expert_layout();
@@ -154,8 +175,8 @@ bool PeerExperts::open(int device, const std::vector<std::pair<int32_t, int32_t>
                 std::fprintf(stderr, "strata: peer GPU %d: peer access is enabled but a test copy between the two GPUs arrived wrong "
                                      "(a host bridge between them, no real P2P): the prompt path takes the host route instead "
                                      "(STRATA_PEER_NO_P2P=1 does that by hand)\n", device);
-                { On q0(0); cudaDeviceDisablePeerAccess(device); cudaGetLastError(); }
-                { On q1(device); cudaDeviceDisablePeerAccess(0); cudaGetLastError(); }
+                { On q0(primary_device()); cudaDeviceDisablePeerAccess(device); cudaGetLastError(); }
+                { On q1(device); cudaDeviceDisablePeerAccess(primary_device()); cudaGetLastError(); }
                 p2p_ = false;
             }
         }
@@ -232,6 +253,8 @@ bool PeerExperts::open(int device, const std::vector<std::pair<int32_t, int32_t>
         return false;
     }
     resident_ = (int64_t) pick.size();
+    if (primary_link_gbps_ <= 0.0) primary_link_gbps_ = device_link_gbps(primary_device());
+    if (peer_link_gbps_ <= 0.0) peer_link_gbps_ = device_link_gbps(device);
     return true;
 }
 

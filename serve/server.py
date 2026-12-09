@@ -2907,7 +2907,143 @@ def gpu_vram_mib(indices: list[int], hip: bool = False) -> dict[int, int] | None
     return out
 
 
-def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
+_PCIE_GEN_BY_GTS = {2.5: 1, 5.0: 2, 8.0: 3, 16.0: 4, 32.0: 5, 64.0: 6}
+_PCIE_GBPS_PER_LANE = {1: 0.25, 2: 0.5, 3: 0.985, 4: 1.97, 5: 3.94, 6: 7.56}
+
+
+def _is_pci_bdf(name: str) -> bool:
+    return (len(name) == 12 and name[4] == ":" and name[7] == ":" and name[10] == "."
+            and name[11] in "01234567"
+            and all(c in "0123456789abcdefABCDEF" for c in name[:4] + name[5:7] + name[8:10]))
+
+
+def _sysfs_pcie_score(dev_dir: str) -> float:
+    real = os.path.realpath(dev_dir)
+    hops, prefix = [], []
+    for part in real.split(os.sep):
+        prefix.append(part)
+        if _is_pci_bdf(part):
+            hops.append(os.sep.join(prefix) or os.sep)
+    if not hops:
+        hops = [dev_dir]
+    gens, widths = [], []
+    for d in hops:
+        try:
+            with open(os.path.join(d, "max_link_speed"), encoding="utf-8") as f:
+                gts = float(f.read().strip().split()[0])
+            gen = _PCIE_GEN_BY_GTS.get(gts)
+            if gen:
+                gens.append(gen)
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            with open(os.path.join(d, "max_link_width"), encoding="utf-8") as f:
+                w = int(f.read().strip())
+            if w > 0:
+                widths.append(w)
+        except (OSError, ValueError):
+            pass
+    if not gens or not widths:
+        return 0.0
+    rate = _PCIE_GBPS_PER_LANE.get(min(gens), 0.0)
+    return round(rate * min(widths), 4) if rate > 0.0 else 0.0
+
+
+def gpu_pcie_scores(gpus: list[int], sysfs_root: str = "/sys/bus/pci/devices") -> dict[int, float]:
+    """PCIe link capability score (approx. unidirectional GB/s) per GPU index.
+    Reads Linux sysfs max_link_speed/max_link_width or nvidia-smi pcie.link.gen.max/width.max;
+    returns empty/zeros on non-Linux, mock GPUs, or errors."""
+    want = [int(i) for i in gpus]
+    if not want:
+        return {}
+    out: dict[int, float] = {i: 0.0 for i in want}
+    try:
+        r = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,pcie.link.gen.max,pcie.link.width.max",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode == 0:
+            for line in r.stdout.splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 3:
+                    continue
+                try:
+                    idx, gen, width = int(parts[0]), int(parts[1]), int(parts[2])
+                except ValueError:
+                    continue
+                if idx in out and gen in _PCIE_GBPS_PER_LANE and width > 0:
+                    out[idx] = round(_PCIE_GBPS_PER_LANE[gen] * width, 4)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if os.path.isdir(sysfs_root):
+        bus_map: dict[int, str] = {}
+        if sysfs_root == "/sys/bus/pci/devices":
+            try:
+                rb = subprocess.run(
+                    ["nvidia-smi", "--query-gpu=index,pci.bus_id", "--format=csv,noheader"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if rb.returncode == 0:
+                    for line in rb.stdout.splitlines():
+                        parts = [p.strip() for p in line.split(",")]
+                        if len(parts) < 2:
+                            continue
+                        try:
+                            idx = int(parts[0])
+                        except ValueError:
+                            continue
+                        bdf = parts[1].lower()
+                        if len(bdf) == 16 and bdf.startswith("00000000:"):
+                            bdf = bdf[4:]
+                        if _is_pci_bdf(bdf):
+                            bus_map[idx] = os.path.join(sysfs_root, bdf)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            if not bus_map:
+                try:
+                    from serve.telemetry import amd_device_dir
+                    for i in want:
+                        d = amd_device_dir(i)
+                        if d:
+                            bus_map[i] = d
+                except Exception:
+                    pass
+        else:
+            gpu_bdfs = []
+            for e in sorted(os.listdir(sysfs_root)):
+                if not _is_pci_bdf(e):
+                    continue
+                p = os.path.join(sysfs_root, e)
+                cls_path = os.path.join(p, "class")
+                vnd_path = os.path.join(p, "vendor")
+                if os.path.isfile(cls_path):
+                    try:
+                        with open(cls_path, encoding="utf-8") as f:
+                            if not f.read().strip().lower().startswith("0x03"):
+                                continue
+                    except OSError:
+                        continue
+                if os.path.isfile(vnd_path):
+                    try:
+                        with open(vnd_path, encoding="utf-8") as f:
+                            if f.read().strip().lower() not in ("0x10de", "0x1002"):
+                                continue
+                    except OSError:
+                        continue
+                gpu_bdfs.append(p)
+            for idx, p in enumerate(gpu_bdfs):
+                bus_map[idx] = p
+        for i in want:
+            dev_dir = bus_map.get(i)
+            if dev_dir and os.path.isdir(dev_dir):
+                s = _sysfs_pcie_score(dev_dir)
+                if s > 0.0:
+                    out[i] = min(out[i], s) if out[i] > 0.0 else s
+    return out
+
+
+def ordered_gpus(cfg: dict, scores=None, vrams=None, pcie_scores=None) -> list[int]:
     """#1352: the cards of a layer split in the order the engine stages them.  With "layer_split": "auto" (the
     default) the faster card goes LAST - the last stage runs the head, the draft layer and the verify, and a prompt
     chunk waits on it (the reporter's 4070 Ti SUPER + 5060 Ti: a 6K prompt took 50 s one way round and 15 s the
@@ -2916,7 +3052,10 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     manual "layer_split" ("24") also keeps it: the user placed the layers.  #1576: the reorder is skipped when it
     would land the last stage on a card with less total VRAM than the one the config put there - that stage's head,
     draft and verify have a floor the smaller card cannot afford.  scores/vrams: {index: value} (tests); None asks
-    the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam)."""
+    the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam).
+    Two-tier PCIe tie-break: when cards are within the 5% compute/VRAM tie band and have unequal PCIe link scores,
+    the higher-link GPU (Tier 1) orders ahead of the slower-link GPU (Tier 2) unless STRATA_GPU_TIER_SORT=0 or
+    "tier_order": "explicit"."""
     gl = gpu_list(cfg)
     if len(gl) < 2 or cfg.get("gpu_order") == "as_given":
         return gl
@@ -2928,7 +3067,23 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     if not sc or any(i not in sc for i in gl):
         return gl
     if max(sc[i] for i in gl) < 1.05 * min(sc[i] for i in gl):
-        return gl     # #1760: cards within 5% of each other are the same card (two 5070 Ti read 1.2% apart on the clock): keep the order
+        tier_sort = os.environ.get("STRATA_GPU_TIER_SORT") != "0" and cfg.get("tier_order") != "explicit"
+        if not tier_sort:
+            return gl
+        pcie = pcie_scores if pcie_scores is not None else (None if scores is not None else gpu_pcie_scores(gl))
+        if not pcie or any(pcie.get(i, 0) <= 0 for i in gl):
+            return gl
+        if max(pcie[i] for i in gl) <= min(pcie[i] for i in gl):
+            return gl
+        out = sorted(gl, key=lambda i: pcie[i], reverse=True)
+        if out != gl:
+            vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl, hip))
+            if vram is not None and all(i in vram and vram[i] > 0 for i in gl) and \
+                    max(vram[i] for i in gl) >= 1.05 * min(vram[i] for i in gl):
+                return gl
+            print(f"[strata] two-tier GPU order: {','.join(map(str, out))} (higher PCIe link first; "
+                  f'"tier_order": "explicit" or STRATA_GPU_TIER_SORT=0 keeps {",".join(map(str, gl))})', flush=True)
+        return out    # #1760: symmetric cards keep the config's order
     out = sorted(gl, key=lambda i: sc[i])
     if out != gl:
         vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl, hip))
