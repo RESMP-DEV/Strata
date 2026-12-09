@@ -65,6 +65,19 @@ int io_threads(int dflt) {
     const int n = v ? std::atoi(v) : dflt;
     return std::clamp(n, 1, 64);
 }
+
+/// The deadline of a read that has not answered yet.  STRATA_IO_TIMEOUT_MS: how long a completion may take before
+/// the wait is treated as a wedge.  Default 180 s, the repository's own direct-read chunk deadline on the drive that
+/// wedged (docs/architecture.md, 2026-10-13): a healthy page read is milliseconds, and the table's pages are read at
+/// a depth, so a healthy run never reaches the default.  The same knob bounds the KV tier's store waits
+/// (src/core/kv_coordinator.cpp).
+constexpr int kIoTimeoutMs = 180000;
+int io_timeout_ms() {
+    const char* v = std::getenv("STRATA_IO_TIMEOUT_MS");
+    if (v == nullptr || *v == 0) return kIoTimeoutMs;
+    const int n = std::atoi(v);
+    return n > 0 ? n : kIoTimeoutMs;
+}
 }  // namespace
 
 #if defined(_WIN32)
@@ -230,7 +243,8 @@ int DirectFile::wait(Completion* out, int max, int timeout_ms) {
     OVERLAPPED_ENTRY entries[64];
     const ULONG want = (ULONG) (max - n < 64 ? max - n : 64);
     ULONG got = 0;
-    const DWORD t = timeout_ms < 0 ? INFINITE : (DWORD) timeout_ms;
+    // The unbounded branch is bounded now: a read that never completes (a wedged drive) must not hang the caller.
+    const DWORD t = timeout_ms < 0 ? (DWORD) io_timeout_ms() : (DWORD) timeout_ms;
     if (!GetQueuedCompletionStatusEx(impl_->port, entries, want, &got, n > 0 ? 0 : t, FALSE)) return n;
     std::lock_guard<std::mutex> lk(impl_->mu);
     for (ULONG i = 0; i < got; ++i) {
@@ -356,7 +370,9 @@ int DirectFile::wait(Completion* out, int max, int timeout_ms) {
     std::unique_lock<std::mutex> lk(impl_->mu);
     if (impl_->done.empty() && timeout_ms != 0) {
         auto ready = [&] { return !impl_->done.empty(); };
-        if (timeout_ms < 0) impl_->cv_done.wait(lk, ready);
+        // The unbounded branch is bounded now: a read that never completes (a wedged drive) must not hang the
+        // caller, and the deadline is the same knob the n-gram reader and the KV tier use.
+        if (timeout_ms < 0) impl_->cv_done.wait_for(lk, std::chrono::milliseconds(io_timeout_ms()), ready);
         else impl_->cv_done.wait_for(lk, std::chrono::milliseconds(timeout_ms), ready);
     }
     int n = 0;

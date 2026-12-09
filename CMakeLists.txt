@@ -293,6 +293,14 @@ if(STRATA_BUILD_TESTS)
   add_executable(kv_coordinator_test src/core/kv_coordinator_test.cpp)
   target_link_libraries(kv_coordinator_test PRIVATE strata_kv_tier)
   add_test(NAME kv_coordinator_test COMMAND kv_coordinator_test)
+  # the storage read's bounded wait: a read that never completes must fail the reader, not hang it (host only)
+  add_executable(direct_file_timeout_test src/platform/direct_file_timeout_test.cpp src/platform/direct_file.cpp)
+  target_include_directories(direct_file_timeout_test PRIVATE include)
+  add_test(NAME direct_file_timeout_test COMMAND direct_file_timeout_test)
+  # the KV tier's bounded wait: a store that never answers must fail the request, not hang it (host only)
+  add_executable(kv_coordinator_wait_test src/core/kv_coordinator_wait_test.cpp)
+  target_link_libraries(kv_coordinator_wait_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_coordinator_wait_test COMMAND kv_coordinator_wait_test)
   # the session's ownership of the coordinators and the tier's opt-in contract
   add_executable(kv_tier_session_test src/core/kv_tier_session_test.cpp)
   target_link_libraries(kv_tier_session_test PRIVATE strata_kv_tier)
@@ -798,6 +806,14 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
   add_executable(strata src/program/generate.cpp)
   target_include_directories(strata PRIVATE ${_strata_gpu_include_directories})
   target_link_libraries(strata PRIVATE strata_engine strata_prefill strata_spec ${_strata_gpu_runtime_target})
+
+  # The engine's bounded waits (the request path).  The program TU is compiled into the test, so the classes under
+  # test are the engine's own: the adaptive tier's job, the checkpoint's stage threads, and the bounded CUDA event
+  # wait.  The test needs a CUDA-capable host (the TU includes the CUDA runtime headers).
+  add_executable(lockup_bounds_test src/program/lockup_bounds_test.cpp)
+  target_include_directories(lockup_bounds_test PRIVATE ${_strata_gpu_include_directories})
+  target_link_libraries(lockup_bounds_test PRIVATE strata_engine strata_prefill strata_spec ${_strata_gpu_runtime_target})
+  add_test(NAME lockup_bounds_test COMMAND lockup_bounds_test)
 
   # NEW-MODELS-PLAN.md T1: Qwen3.6-35B-A3B's reference path (one GPU, the model resident, plain kernels), checked
   # against llama.cpp by tools/qwen35/; the engine itself does not run the family yet
