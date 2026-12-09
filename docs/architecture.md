@@ -4862,3 +4862,72 @@ CPU slot, `Above 4G` / `Resize BAR` only affect MMIO decoding, and `PCI Express 
 Link Speed") is hidden in BIOS 3636. On AM4 B550, the 4 CPU-to-chipset uplink lanes are dedicated
 Gen3 x4 by silicon and board wiring. With `PCIEX1_1..3` empty, `PCIEX16_2` already receives all
 four wired lanes (`M.2_2` shares only with disabled `SATA6G_56`).
+
+## 2026-12-09 — Two-tier GPU design, measured: one engine across both cards wins, two engines do not, and P2P is a silent no-op here
+
+The user asked for the tooling and Strata itself to be designed for a two-tiered GPU system as a first step,
+plus emulated FP8. Four things were built and measured on B550.
+
+**The fabric, measured with `tools/pcie_bandwidth_probe.cu`.** The probe now reports per-device D2D VRAM
+bandwidth, ordered-pair P2P capability and bandwidth with readback verification, unidirectional host-staged
+GPU-to-GPU bandwidth, and simultaneous bidirectional staged bandwidth. On this pair:
+
+| Path | Result |
+| --- | --- |
+| Tier-2 GPU0 H2D / D2H (256 MiB) | 2.87 / 3.27 GB/s |
+| Tier-1 GPU1 H2D / D2H | 26.25 / 26.39 GB/s |
+| On-device VRAM (both cards) | 886 GB/s triad, D2D 411-420 GB/s at 32 MiB |
+| P2P `cudaMemcpyPeer`, both directions | returns `cudaSuccess` and **moves nothing** |
+| Host-staged GPU0 to GPU1 / GPU1 to GPU0 | 2.91 / 2.59 GB/s |
+| Bidirectional host-staged aggregate | 4.37 GB/s |
+
+The P2P result is not a probe artefact. An independent 64 MiB check wrote a pattern on one card, enabled peer
+access both ways (`cudaSuccess`), called `cudaMemcpyPeer` (`cudaSuccess`), synchronized (`cudaSuccess`), and
+read back (`cudaSuccess`): the destination still held its `0xEE` fill in both directions, while a host-staged
+copy of the same buffer verified exactly. This is the failure `src/core/peer_experts.cpp` already documented
+for host-bridge pairs, and it is why P2P is now **off by default** (`STRATA_PEER_P2P=1` opts in,
+`STRATA_PEER_NO_P2P=1` still forces it off).
+
+**Two engines do not scale; one engine across both cards does.** With `--nonce` prompts so no prefix cache is
+reused, 3 reps after 1 warm-up, equal 500-token prompts:
+
+| Shape | Throughput | TTFT p50 | Decode |
+| --- | --- | --- | --- |
+| Tier 1 alone (GPU1, port 18082) | 98.4 tok/s | 421.8 ms | 8.51 ms/token |
+| Tier 2 alone (GPU0, port 18081) | 76.5 tok/s | 1,078.9 ms | 8.86 ms/token |
+| Both engines concurrently | 94.4 tok/s combined | 600.9 / 1,291.6 ms | ~17.3 ms/token |
+| One engine, layer split over both | **109.1 tok/s total, 131.0 engine** | 400.3 ms | **7.60 ms/token** |
+
+Two independent engines contended for host-side resources and delivered *less* aggregate throughput than the
+fast tier alone (94.4 against 98.4). One engine spanning both cards beat both: 131.0 engine tok/s against 117.0
+and 112.5 for the single-GPU lanes, with 100% of the experts resident (CUDA1 layers 20-39 plus the head with a
+5,120-slot expert cache, CUDA0 layers 0-19). On a 14,467-token prompt the same engine held 125.9 engine tok/s
+decode with a 2.17 s TTFT.
+
+**The engine now states the asymmetry instead of assuming uniform cards.** `ordered_gpus` ranks by SMs times
+clock and VRAM only, so two identical 3090 Ti cards hit the 5% tie band and the Gen3 x4 card could be ordered
+first; it now breaks that tie on probed PCIe link capability, with `STRATA_GPU_TIER_SORT=0` and
+`"tier_order": "explicit"` as opt-outs. Peer experts no longer hardcode device 0, so `--peer-device 0` works
+with `STRATA_PRIMARY_DEVICE=1`. Prompt expert streaming onto a helper or peer is capped to zero when the
+primary link is at least 4x wider, and `PcieAuto` may use a floor down to 0.04 for asymmetric splits. The new
+startup line on the real host reads:
+
+```
+strata generate: [two-tier] Tier-1 CUDA1 26.3 GB/s vs Tier-2 CUDA0 2.9 GB/s, ratio 9.2x, helper streaming disabled on slow tier
+```
+
+**Emulated FP8 on Ampere.** sm_86 has no FP8 tensor cores or `cvt.*.e4m3x2`, so `include/strata/kernels/fp8_bits.hpp`
+decodes E4M3fn and E5M2 in software on CUDA cores. E4M3 saturates finite overflow to 448 so a finite K or V can
+never become NaN; only an Inf/NaN input reaches the NaN slot. `kKvFp8` (`--kv fp8`) stores 1 byte per element
+with an FP16 scale per 64: 1,056 B per cell, about 1.94x smaller than FP16 and the same footprint as int8 while
+keeping E4M3fn's wide dynamic range. Measured on B550: the exhaustive 256-entry tables and 65,536 encode pairs
+pass, host KV quantization gives outlier-spike non-spike relative RMSE 0.0267 for FP8 against 1.0000 for int8,
+and CUDA append, gather and attention parity pass at 2.26e-06 decode and 1.76e-06 prompt relative error. The cost
+is real but small where it sits: `kv_gather_fp8` 15.7 us (405.9 GB/s) against `kv_gather_q8` 11.8 us (537.6), and
+`decode_attn_fp8` 48.5 us against int8 35.2 us, which is under 0.3% of an 8.8 ms decode step.
+
+**What this says the two-tier design should be.** Do not run one engine per tier. Run one engine across both
+cards, put the head and the expert cache on the fast-link card, keep the slow card on lower layers, and never
+route helper streaming or P2P across the tiers. The remaining lever is the one the layer-split search already
+flags: it called K=20 against K=13 a NEAR TIE at 18.6 ms per decode window, so the split point is worth a
+measured sweep rather than the prediction.

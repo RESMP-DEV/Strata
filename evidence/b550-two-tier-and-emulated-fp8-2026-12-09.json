@@ -1,0 +1,132 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Two-tier GPU design and measurement plus software-emulated FP8 on Ampere, on B550",
+  "recorded_at": "2026-12-09T23:40:00Z",
+  "scope": "Built two-tier fabric tooling, two-tier engine awareness, default-off P2P, and an emulated FP8 KV lane; measured each on B550 with the live lanes stopped and restored.",
+  "source_revision": "b78443c8ba70ffdf2b90920678a00d1d6eabb8db",
+  "fabric": {
+    "probe": "tools/pcie_bandwidth_probe.cu (D2D VRAM, ordered-pair P2P with readback verify, host-staged and bidirectional staged)",
+    "gpu0": {
+      "h2d_GBps": 2.869,
+      "d2h_GBps": 3.27,
+      "small_64k_us": 30.4,
+      "vram_d2d_GBps_at_32mib": 411.161
+    },
+    "gpu1": {
+      "h2d_GBps": 26.245,
+      "d2h_GBps": 26.394,
+      "small_64k_us": 7.8,
+      "vram_d2d_GBps_at_32mib": 420.013
+    },
+    "p2p": {
+      "cudaDeviceCanAccessPeer": "1 both ways",
+      "cudaDeviceEnablePeerAccess": "cudaSuccess both ways",
+      "cudaMemcpyPeer": "cudaSuccess both ways",
+      "readback": "destination unchanged (0xEE fill intact) in BOTH directions",
+      "independent_check": "64 MiB pattern, host-staged control verified exact, P2P both directions empty",
+      "verdict": "P2P is a silent no-op on this host-bridge pair and is now default-off (STRATA_PEER_P2P=1 opts in)"
+    },
+    "host_staged": {
+      "gpu0_to_gpu1_GBps": 2.905,
+      "gpu1_to_gpu0_GBps": 2.591,
+      "bidirectional_aggregate_GBps": 4.369
+    }
+  },
+  "twotier_scaling": {
+    "single_tier1_gpu1_18082": {
+      "tok_s_total": 98.4,
+      "ttft_ms": 421.79,
+      "decode_ms_tok": 8.511
+    },
+    "single_tier2_gpu0_18081": {
+      "tok_s_total": 76.5,
+      "ttft_ms": 1078.94,
+      "decode_ms_tok": 8.857
+    },
+    "both_engines_concurrent": {
+      "combined_tok_s": 94.4,
+      "tier1_tok_s": 50.8,
+      "tier2_tok_s": 47.2,
+      "skew": 0.072,
+      "verdict": "two independent engines contend and deliver less than the fast tier alone"
+    },
+    "one_engine_layer_split": {
+      "short_prompt": {
+        "tok_s_total": 109.13,
+        "engine_tok_s": 131.0,
+        "ttft_ms": 400.309,
+        "decode_ms_tok": 7.6043
+      },
+      "long_prompt_14467": {
+        "tok_s_total": 60.993,
+        "engine_tok_s": 125.9,
+        "ttft_ms": 2172.628,
+        "decode_ms_tok": 7.9107
+      },
+      "startup_line": "[two-tier] Tier-1 CUDA1 26.3 GB/s vs Tier-2 CUDA0 2.9 GB/s, ratio 9.2x, helper streaming disabled on slow tier",
+      "residency": "CUDA1 layers 20-39 plus head, 5120-slot expert cache; CUDA0 layers 0-19; 100% of profiled experts resident"
+    },
+    "verdict": "one engine across both cards is the correct two-tier shape; two engines do not scale on this host"
+  },
+  "emulated_fp8": {
+    "codec": "include/strata/kernels/fp8_bits.hpp (E4M3fn saturating, E5M2)",
+    "kv_lane": "kKvFp8 / --kv fp8, 1 B per element with an FP16 scale per 64, 1056 B per cell",
+    "parity": {
+      "e4m3_exhaustive_256_and_65536_pairs": "OK",
+      "e5m2_exhaustive_256_and_65536_pairs": "OK",
+      "cuda_append_gather_attention": "OK, decode rel 2.26e-06, prompt rel 1.76e-06"
+    },
+    "quality": {
+      "outlier_spike_non_spike_rel_rmse_fp8": 0.0267,
+      "outlier_spike_non_spike_rel_rmse_int8": 1.0,
+      "total_fp8": 0.0002,
+      "total_int8": 0.008
+    },
+    "cost": {
+      "kv_gather_fp8_us": 15.7,
+      "kv_gather_fp8_GBps": 405.9,
+      "kv_gather_q8_us": 11.8,
+      "kv_gather_q8_GBps": 537.6,
+      "decode_attn_fp8_us": 48.5,
+      "decode_attn_int8_us": 35.2,
+      "note": "under 0.3 percent of an 8.8 ms decode step, so the quality win is close to free end to end"
+    }
+  },
+  "verification": [
+    {
+      "command": "cmake --build build --target strata kv_fp8_parity kv_stream_parity lockup_bounds_test (B550, nvcc 12.4, sm_86)",
+      "exit": 0
+    },
+    {
+      "command": "./kv_fp8_parity and ./kv_fp8_parity --bench on B550",
+      "exit": 0
+    },
+    {
+      "command": "./kv_stream_parity on B550 (int8 and fp16 modes)",
+      "exit": 0
+    },
+    {
+      "command": "python3 tools/b550_hillclimb.py --selftest (47 checks) locally and on B550",
+      "exit": 0
+    },
+    {
+      "command": "c++ -std=c++20 -Iinclude src/kernels/kv_fp8_parity.cpp (host)",
+      "exit": 0
+    },
+    {
+      "command": "/Users/kearm/Strata/.venv/bin/python -m unittest serve.test_two_tier_gpu (7 tests)",
+      "exit": 0
+    },
+    {
+      "command": "c++ -std=c++20 -Iinclude src/program/two_tier_rules_test.cpp (26 checks)",
+      "exit": 0
+    }
+  ],
+  "non_claims": [
+    "kv_stream_parity could not exercise its largest pool mode on B550 because the live lanes leave under 500 MiB free per GPU; its int8 and fp16 modes passed and the FP8 KV lane is covered by kv_fp8_parity's CUDA append/gather/attention test.",
+    "No FP8 model or pack exists on B550, so FP8 trunk weights were not run; only the emulated FP8 KV lane and codecs were measured.",
+    "The layer-split point is the engine's predicted NEAR TIE (K=20 against K=13, both 18.6 ms per decode window), not a measured optimum.",
+    "Throughput comparisons used 3 reps after 1 warm-up per arm with nonce-unique prompts; they are same-day controls, not long-run averages.",
+    "Both live lanes were stopped for the two-GPU measurement and restarted afterwards; lane A runs the fixed engine, lane B the pre-fix binary as the untouched control."
+  ]
+}
