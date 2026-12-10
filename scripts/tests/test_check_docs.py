@@ -130,6 +130,96 @@ class CheckDocsTest(unittest.TestCase):
         self.assertFalse(result.passed)
         self.assertIn("PROJECT_STATUS.md", result.detail)
 
+    def _scan(self, root: Path, allowed: tuple[str, ...] = ()) -> tuple[list, dict[str, int]]:
+        with (
+            mock.patch.object(check_docs, "ROOT", root),
+            mock.patch.object(check_docs, "SCAN_ROOTS", ("include",)),
+            mock.patch.object(check_docs, "SCAN_FILES", ()),
+            mock.patch.object(check_docs, "ALLOWED_MISSING_DOCS", allowed),
+        ):
+            return check_docs._docs_references()
+
+    def test_dangling_reference_fails_with_file_and_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "include"
+            source.mkdir()
+            (source / "kernel.cpp").write_text(
+                "// quantization contract: docs/does-not-exist-contract.md\n", encoding="utf-8"
+            )
+            violations, _counts = self._scan(root)
+        self.assertEqual(len(violations), 1)
+        self.assertEqual(violations[0].location, "include/kernel.cpp:1")
+        self.assertIn("does-not-exist-contract.md", violations[0].detail)
+
+    def test_allowed_missing_reference_passes_and_is_counted(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "include"
+            source.mkdir()
+            (source / "kernel.cpp").write_text("// see docs/q2_0-contract.md\n", encoding="utf-8")
+            violations, counts = self._scan(root, ("docs/q2_0-contract.md",))
+        self.assertEqual(violations, [])
+        self.assertEqual(counts["docs/q2_0-contract.md"], 1)
+
+    def test_existing_document_reference_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docs").mkdir()
+            (root / "docs" / "architecture.md").write_text("plan\n", encoding="utf-8")
+            source = root / "include"
+            source.mkdir()
+            (source / "kernel.cpp").write_text("// see docs/architecture.md\n", encoding="utf-8")
+            violations, _counts = self._scan(root)
+        self.assertEqual(violations, [])
+
+    def test_reference_in_skipped_directory_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            generated = root / "include" / "build"
+            generated.mkdir(parents=True)
+            (generated / "generated.cpp").write_text(
+                "// see docs/does-not-exist-contract.md\n", encoding="utf-8"
+            )
+            violations, _counts = self._scan(root)
+        self.assertEqual(violations, [])
+
+    def test_allowed_entry_that_exists_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docs").mkdir()
+            (root / "docs" / "pack-format.md").write_text("format\n", encoding="utf-8")
+            source = root / "include"
+            source.mkdir()
+            (source / "kernel.cpp").write_text("// see docs/pack-format.md\n", encoding="utf-8")
+            violations, _counts = self._scan(root, ("docs/pack-format.md",))
+        self.assertEqual(len(violations), 1)
+        self.assertIn("pack-format.md", violations[0].location)
+        self.assertIn("exists on disk", violations[0].detail)
+
+    def test_allowed_entry_without_reference_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "include"
+            source.mkdir()
+            (source / "kernel.cpp").write_text("// no citation here\n", encoding="utf-8")
+            violations, _counts = self._scan(root, ("docs/semantics.md",))
+        self.assertEqual(len(violations), 1)
+        self.assertIn("semantics.md", violations[0].location)
+        self.assertIn("no longer referenced", violations[0].detail)
+
+    def test_repository_references_resolve(self) -> None:
+        violations, counts = check_docs._docs_references()
+        self.assertEqual(violations, [])
+        for name in (
+            "docs/q2_0-contract.md",
+            "docs/pack-format.md",
+            "docs/activation-contract.md",
+            "docs/semantics.md",
+        ):
+            self.assertIn(name, counts)
+            self.assertGreater(counts[name], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

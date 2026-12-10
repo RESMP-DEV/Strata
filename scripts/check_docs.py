@@ -18,6 +18,105 @@ FORBIDDEN_PARALLEL_AUTHORITIES = (
     "docs/reference/PROJECT_STATUS.md",
 )
 
+#: Directories under the repository root that are scanned for documentation references.
+SCAN_ROOTS = (
+    "bench",
+    "cmake",
+    "data",
+    "include",
+    "plugins",
+    "ref",
+    "scripts",
+    "serve",
+    "src",
+    "sycl",
+    "tests",
+    "tools",
+)
+#: Root level files that are scanned for documentation references.
+SCAN_FILES = (
+    "CMakeLists.txt",
+    "Dockerfile",
+    "chat.py",
+    "docker-entrypoint.sh",
+    "justfile",
+    "requirements.txt",
+    "setup.py",
+    "setup.sh",
+    "update.sh",
+    "SETUP.bat",
+    "START-HERE.bat",
+    "UPDATE.bat",
+)
+#: File suffixes that carry prose or source text and are therefore scanned.
+SCAN_SUFFIXES = frozenset(
+    {
+        ".bat",
+        ".c",
+        ".cc",
+        ".cmake",
+        ".cpp",
+        ".cu",
+        ".cuh",
+        ".cxx",
+        ".h",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".inc",
+        ".in",
+        ".json",
+        ".ps1",
+        ".py",
+        ".sh",
+        ".toml",
+        ".txt",
+        ".yaml",
+        ".yml",
+    }
+)
+#: Directories whose content never carries a normative repository citation.
+SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".ruff_cache",
+        ".sindexer",
+        ".venv",
+        ".worktrees",
+        "__pycache__",
+        "build",
+        "evidence",
+        "third_party",
+    }
+)
+#: This checker and its own test file cite missing documents on purpose, as fixtures.
+EXCLUDED_FILES = frozenset(
+    {
+        "scripts/check_docs.py",
+        "scripts/tests/test_check_docs.py",
+    }
+)
+#: Documents that are named in the source but were never written. Each entry is a known debt
+#: that stays visible through the reference count printed by the check.
+ALLOWED_MISSING_DOCS = (
+    "docs/activation-contract.md",
+    "docs/capture-format.md",
+    "docs/EXPERTDEC.md",
+    "docs/kv-streaming-design.md",
+    "docs/native-mmvq.md",
+    "docs/pack-format.md",
+    "docs/q2_0-contract.md",
+    "docs/QSAROWS.md",
+    "docs/QUANTS.md",
+    "docs/sampling.md",
+    "docs/semantics.md",
+)
+#: Names that other checks assert must never exist. A citation of one of them is a guard
+#: against a parallel authority, not a reference to a contract.
+GUARDED_ABSENT_DOCS = FORBIDDEN_PARALLEL_AUTHORITIES
+#: A plain text citation of a document under docs/, not a markdown link.
+DOC_REFERENCE = re.compile(r"docs/[A-Za-z0-9_./-]+\.md")
+
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -150,6 +249,103 @@ def _authority_contract() -> CheckResult:
     )
 
 
+@dataclass(frozen=True)
+class DocsReferenceViolation:
+    """One broken documentation reference, named by location, rule and detail."""
+
+    location: str
+    rule: str
+    detail: str
+
+
+def _scan_files() -> list[Path]:
+    """Every text file the reference scan reads, in a stable order."""
+    candidates: list[tuple[Path, bool]] = []
+    for name in SCAN_ROOTS:
+        root = ROOT / name
+        if root.is_dir():
+            candidates.extend((path, False) for path in root.rglob("*") if path.is_file())
+    for name in SCAN_FILES:
+        candidates.append((ROOT / name, True))
+    files: list[Path] = []
+    for path, explicit in candidates:
+        if not explicit and path.suffix not in SCAN_SUFFIXES and path.name != "CMakeLists.txt":
+            continue
+        try:
+            relative = path.relative_to(ROOT).as_posix()
+        except ValueError:
+            continue
+        parts = relative.split("/")
+        if any(part in SKIP_DIRS for part in parts):
+            continue
+        if relative in EXCLUDED_FILES:
+            continue
+        files.append(path)
+    return sorted(files, key=lambda path: path.as_posix())
+
+
+def _references(path: Path) -> list[tuple[int, str]]:
+    """Every plain text citation of a document under docs/, with its line number."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    found: list[tuple[int, str]] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        for match in DOC_REFERENCE.findall(line):
+            found.append((number, match))
+    return found
+
+
+def _docs_references() -> tuple[list[DocsReferenceViolation], dict[str, int]]:
+    """Check every documentation citation against the tree.
+
+    A cited document that does not exist is a violation unless its exact path is allowed.
+    An allowed path that now exists, or that nothing cites any more, is a violation too, so the
+    allowlist cannot accumulate entries that no longer describe the tree.
+    """
+    violations: list[DocsReferenceViolation] = []
+    counts: dict[str, int] = {name: 0 for name in ALLOWED_MISSING_DOCS}
+    cited_files: dict[str, set[str]] = {name: set() for name in ALLOWED_MISSING_DOCS}
+    for path in _scan_files():
+        relative = path.relative_to(ROOT).as_posix()
+        for number, target in _references(path):
+            if target in GUARDED_ABSENT_DOCS:
+                continue
+            if target in ALLOWED_MISSING_DOCS:
+                if relative not in cited_files[target]:
+                    cited_files[target].add(relative)
+                continue
+            if (ROOT / target).exists():
+                continue
+            violations.append(
+                DocsReferenceViolation(
+                    location=f"{relative}:{number}",
+                    rule="R1 dangling-reference",
+                    detail=f"referenced document {target} does not exist",
+                )
+            )
+    for name in ALLOWED_MISSING_DOCS:
+        counts[name] = len(cited_files[name])
+        if (ROOT / name).exists():
+            violations.append(
+                DocsReferenceViolation(
+                    location=name,
+                    rule="R2 allowlist-entry-resolved",
+                    detail=f"allowed document {name} exists on disk; remove the allowlist entry",
+                )
+            )
+        elif counts[name] == 0:
+            violations.append(
+                DocsReferenceViolation(
+                    location=name,
+                    rule="R3 allowlist-entry-unused",
+                    detail=f"allowed document {name} is no longer referenced; remove the entry",
+                )
+            )
+    return violations, counts
+
+
 def check_all() -> list[CheckResult]:
     return [_readme_contract(), _authority_contract(), _index_covers_docs(), _links_resolve()]
 
@@ -161,6 +357,15 @@ def main() -> int:
     for result in check_all():
         print(f"{'PASS' if result.passed else 'FAIL'} {result.name}: {result.detail}")
         failed = failed or not result.passed
+    violations, counts = _docs_references()
+    if violations:
+        for violation in violations:
+            print(f"FAIL docs-references: {violation.location} {violation.rule} {violation.detail}")
+        print(f"FAIL docs-references: {len(violations)} violation(s)")
+        failed = True
+    else:
+        summary = ", ".join(f"{name} ({counts[name]} citing file(s))" for name in sorted(counts))
+        print(f"PASS docs-references: {summary}")
     return 1 if failed else 0
 
 
