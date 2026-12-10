@@ -5428,3 +5428,270 @@ and were not re-measured here; the SGLang and TensorRT-LLM rows are documentatio
 projects that were not reachable from this session. The deployment tree's tokenizer swap changes tokenization and
 may change output. The conversation-cache experiment was one lane and one prompt shape. No claim is made about
 other engines or models.
+
+## 2026-12-10 — The segmented production-serving roadmap, the DeepSeek serving cues, and the HTTP-limit segment
+
+This entry records three things that belong together. The first is the HTTP-limit segment, which closed two of the
+gaps the production-serving audit in the preceding entry found. The second is the production-serving roadmap itself,
+segmented into six workstreams that each carry a status, the gaps that remain under it, its dependencies, its
+acceptance, its risk and its effort. The third is the set of DeepSeek serving cues, each with the source it was read
+from, together with the two cues that are not cues and why. This entry changes documentation and evidence only; no
+code, no configuration and no service were touched.
+
+### The HTTP-limit segment
+
+Commit `b3bd38d52` closed the connection-cap and socket-read-timeout rows of the audit table in the preceding entry.
+Both bounds are read from the shipped source at that revision.
+
+**The socket read timeout.** `STRATA_HTTP_TIMEOUT_S` defaults to 30 s and 0 means off
+(`serve/server.py:288-293`). It is applied as `Handler.timeout` inside `make_handler`
+(`serve/server.py:5495-5498`), and `StreamRequestHandler.setup` puts that value on the connection, so a client that
+opens a connection and then says nothing is disconnected instead of holding a request thread for good.
+
+**The connection cap.** `STRATA_HTTP_MAX_CONNECTIONS` defaults to 0, which is unbounded and is the old behaviour
+(`serve/server.py:294-300`). The cap is a semaphore created in `Server.__init__` and taken in
+`Server.process_request` (`serve/server.py:6694-6716`): a connection above the cap is shut down and closed at once
+instead of being queued, so the client sees a closed connection and not a request that waits for a free slot. The
+slot is released when the request thread ends (`serve/server.py:6724-6730`) and also when the thread never started
+(`serve/server.py:6718-6722`), so the cap counts the connections being served and not the connections ever opened.
+
+**The default runtime path is unchanged in the connection dimension and changed in the timeout dimension.**
+Unbounded connections remain the default, so a lane that sets nothing behaves as it did. The 30 s timeout is new and
+it is recorded as the behaviour change it is: before it, a client that connected and stayed silent held a request
+thread until it went away; now that thread ends after 30 s. The connection cap is opt-in, and it is not enabled on
+the production lanes.
+
+**Verification.** The parent ran the new focused tests (10 tests OK), the full serve suite (898 tests, 0 failures,
+11 skipped) and `just quality` (exit 0) after the change. This session re-ran the focused suite on the main machine
+against the shipped tree: `.venv/bin/python -m unittest serve.test_http_limits` ran the 10 tests in 1.69 s and
+reported OK. That covers the default, the environment overrides, the timeout, the cap and the slot release. It is a
+host-side check of the shipped code and not a lane measurement.
+
+**The lanes.** Both B550 lanes were restarted on the build, answered PONG, and an idle connection to lane A closed
+after 30.0 s. Those are the deploying session's measurements. Outbound SSH is blocked in this recording session
+(`ssh -o BatchMode=yes -o ConnectTimeout=8 B550 hostname` returned "Connection closed by UNKNOWN port 65535"), so
+this entry could not re-probe the host and does not re-measure any of them.
+
+### The production-serving roadmap, in six workstreams
+
+The audit in the preceding entry found ten gaps on the shipped production surface. They are not ten independent
+items: they fall into six workstreams, and the dependencies between them decide the order. Each workstream below
+carries what is done now, what is still missing, what it waits on, the command or measurement that would close it,
+the risk of doing it, and the effort it asks for. This is a plan. Nothing in it is implemented, and the statuses
+describe the shipped source at `b3bd38d52`.
+
+#### Workstream 1: the HTTP edge and the request lifecycle
+
+**Status.** The connection cap and the socket read timeout are done (`b3bd38d52`) and are running on both B550
+lanes, with the cap left off. The health readiness gate, the authentication on it, the graceful drain and the metric
+names are not started.
+
+**Gaps.** `/health` answers HTTP 200, unauthenticated, and it is answered before the auth gate
+(`serve/server.py:5848-5850`), so it cannot tell a lane that is being drained from a lane that is ready. SIGTERM
+raises `KeyboardInterrupt` and the server goes down with requests in flight; there is no drain
+(`serve/server.py:7630-7638`). The metric names promise more than they carry: `vllm:kv_cache_usage_perc` is the
+running request's share of the context window and not KV pool occupancy, `vllm:prefix_cache_queries_total` and
+`vllm:prefix_cache_hits_total` are the prompt token count and the engine's per-conversation reuse and not a shared
+cache's lookups and hits, and `vllm:num_preemptions_total` is a hardcoded 0 because Strata does not preempt
+(`serve/prometheus.py:81-100`). The Grafana dashboard already reads the `vllm:` names
+(`docs/monitoring/grafana-strata.json` plots `rate(vllm:request_success_total{...})`).
+
+**Dependencies.** The drain needs to know when the queue is empty and the engine is idle, which is workstream 2's
+semantics; the corrected metric names need the per-request counters of workstream 6.
+
+**Acceptance.** `/health` returns 503 while the lane is loading or draining and 200 only when it is ready, and it
+sits behind the same key as the other endpoints; SIGTERM stops accepting, lets the in-flight requests finish, and
+then exits within a bounded wait; the `strata:` metric names carry the real values and the `vllm:` aliases are
+either corrected or documented as aliases of them; the dashboard reads the corrected names.
+
+**Risk.** Medium. A readiness gate that fails closed takes the lane out of the balancer while the engine is still
+loading, and a drain that waits for a long SSE response must not wait for ever.
+
+**Effort.** Small to medium: one endpoint, one signal handler and one metrics block.
+
+#### Workstream 2: admission and queue semantics
+
+**Status.** The queue bound (`STRATA_MAX_QUEUE_DEPTH`) and the refused, succeeded and failed counters are done
+(`5892e5a46`, `19cb98658`, `656ebeb42`) and are running on both production lanes. Prepare-phase admission, the
+parallel batch-slot wait, the whole-request deadline and token-budget admission are not started.
+
+**Gaps.** `prepare()` runs before `_queue_admit()`, so tokenization, the tool round and the image fetch and encode
+happen before the depth is checked (`serve/server.py:6358` against `serve/server.py:6372`; the responses path at
+`serve/server.py:6495`). A parallel request leaves the queue count before `generate_batched()` asks the engine for a
+slot, and that wait ends in `GpuBusy` after `BGEN_REFUSALS_MAX` (`serve/server.py:4601`,
+`serve/server.py:1652`, `serve/server.py:1519`, `serve/server.py:1839-1840`), so the bound does not cover the wait
+for a batch slot. There is no whole-request deadline, only per-write and engine-wait bounds. Admission is on request
+count and not on tokens, so a queue of eight 2,000-token prompts and a queue of eight 200-token prompts are the same
+bound and not the same work. There is no chunked prefill, so one long prompt can hold the turn.
+
+**Dependencies.** The token budget needs the tokenizer and the model's context window, both already loaded at
+admission time. Chunked prefill needs the engine's prefill path to accept chunks. The whole-request deadline sits
+against workstream 1's socket bounds, and the two must not fight over the same connection.
+
+**Acceptance.** Admission on prompt tokens with a bound that is stated in tokens, chunked prefill above a stated
+prompt length, a request waiting for a batch slot counted as waiting, and a whole-request deadline that ends with a
+clear error; each measured on B550 against the current bound of 8 with the same request shape and the same clocks.
+
+**Risk.** High. Admission on tokens changes the refusal behaviour the production lanes are calibrated for, and a
+deadline that is one second short truncates real work.
+
+**Effort.** Large: it touches the request path, the engine's prefill path and the admission policy at once.
+
+#### Workstream 3: KV and prefix reuse
+
+**Status.** None of it is done. The engine holds a per-conversation prompt cache and the server keeps no shared
+cache, and the experiment in the preceding entry measured what that costs: three separate requests sharing a
+580-token system prefix reported `requests_reused` 0 and `cached_tokens` 0 with the cache enabled, and the enabled
+arm was the slower one in all three requests.
+
+**Gaps.** A shared, content-addressed prefix cache that hashes the token prefix and shares the KV blocks across
+requests and conversations. The PLE n-gram table is already treated as a host-resident prefetched lookup rather than
+a RAM-resident table, and that is the shape to carry to Engram. KV quantization after the rotary transform, with FP8
+for the local or linear-attention state. KV-pressure preemption with a real counter. CSA2 cross-layer KV and index
+reuse, which is a model architecture and not a serving change.
+
+**Dependencies.** The shared cache needs content addressing over token prefixes and a block policy that does not
+exist. Preemption needs a KV pool occupancy metric, which is workstream 1's metric names. The quantization-order and
+CSA2 items belong to the DeepSeek model family and are gated by the own-quantization rule: an artifact must come
+from an RESMP-owned deterministic quantizer over a pinned source checkpoint.
+
+**Acceptance.** A matched control on B550 where three requests that share a prefix report nonzero reused tokens and
+a lower TTFT than the per-conversation arm; a preemption counter that moves under a run that fills the KV window;
+the PLE path left on direct reads, which measured faster than the RAM-resident arm on this host.
+
+**Risk.** Medium to high. A shared cache that keys on the wrong boundary leaks state across conversations, and
+preemption changes the latency of whatever it preempts.
+
+**Effort.** Large.
+
+#### Workstream 4: speculative decoding
+
+**Status.** The MTP path exists and the counters for offered and accepted draft tokens are exported
+(`serve/prometheus.py:96-99`). The verification length is fixed, and nothing of the DSpark-style scheduling is
+built.
+
+**Gaps.** A confidence-scheduled verification length, where the number of tokens verified per step follows the
+draft's confidence instead of a constant, with the schedule driven by the profiled throughput curves rather than by
+the constant alone. An adaptive draft length. MTP telemetry: accepted length per step, accept rate, and the time the
+drafting path costs, as counters a reader can graph.
+
+**Dependencies.** The curves are the input to the policy, so telemetry comes first and the policy follows it. The
+host-only confidence and variable-length draft-row planner is implemented and passes focused tests, but it is not
+wired into the runtime MTP path (`evidence/deepinfer-confidence-varlen-2026-10-20.json`).
+
+**Acceptance.** Telemetry exported and read on a live lane, then a length policy whose accepted-length profile is
+recorded and whose decode rate is compared against the current fixed length on the same prompt set, the same model
+and pinned clocks.
+
+**Risk.** Medium. A confidence threshold that is mistuned accepts fewer tokens and pays the drafting cost anyway.
+
+**Effort.** Medium.
+
+#### Workstream 5: expert placement and tiering
+
+**Status.** The engine has an expert cache, a slot count and a hot and cold split, and it measures its own hit rate
+(99.70 percent on the five-way parameter sweep, 85.3 percent on the 75K-context run). There is no placement file,
+no named owner per expert, and no redundant copy.
+
+**Gaps.** Load-driven redundant-expert placement: the placement follows the measured load, and an expert that is hot
+enough to be missed gets a second copy where the miss costs most. Explicit primary, secondary and stream ownership,
+with a placement file the loader reads. A prefetch depth that is stated rather than implied. PLE and Engram host
+offload, which is the DeepSeek-side form of the table tiering Strata already does for PLE.
+
+**Dependencies.** The load signal comes from workstream 6's per-request metrics. The Engram half depends on the
+model family. Strata's own measurement that the PLE path is not the bottleneck (a five-way parameter sweep moved
+nothing) bounds how much this workstream can win on the served model.
+
+**Acceptance.** A placement file the loader reads, a named owner and a redundancy count per expert, and a measured
+expert-cache hit rate and decode rate against the current placement on the same lane and the same model.
+
+**Risk.** Medium. A placement that is right for one prompt shape is wrong for the next, and a redundant copy costs
+the VRAM the primary copy needed.
+
+**Effort.** Large.
+
+#### Workstream 6: scheduling and batching
+
+**Status.** The server runs one request at a time by default, `PARALLEL_MAX = 8` caps the engine's batch window
+(`serve/server.py:2794`), and the queue is a first-in first-out line with a depth bound. Aging fairness, per-request
+metrics and a batching policy are not started.
+
+**Gaps.** Aging fairness, so a request that has waited is not starved by newer arrivals. Per-request metrics, which
+is what workstream 4's telemetry and workstream 5's load signal both need. A batching policy that is off by default
+and never exceeds 8. Prefill and decode disaggregation, which stays a KV-tier design idea: `docs/KV_DISAGGREGATION.md`
+is a target design and says so at the top, the device-level tier and the process-level `--role prefill|decode`
+handoff are separate mechanisms with separate evidence, and the lane test did not exercise the handoff.
+
+**Dependencies.** The fairness rule and the batching policy sit behind workstream 2's admission and deadline. The
+measured result that concurrency buys no aggregate throughput bounds the whole workstream: output tok/s is flat
+across C for both arms and both prompt lengths (`evidence/b550-throughput-vs-concurrency-2026-12-10.json`).
+
+**Acceptance.** The wait distribution shows aging rather than first-come-first-served starvation; a batching policy
+that is off by default, never exceeds 8, and is reported in the metrics; per-request counters on the lanes.
+
+**Risk.** Medium. Fairness that is not visible in a metric cannot be told apart from fairness that is not there.
+
+**Effort.** Medium to large.
+
+### The DeepSeek serving cues
+
+The cues below are mechanisms the DeepSeek-V4.1 model and the engines that serve it use, and what each one would
+mean for Strata if it were carried over. They are structural comparisons, not measured ports. The sources are named
+per row because the rows differ in what they rest on: rows marked read were read in a local artifact, and rows marked
+quoted come from upstream projects whose source or documentation was not reachable from this session.
+
+| Cue | Source | What it would mean for Strata |
+| --- | --- | --- |
+| Confidence-scheduled verification length for the DSpark-style block | The pinned DeepSeek-V4.1 config (`data/deepseek_v41_manifest.json`: `dspark_block_size` 5, `num_nextn_predict_layers` 3), and the DeepInfer audit that ranked confidence-scheduled variable-length MTP above model-specific work (`evidence/deepinfer-portable-optimizations-2026-10-20.json`); the host-only planner is in `evidence/deepinfer-confidence-varlen-2026-10-20.json` | The number of tokens verified per step follows the draft's confidence instead of a constant, and the schedule is set from the measured throughput curves. Workstream 4 |
+| The PLE n-gram table is a host-resident prefetched lookup, not a RAM-resident table | Read locally: `include/strata/ngram/ple_reader.hpp:3-8` (never held in RAM; every row comes from an unbuffered 4 KiB read), `include/strata/kernels/ngram.hpp:159-166` (direct I/O by default, a bounded 1,048,576-row cache, `--ple-io ram` locks the whole table into host RAM), `src/kernels/ngram.cpp:327-331` (direct mode releases the mapping), and the measured result that the RAM arm was 2.5x slower to prefill and 1.9x slower to decode than direct reads on the 91 GiB host | Engram and PLE are looked up, not held. The DeepSeek table gets the same posture the PLE table already has, and the RAM-resident variant is the one to avoid |
+| The dense-fallback threshold is an explicit knob | Quoted from upstream DeepSeek sparse-attention reporting, which this session could not reach; the local shape contract already carries that kind of knob: `index_topk` 512, `candidate_blocks` 2048, `candidate_block_size` 8 and a candidate source layer (`include/strata/deepseek/geometry.hpp:71-80`), with `indexer_budget` and `indexer_compress_ratio` on the Qwen4 side (`tools/qwen4exp_moe_probe.py:51-55`) | Where the sparse path falls back to dense is a configured number, not a hardcoded branch |
+| Load-driven redundant-expert placement | Read locally: Lucebox's router bias with protected experts and its explicit GPU, second-GPU and SSD expert ownership (`evidence/deepseek-v41-lucebox-baseline.json`), beside Strata's own expert cache (`include/strata/core/expert_cache.hpp`) | Placement follows the measured load, and an expert hot enough to be missed gets a second copy where the miss costs most. Workstream 5 |
+| Quantize after RoPE for the KV, with FP8 for the local or linear-attention state | Quoted from upstream DeepSeek-V4.1 reporting for the quantization order; read locally for the layer mix it would apply to: 36 `linear_attention` and 12 `full_attention` layers (`scripts/check_compression.py:132`) | The stored cells are what the attention reads, and the local or linear-attention state carries FP8 |
+| CSA2 cross-layer KV and index reuse | Read locally: the pinned config's `kv_source_layer_ids` [2, 8, 14, 20] and `index_source_layer_ids` [2, 8, 14, 20, 24, 28, 32, 36] (`data/deepseek_v41_manifest.json`), the geometry contract (`include/strata/deepseek/geometry.hpp`), and the recorded portable-work list, which names CSA2 cache sharing and hierarchical candidate selection | Future model architecture, not a serving change. Strata needs the second model family before any of it is testable |
+| Lucebox's primary, secondary and stream expert ownership with an `O_DIRECT` streamed slot cache, paged serving and shared compressed caches | Read locally: the fetched Lucebox baseline at commit `5ada2a5` (`evidence/deepseek-v41-lucebox-baseline.json`), which records the explicit primary-GPU, secondary-GPU and SSD expert ownership, the `O_DIRECT` streamed slot cache, paged serving, router bias, protected experts, and the CSA2 shared compressed caches with their indexer | A named owner per expert and a stream that keeps its own cache: the shape of workstream 5 |
+| vLLM: Engram CPU offload on by default with pinned host UVA tables | Read locally from the recorded landscape: `evidence/deepseek-v41-flash-engine-landscape.json`, `research_findings.mainstream_frameworks.vLLM.offload`, "Engram cpu_offload defaults on with pinned host UVA tables; /dev/shm DP sharing" | The host table is resident by default and the GPU holds the working set |
+| SGLang: Engram host table opt-in, with HiCache and Mooncake | Read locally from the recorded landscape: the same file, `research_findings.mainstream_frameworks.SGLang.offload`, "Engram host table opt-in, HiCache, Mooncake; DSpark as the only draft path" | A second and a third tier for the same table, with the host tier opt-in |
+| ik_llama.cpp: `-dple` keeps the PLE and Engram tables on file | Read locally from the recorded landscape: the same file, `research_findings.mainstream_frameworks.ik_llama.cpp.offload`, "-dple keeps PLE/Engram tables on file; upstream llama.cpp PR #25294 adds disk-streamed MoE experts", with three open bugs listed beside it | The table stays a file, which is the posture Strata's reader already takes |
+| FreeToken streams the two Engram tables from NVMe | Read locally from the recorded landscape: the same file, `research_findings.mainstream_frameworks.FreeToken`, a purpose-built engine whose Engram tables stream from NVMe shards, with DSpark not served | Streaming shards, the same shape as the PLE reader |
+| JigSawPT: VRAM 18 GiB to pinned RAM 72 GiB to NVMe, with an O_DIRECT variant | Read locally from the recorded landscape: the same file, `research_findings.niche_and_overfit_ports.closest_strata_analogues`, the llama.cpp fork at commit `8ce0968`, tag `dsv41-v1`. Its published figures (cold 5.12 tok/s, resident 21.27 tok/s on one RTX 5090) are third-party and were not re-measured | The three-tier ladder with pinned host memory in the middle is the one Strata's expert cache already resembles |
+| sybil-solutions: experts mirrored from VRAM to pinned RAM, with disk Engram, on one RTX 3090 | Read locally from the recorded landscape: the same file, the EXL3 3090 offload at commit `2b60498`, tiering VRAM mirror to pinned all experts to disk Engram on an RTX 3090 24 GB with about 194 GiB of pinned DDR4 | Mirroring rather than moving: the hot copy stays in VRAM and the mirror answers the misses. The single-card shape is close to B550's 24 GiB cards |
+| DwarfStar: `--ssd-streaming` with Engram always disk-mapped, targeting Apple Metal | Read locally from the recorded landscape: the same file, antirez's DwarfStar (ds4) at commit `fc80bd6`, with `--ssd-streaming` expert cache, Engram always disk-mapped and Apple Metal as the primary target | A disk-mapped table on the platform Strata's own toolchain already targets |
+
+Every engine-landscape row above is a third-party reading of upstream source at the cited commit, recorded on
+2026-10-18, with no engine built, started or benchmarked for that survey. The JigSawPT, sybil-solutions and
+DwarfStar figures are published numbers, not measurements by this project.
+
+### The two cues that are not cues
+
+**MLA is not a cue for Qwen4-35B-A3B.** The model Strata serves on the B550 lanes is Qwen4-35B-A3B, and its
+attention is grouped-query attention: the model's own config gives 16 query heads over 2 KV heads
+(`/tmp/qwen4_35b_config.json`, `text_config.num_attention_heads` 16 and `num_key_value_heads` 2), the local geometry
+contract uses the same shape (`tools/qwen4exp_moe_probe.py:46-47`), and the 36 linear-attention plus 12
+full-attention layer mix is a hybrid of linear attention and QSA-style full attention
+(`scripts/check_compression.py:132`). The MLA-shaped config is DeepSeek-V4.1's, with one KV head and low-rank
+query and output projections (`include/strata/deepseek/geometry.hpp:56-61`). So the MLA cue is recorded as a cue
+for the DeepSeek model architecture, and it is not a cue for the served model.
+
+**DP attention is not a cue either.** Data-parallel attention is a cluster-scale amortisation of an all-to-all: it
+needs more than one machine to divide the attention heads across, and SGLang names the imbalance it leaves behind as
+a problem that prefill and decode disaggregation solves. That row is quoted from upstream documentation; this session
+had no network (`urllib` to `docs.sglang.ai` failed to resolve), so it is reported and was not read here. Strata's own
+measurement points the other way: concurrency buys no aggregate throughput. Output tok/s is flat across C for both
+arms and both prompt lengths, baseline 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 tok/s on long prompts from
+C=1 to C=8, and the kv_grow arm 83.5 to 86.3 and 34.7 to 34.9
+(`evidence/b550-throughput-vs-concurrency-2026-12-10.json`); the C=24, C=48 and C=96 run recorded in the
+concurrency entry accepted the requests and fell in throughput. On one host with one engine, the scheduling lever
+is the single-stream rate, not a parallel attention layout. Prefill and decode disaggregation stays a KV-tier design
+idea for the same reason: `docs/KV_DISAGGREGATION.md` is a target design and says so at the top, and the device-level
+tier and the process-level `--role prefill|decode` handoff are separate mechanisms with separate evidence.
+
+The commands behind this entry, their exit codes and the non-claims are in
+[serving-segments evidence](../evidence/b550-serving-segments-2026-12-10.json).
+
+Non-claims. The connection cap is opt-in and is not enabled on the B550 lanes. The 30 s socket read timeout is a
+behaviour change: a client that connects and says nothing for 30 s is disconnected where it previously held a
+request thread until it went away. The DeepSeek cues are structural comparisons, not measured ports. No DeepSeek
+model was run and no DeepSeek artifact was built. The six workstreams are a plan, not an implementation claim, and
+the statuses describe the shipped source at `b3bd38d52`. The lane measurements in this entry are the deploying
+session's and were not re-probed here, because outbound SSH is blocked in this session. The upstream rows marked
+quoted were not reachable from this session. No claim is made about other engines or models.
