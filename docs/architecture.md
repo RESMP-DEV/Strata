@@ -5029,3 +5029,47 @@ shard1 matters for prefill and cold start, because a restart now pays a 22 GiB O
 at startup and applied at init, so each needs that lane's engine restarted. The only no-restart actions are
 page-cache state and the per-admission memory guard, which re-reads MemAvailable on each admit and only bites
 once `--conversation-cache-mib` is above zero.
+
+## 2026-12-10 — Correction: the first Optuna sweep was misconfigured, and the KV cache is a real DRAM lever
+
+Two errors in the previous entry, both corrected here.
+
+**The first sweep was random search, and I called it a sweep.** It ran 12 trials against optuna's default
+`n_startup_trials=10`, so ten trials were drawn at random and the TPE model only ever saw two points; each trial
+was also measured with a single rep. Its 8.0504 ms/token "best" re-measured at 8.912 over five reps against an
+8.857 baseline, which is noise, and the correct conclusion was not "the knobs are exhausted" but "the experiment
+could not see anything". The driver is fixed: `--startup-trials` is explicit, a sweep too small for TPE to leave
+random sampling is refused, each trial takes a `--reps-per-trial` median, and the base configuration is measured
+first so the study records `baseline_median` and `baseline_spread` and a trial only counts as an improvement below
+that floor. The corrected run, 12 trials with 4 random and 8 model-based, 3 reps per trial, produced **0 of 12
+trials below the noise floor**: base decode 9.0416 ms/token with a spread of 0.746, so a trial had to reach 8.2956
+to count and the best model-based trial reached 8.3775. That is the honest result, and it is stronger than the
+earlier one: with a measured noise floor the knob set shows no configuration that beats the incumbent beyond
+noise, which is what a 4% noise band over 3-rep medians can resolve.
+
+**"DRAM is not a decode lever" was wrong, and the KV cache is why.** The KV pool at `--max-context 1048576 --kv
+q4_0` is not 7.14 MiB per 1,024 cells as an earlier note said; it is **5.625 MiB per 1,024 cells**, from 576 B per
+cell per QSA layer (`include/strata/kernels/kv_q4.hpp:33-38`, `src/core/layer.cpp:786`) across 10 QSA layers, which
+is **5.625 GiB of VRAM per card** at full context. The card's own accounting corroborates it: 23.99 GiB total minus
+12.42 GiB free is 11.57 GiB of weights and state, and 11.57 minus 5.625 leaves 5.95 GiB against the 6.19 GiB of
+dense BF16 weights. At the earlier 7.14 figure only 4.43 GiB would remain, which does not reconcile.
+
+`--kv-resident` moves that pool into pinned host RAM and the freed VRAM goes to expert slots. Measured on one card:
+
+| Arm | Expert cache | Decode | Engine tok/s | TTFT |
+| --- | --- | --- | --- | --- |
+| baseline, all KV in VRAM | 6,300 slots, 11.54 GiB | 9.057 ms/token | 110.0 | 1,147.8 ms |
+| `--kv-resident 20480` | **9,305 slots, 17.05 GiB** | 8.883 ms/token | 112.1 | 1,059.6 ms |
+| `--kv-resident 65536` | 9,171 slots, 16.81 GiB | 8.793 ms/token | 113.3 | 1,064.7 ms |
+| `--kv-grow` | **9,306 slots, 17.05 GiB** | **8.791 ms/token** | **113.3** | **767.8 ms** |
+| `--kv-resident 20480 --kv-grow` | 9,305 slots, 17.05 GiB | 8.883 ms/token | 112.2 | 1,054.1 ms |
+
+Freeing 5.515 GiB buys 3,011 slots by the engine's own bytes-per-slot figure, and the measured count is 9,305
+against a predicted 9,311: one card goes from 61.5% to **90.9% of the 10,240 profiled experts resident**, without
+a second GPU. Decode improves 2.9% and TTFT improves 8%, and `--kv-grow`, which touches only 120 MiB of KV VRAM at a
+4k session, improves TTFT 33% because the expert cache is carved before the context grows.
+
+The DRAM cost is bounded and affordable: `--kv-resident` pins the whole K/V, 5.625 GiB per lane, which is 12.5% of
+the 45.08 GiB MemAvailable; `--kv-grow` costs zero host RAM for the K/V. So the corrected statement is the opposite
+of the earlier one: **DRAM is a decode lever here, and the KV cache is the lever**, because VRAM at 96% is the
+binding constraint and KV is the largest block that can leave.
