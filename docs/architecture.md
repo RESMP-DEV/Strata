@@ -5286,3 +5286,43 @@ without erroring, which is dangerous rather than reassuring: nothing pushes back
 requests and every one of them will wait minutes. There is no admission backpressure at these levels and no
 conversion of concurrency into throughput. If tooling needs many concurrent requests, the useful work is a
 concurrency limit plus a queue on the client side, or a batching path in the engine, not more concurrency.
+
+
+## 2026-12-10 — Bounded-queue backpressure: reject a full queue before the first SSE byte
+
+Commit `5892e5a46` added the opt-in `STRATA_MAX_QUEUE_DEPTH` bound, with default `0` meaning unbounded.
+Commit `19cb98658` fixed the streaming path so a full queue returns HTTP 429 with `Retry-After` before the first
+SSE byte, and fixed the `/slots/` response's `Retry-After`. With the bound set to 8 and
+`STRATA_QUEUE_RETRY_AFTER_S` left at its 1.0 s default, a full queue now refuses streaming requests with HTTP 429
+and `Retry-After` before the first SSE byte. After the bursts, `live.queued` returned to 0 and the state was idle.
+The nine requests that reached execution kept full decode speed; ITL medians stayed at 8.9 ms in the C=24 and
+C=48 harness runs.
+
+Measured on B550 with one RTX 3090 Ti (GPU0), engine `/home/kearm/strata-build-lockup/build/strata`, model
+`qwen4-35b-a3b-strata` (Qwen4-35B-A3B UD-Q4_K_M), about 510 prompt tokens, 128 output tokens, no warm-up, and
+unlocked clocks:
+
+| Case | Result | max queued | elapsed s |
+| --- | --- | ---: | ---: |
+| pre-fix streaming C=24 | 15 HTTP 200 with in-stream error, 9 clean HTTP 200 | 8 | 11.507 |
+| post-fix streaming C=24 | 15 HTTP 429, 9 clean HTTP 200 | 8 | 13.055 |
+| post-fix streaming C=48 | 39 HTTP 429, 9 clean HTTP 200 | 8 | 11.748 |
+| post-fix non-streaming C=48 | 39 HTTP 429, 9 clean HTTP 200 | 8 | 11.523 |
+
+The benchmark harness reported `ok 9/24` at C=24, TTFT p50/p95/p99 of 9,720.0/17,297.0/17,990.0 ms, ITL
+p50/p95/p99 of 8.9/13.5/18.0 ms, 59.7 tok/s, 1.24 req/s, goodput 0.042, and `inflight_max` 24. At C=48 it
+reported `ok 9/48`, TTFT p50/p95/p99 of 8,869.9/16,321.3/16,970.9 ms, ITL p50/p95/p99 of 8.9/12.9/17.8 ms,
+60.5 tok/s, 2.64 req/s, goodput 0.021, and `inflight_max` 48. A direct live probe returned status 429,
+`Retry-After: 1`, `Content-Type: application/json`, and body
+`{"error": {"type": "queue_full", "message": "the engine queue is full (8 waiting, the bound is 8); retry in 1 s"}}`.
+After the bursts, `/metrics` reported `live.queued` 0 and an idle state; the server log had 0 tracebacks and does
+not log the 429s.
+
+The unbounded baseline in the preceding 2026-12-10 concurrency entry was measured with clocks pinned at 1905 MHz;
+this bounded run used unlocked clocks, so the bounded-versus-unbounded comparison is not a same-clock control.
+For reference, that baseline served C=24 24/24 with TTFT p50 29.6 s, p95 52.5 s, ITL p95 14.3 ms, and 54.7 tok/s,
+and C=48 48/48 with TTFT p50 51.4 s, p95 96.2 s, ITL p95 16.9 ms, and 59.6 tok/s. Verification by the parent
+passed `python3 -m py_compile` (exit 0), `serve.test_queue_bound` (10 tests OK, exit 0), the full serve suite
+(882 tests, 0 failures, 11 skipped, exit 0), and `just quality` (exit 0). The default remains unbounded, bound 8
+is a test setting rather than a production recommendation, and the fixed package was not deployed to production
+lanes A and B; lane A still runs the older `strata-main` package, so the bound is not enabled there.
