@@ -271,6 +271,9 @@ ADMIT_MAX_WAIT_S = _timeout_env("STRATA_ADMIT_MAX_WAIT_S", 30.0) or 0.0
 # served inside one interactive wait is the useful setting, and the exact number is a per-deployment choice.
 MAX_QUEUE_DEPTH = max(0, int(os.environ.get("STRATA_MAX_QUEUE_DEPTH") or 0))
 QUEUE_RETRY_AFTER_S = _timeout_env("STRATA_QUEUE_RETRY_AFTER_S", 1.0) or 1.0
+# One line per refusal burst: a full queue refuses a run of requests in a row, and one line per refused request
+# would fill the console with the same fact.  The counters keep the count; the line says the depth and the bound.
+QUEUE_REFUSAL_LOG_INTERVAL_S = 10.0
 # #1608: the bounds that keep a stalled client, a wedged engine or a dead request thread from pinning a thread or a
 # console for good.  Each one is an environment variable with a generous default, so a healthy request, a healthy
 # stream and a healthy build never reach them.
@@ -3410,6 +3413,10 @@ class Service:
         # since the server started (the Monitor's totals, issue #35)
         self.totals = {"since": time.time(), "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
                        "prompt_ms": 0.0, "decode_ms": 0.0,
+                       # the queue's refusals and the turn's outcomes: what the Prometheus counters read (a
+                       # request that reached the turn is one of the two, an error being neither refused nor
+                       # a success)
+                       "refused": 0, "succeeded": 0, "failed": 0,
                        "drafts_offered": 0, "drafts_accepted": 0}   # #457: the MTP drafts, summed where reported
         self.last_timings = None                         # the last finished request's, llama.cpp's names (/v1/status)
         # /metrics/prometheus' two throughput gauges need the totals as they stood at the last scrape, because
@@ -3420,6 +3427,7 @@ class Service:
         self.last_request_at = None                      # when a request last started or finished
         self.started_at = time.time()
         self.status_lock = threading.Lock()
+        self._last_refusal_log = 0.0                   # when the queue-full line was last printed (one per burst)
         self.mcp = None                                  # serve/mcp.py's McpHub when MCP servers are configured
         # sharing the GPU with other programs (all off by default): unload the engine after this many idle seconds,
         # only start it again when this much VRAM is free, and run this command first (e.g. to unload another
@@ -3465,16 +3473,28 @@ class Service:
         The bound is STRATA_MAX_QUEUE_DEPTH (0 = unbounded, the old behaviour).  Without a bound a caller that
         stacks requests gets no signal: at C=24 to 96 on B550 every request was accepted and the median one waited
         23 to 103 s.  With a bound the excess is refused at once with 429 and Retry-After, so the caller can queue
-        on its own side where it can see the depth."""
+        on its own side where it can see the depth.  A refusal is counted (totals.refused) and said once per burst."""
         with self.status_lock:
             depth = self.status.get("queued", 0)
             if MAX_QUEUE_DEPTH and depth >= MAX_QUEUE_DEPTH:
+                self.totals["refused"] = self.totals.get("refused", 0) + 1
                 why = QueueFull(
                     f"the engine's queue is full ({depth} waiting, the bound is {MAX_QUEUE_DEPTH}); "
                     f"retry in {QUEUE_RETRY_AFTER_S:g} s")
                 why.retry_after = QUEUE_RETRY_AFTER_S
+                self._log_refusal(depth)
                 raise why
             self.status["queued"] = depth + 1
+
+    def _log_refusal(self, depth: int) -> None:
+        """The queue-full line: one per burst, not one per refused request, because a full queue refuses a run of
+        them in a row and the console would only repeat the same fact.  Called with the status lock held."""
+        now = time.time()
+        if now - self._last_refusal_log < QUEUE_REFUSAL_LOG_INTERVAL_S:
+            return
+        self._last_refusal_log = now
+        print(f"[strata] the queue is full: {depth} waiting, the bound is {MAX_QUEUE_DEPTH}; refusing requests "
+              f"(one line per {QUEUE_REFUSAL_LOG_INTERVAL_S:g} s)", flush=True)
 
     def _queue_release(self, state) -> None:
         """Give back the queue slot a request reserved.
@@ -4885,6 +4905,12 @@ class Service:
                                 "drafts_accepted": last.get("drafts_accepted")})
                             t = self.totals
                             t["requests"] += 1
+                            # the turn's outcome: an error is a failure, a disconnect and a cancel are not (the
+                            # client went away, the request was not refused and the server did not fail)
+                            if finish == "error":
+                                t["failed"] = t.get("failed", 0) + 1
+                            else:
+                                t["succeeded"] = t.get("succeeded", 0) + 1
                             t["prompt_tokens"] += seen
                             t["reused"] += last.get("reused") or 0
                             t["output_tokens"] += n

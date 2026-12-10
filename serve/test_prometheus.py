@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve.frontend import ChatTemplate  # noqa: E402
 from serve.prometheus import BUCKETS, Latencies, render, wants_prometheus  # noqa: E402
-from serve.server import ByteTokenizer, MockEngine, Service, serve  # noqa: E402
+from serve.server import ByteTokenizer, EngineDied, MockEngine, Service, serve  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,6 +95,67 @@ class Units(unittest.TestCase):
         self.assertEqual(got[("strata:gpu_mem_used_bytes", lab + ',gpu="0"')], 1 << 30)
         self.assertNotIn(("strata:gpu_power_watts", lab + ',gpu="0"'), got)   # not measured: no sample
         self.assertEqual(got[("strata:ram_total_bytes", lab)], 64 << 30)
+
+    def test_the_outcome_counters_are_in_the_text(self):
+        m = {"engine": {"model": "m", "max_context": 1000},
+             "live": {"state": "idle", "queued": 0},
+             "totals": {"requests": 5, "refused": 2, "succeeded": 4, "failed": 1}}
+        got = parse(render(m, Latencies().snapshot()))
+        lab = 'model_name="m"'
+        self.assertEqual(got[("strata:requests_refused_total", lab)], 2)
+        self.assertEqual(got[("strata:requests_succeeded_total", lab)], 4)
+        self.assertEqual(got[("strata:requests_failed_total", lab)], 1)
+        self.assertEqual(got[("vllm:request_success_total", lab)], 4,
+                         "only the requests that did not fail are successes")
+
+    def test_an_older_service_without_the_outcome_split_still_reports_the_finished_requests(self):
+        m = {"engine": {"model": "m", "max_context": 1000},
+             "live": {"state": "idle", "queued": 0},
+             "totals": {"requests": 3}}
+        got = parse(render(m, Latencies().snapshot()))
+        lab = 'model_name="m"'
+        self.assertEqual(got[("vllm:request_success_total", lab)], 3)
+
+
+class ErrorEngine(MockEngine):
+    """The engine dies in the first request: the request ends with an error (finish "error")."""
+
+    def generate(self, ids, max_new, sampling, cancel, embeddings=None):
+        yield from ()
+        raise EngineDied("the engine stopped unexpectedly (exit code -9)")
+
+
+class Outcomes(unittest.TestCase):
+    """The turn's outcomes: a request that reached the turn is a success unless it ended with an error.
+
+    The request runs in-process (Service.run), so no socket is needed: the counters are the server's own.
+    """
+
+    def service(self, engine) -> Service:
+        tok = ByteTokenizer()
+        return Service(engine, tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+
+    def run_one(self, svc: Service):
+        ids = svc.tok.encode("hi", parse_special=True)
+        list(svc.run(ids, False, None, 32, {}, threading.Event()))
+
+    def test_a_finished_request_is_a_success(self):
+        svc = self.service(MockEngine(ByteTokenizer(), "ok", max_context=4096))
+        self.run_one(svc)
+        totals = svc.metrics()["totals"]
+        self.assertEqual(totals["requests"], 1)
+        self.assertEqual(totals["succeeded"], 1)
+        self.assertEqual(totals["failed"], 0)
+        self.assertEqual(totals["refused"], 0)
+
+    def test_an_error_finish_is_a_failure(self):
+        svc = self.service(ErrorEngine(ByteTokenizer(), "ok", max_context=4096))
+        with self.assertRaises(EngineDied):
+            self.run_one(svc)
+        totals = svc.metrics()["totals"]
+        self.assertEqual(totals["requests"], 1)
+        self.assertEqual(totals["failed"], 1)
+        self.assertEqual(totals["succeeded"], 0, "an error is not a success")
 
 
 class Endpoint(unittest.TestCase):

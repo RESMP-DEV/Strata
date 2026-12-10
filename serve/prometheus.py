@@ -83,7 +83,12 @@ def render(m: dict, lat: dict) -> str:
     metric("vllm:prompt_tokens_total", "counter", "Prompt tokens of the finished requests.",
            _num(totals.get("prompt_tokens")))
     metric("vllm:generation_tokens_total", "counter", "Generated tokens.", _num(totals.get("output_tokens")))
-    metric("vllm:request_success_total", "counter", "Finished requests.", _num(totals.get("requests")))
+    # the finished requests, split by outcome: only the ones that did not fail are successes, so an error does
+    # not read as a success.  An older Service (before the split) has only "requests", and that is the fallback.
+    succeeded = totals.get("succeeded")
+    if not isinstance(succeeded, (int, float)) or isinstance(succeeded, bool):
+        succeeded = totals.get("requests")
+    metric("vllm:request_success_total", "counter", "Finished requests that did not fail.", _num(succeeded))
     metric("vllm:prefix_cache_queries_total", "counter", "Prompt tokens looked up in the prompt cache.",
            _num(totals.get("prompt_tokens")))
     metric("vllm:prefix_cache_hits_total", "counter", "Prompt tokens the prompt cache already held.",
@@ -140,6 +145,12 @@ def strata(m: dict, out: list, lab: str):
            round((totals.get("prompt_ms") or 0) / 1000, 3))
     metric("totals_decode_seconds_total", "counter", "Time spent generating (totals.decode_ms).",
            round((totals.get("decode_ms") or 0) / 1000, 3))
+    metric("requests_refused_total", "counter", "Requests refused because the queue was full (totals.refused).",
+           totals.get("refused", 0))
+    metric("requests_succeeded_total", "counter", "Requests that finished without an error (totals.succeeded).",
+           totals.get("succeeded", totals.get("requests", 0)))
+    metric("requests_failed_total", "counter", "Requests that ended with an error (totals.failed).",
+           totals.get("failed", 0))
     last = reqs[0] if reqs else {}
     metric("last_hit_rate", "gauge", "The last request's expert cache hit rate (requests[0].hit_rate).",
            last.get("hit_rate"))

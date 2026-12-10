@@ -9,6 +9,8 @@ queue with a 429 and a Retry-After BEFORE the first SSE byte, never a 200 whose 
 line, and the queue depth must be back where it was afterwards.
 """
 
+import contextlib
+import io
 import json
 import socket
 import tempfile
@@ -71,6 +73,33 @@ class QueueBound(unittest.TestCase):
         self.svc.status["queued"] = 2
         body = self.svc.metrics()
         self.assertEqual(body["live"]["queued"], 2)
+
+    def test_a_refused_admission_is_counted_and_shown_in_the_metrics(self):
+        self.svc.status["queued"] = 4
+        with self.assertRaises(serve_server.QueueFull):
+            self.svc._queue_admit()
+        self.assertEqual(self.svc.totals["refused"], 1)
+        totals = self.svc.metrics()["totals"]
+        self.assertEqual(totals["refused"], 1, "the JSON metrics carry the refusals")
+        self.assertEqual(totals["requests"], 0, "a refused request never reached the turn")
+
+    def test_the_refusal_is_logged_once_per_burst(self):
+        self.svc.status["queued"] = 4
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for _ in range(3):
+                with self.assertRaises(serve_server.QueueFull):
+                    self.svc._queue_admit()
+        lines = [l for l in out.getvalue().splitlines() if "the queue is full" in l]
+        self.assertEqual(len(lines), 1, "one line per burst, not one per refused request")
+        self.assertIn("4 waiting", lines[0])
+        self.assertIn("the bound is 4", lines[0])
+        self.svc._last_refusal_log = time.time() - serve_server.QUEUE_REFUSAL_LOG_INTERVAL_S - 1
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(serve_server.QueueFull):
+                self.svc._queue_admit()
+        lines = [l for l in out.getvalue().splitlines() if "the queue is full" in l]
+        self.assertEqual(len(lines), 1, "the next burst is said again")
+        self.assertEqual(self.svc.totals["refused"], 4, "every refusal is counted, whatever the log says")
 
 
 class _Server:
