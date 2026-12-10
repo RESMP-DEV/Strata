@@ -665,8 +665,10 @@ so a Monitor-tab panel and a Grafana panel read the same value: `strata:live_sta
 `strata:totals_prompt_seconds_total` / `strata:totals_decode_seconds_total`, `strata:last_hit_rate` and
 `strata:last_decode_tok_s` (the last request's), and the hardware - `strata:gpu_util`, `strata:gpu_mem_used_bytes`,
 `strata:gpu_mem_total_bytes`, `strata:gpu_temp_celsius`, `strata:gpu_power_watts` (one sample per card, label
-`gpu`), `strata:cpu`, `strata:ram_used_bytes`, `strata:ram_total_bytes`. A value the server does not have (no GPU
-telemetry, an older engine) has no sample rather than a zero.
+`gpu`), `strata:cpu`, `strata:ram_used_bytes`, `strata:ram_total_bytes`, and the queue's outcomes -
+`strata:requests_refused_total` (refused with 429 because the queue was full), `strata:requests_succeeded_total` and
+`strata:requests_failed_total` (the requests that reached the turn, split by whether they ended with an error). A
+value the server does not have (no GPU telemetry, an older engine) has no sample rather than a zero.
 
 Ready to use, in `docs/monitoring/`: `prometheus.yml` (a scrape config, the API key as a bearer token),
 `servicemonitor.yaml` (the same for the Prometheus Operator) and `grafana-strata.json`, a Grafana dashboard to

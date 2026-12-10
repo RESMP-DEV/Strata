@@ -5326,3 +5326,105 @@ passed `python3 -m py_compile` (exit 0), `serve.test_queue_bound` (10 tests OK, 
 (882 tests, 0 failures, 11 skipped, exit 0), and `just quality` (exit 0). The default remains unbounded, bound 8
 is a test setting rather than a production recommendation, and the fixed package was not deployed to production
 lanes A and B; lane A still runs the older `strata-main` package, so the bound is not enabled there.
+
+## 2026-12-10 — The B550 production deployment, the production-serving audit, and the conversation-cache experiment
+
+**Lanes A and B now run the bounded-queue package.** Production lane A (port 18081) and lane B (port 18082) on
+B550 serve from the deployment tree `/home/kearm/strata-deploy-20261210` through systemd drop-ins named
+`10-queue-bound.conf`, which set `WorkingDirectory` to that tree and `STRATA_MAX_QUEUE_DEPTH=8`. The older
+`/home/kearm/strata-main` tree is untouched. The deployment tree carries `serve/` plus `tools/strata_tokenizer.py`,
+and both are needed: `serve/server.py:57-59` puts the tree root and its `tools/` directory on `sys.path`, and
+`serve/server.py:3460` imports `strata_tokenizer` for the prompt encoder and `serve/server.py:7315` imports it in
+`main()`, so a tree that carries only `serve/` cannot import it. The first canary crashed on that import, was rolled back, and was fixed by adding
+`tools/strata_tokenizer.py` to the tree.
+
+**Both lanes canaried at C=24 with the bound in place.** Each lane returned 15 HTTP 429 and 9 HTTP 200 with a
+maximum queue depth of 8. That is the same shape as the bounded-queue measurement in the preceding entry, now
+produced by the production package on the production lanes rather than by a test server.
+
+**The observability counters are in place.** Commit `656ebeb42` counts the three outcomes separately: a refusal at
+the queue bound increments `totals.refused`, a request that reached the turn increments `totals.succeeded` unless it
+ended with an error, which increments `totals.failed`. `vllm:request_success_total` is now sourced from the success
+count, with the older `requests` total as the fallback for a Service that predates the split
+(`serve/prometheus.py:83-91`), so a request that failed no longer reads as a success. After the canary both lanes
+report totals refused 15, succeeded 9, failed 0, and Prometheus reports `vllm:request_success_total` 9,
+`strata:requests_refused_total` 15, `strata:requests_succeeded_total` 9 and `strata:requests_failed_total` 0. The
+warm timer is active, and lane B reused 3,118 of 9,913 prompt tokens in its current window.
+
+**The production-serving audit, read against the shipped source at `656ebeb42`.** The deployment closes the
+admission gap of the preceding entry and nothing else: the bound is now on both production lanes, and the refusals
+are visible as counters. The rest of the production surface is unchanged, and the gaps that remain are the ones the
+audit found. Each row below is read from the shipped source, not from the deployment notes.
+
+| Gap | What the code does | Anchor |
+| --- | --- | --- |
+| Queue bound | Deployed on both lanes (`STRATA_MAX_QUEUE_DEPTH=8`); it is the only admission control on the request path | `serve/server.py:3470-3487` |
+| Connection cap | None: `ThreadingHTTPServer` gives one thread per connection, and the only accept-side bound is `request_queue_size` (256 by default, `STRATA_HTTP_BACKLOG`) | `serve/server.py:6665-6674` |
+| Socket read timeout | None on the request body: `_body()` reads `Content-Length` bytes with no `settimeout`, unlike the control-body path (2 s) and the chunked path (deadline); the write side is bounded per write and the engine waits are bounded, but there is no whole-request deadline | `serve/server.py:5553-5568`, `serve/server.py:280-296` |
+| `/health` | Always HTTP 200 and unauthenticated, answered before the auth gate; it reports `loaded`, but with no key it cannot gate a lane that is being drained | `serve/server.py:5829-5833` |
+| Graceful drain | None: SIGTERM takes the server down; in-flight requests are not drained | `serve/server.py:7574-7588` |
+| Prepare phase | Outside the bound: `prepare()` (tokenization, image fetch and encode) runs before `_queue_admit()`, so that work happens before the depth is checked | `serve/server.py:6339` against `serve/server.py:6353` |
+| Parallel batch-slot wait | Outside the bound: a parallel request leaves the queue count before `generate_batched()` asks the engine for a slot; the wait ends in `GpuBusy` after `BGEN_REFUSALS_MAX` | `serve/server.py:4638`, `serve/server.py:2036`, `serve/server.py:1823-1827` |
+| Cross-request prefix cache | None: the server keeps no shared, content-addressed prefix cache; reuse comes from the engine's own per-conversation prompt cache | `serve/server.py:3456-3465` |
+| Batching | Off by default (one request at a time), and `PARALLEL_MAX = 8` caps the engine's batch window | `serve/server.py:2780`, `serve/server.py:851` |
+| Metric names | `vllm:kv_cache_usage_perc` is the running request's share of the context window, not KV pool occupancy; `vllm:prefix_cache_queries_total` is the total prompt tokens and `vllm:prefix_cache_hits_total` the engine's reused count, not a shared cache's lookups and hits; `vllm:num_preemptions_total` is a hardcoded 0 because Strata does not preempt | `serve/prometheus.py:81-100` |
+
+The last row matters for the dashboards that already read these names: `docs/monitoring/grafana-strata.json` plots
+`rate(vllm:request_success_total{...})`, and a reader who takes the other two names at their upstream meaning will
+read a request's context share as a KV pool figure and the engine's per-conversation reuse as a shared prefix
+cache's hit rate. Both numbers are real; the names promise more than they carry.
+
+**The comparison with the engines that solve this differently.** The table below is a mechanism comparison, not a
+benchmark. Where a checkout was available on this machine the row was read from that source; where it was not, the
+row is quoted from the upstream project's own documentation and is marked as such.
+
+| Engine | Shared prefix cache | Admission on a token budget | Chunked prefill | KV-pressure preemption | Source |
+| --- | --- | --- | --- | --- | --- |
+| Strata (this engine) | None; reuse is per conversation inside the engine | Request count only (`STRATA_MAX_QUEUE_DEPTH`), and only after `prepare()` | No | No; the counter is a hardcoded 0 | `serve/server.py`, `serve/prometheus.py` (read locally) |
+| vLLM | Yes, automatic prefix caching over hashed token blocks | Yes, a scheduler budget over tokens and blocks | Yes | Yes, with a real `num_preemptions` counter | `vllm-metal` checkout `f0812a6`: `docs/assets/architecture.svg` describes the upstream V1 scheduler, paged block manager with prefix caching, chunked prefill and continuous batching; `docs/dspark.md:57` names `--enable-prefix-caching` (read locally) |
+| SGLang | Yes, the radix prefix cache | Yes, per-token scheduling budgets | Yes | Yes | Upstream project documentation, quoted; no checkout on this machine and the session has no network access |
+| llama.cpp server | No shared cache: `--cache-reuse N` reuses a prompt from the same process's cache by KV shifting, and prompt caching must be on | Slot count (`-np`) and continuous batching (`-cb`), not a token budget | No | No | Upstream checkout `01d8eaa28`: `tools/server/README.md:174-175`, `tools/server/README.md:203`, `common/arg.cpp:2912-2918` (read locally) |
+| KTransformers | None | None: no serving scheduler in the tree | No | No | Local checkout `c6a9ee3` (no server in the tree) and this repo's `docs/architecture.md:4785`, which records that KTransformers has no Qwen4 architecture at all (read locally) |
+| TensorRT-LLM | Yes, prefix caching over the paged KV blocks | Yes, a scheduler over KV blocks | Yes | Yes | Upstream project documentation, quoted; no checkout on this machine and the session has no network access |
+
+**The three mechanisms worth porting, ranked.** First, token-budget admission with chunked prefill: admit on prompt
+tokens rather than on request count, because a bound of 8 requests says nothing about their sizes (a queue of eight
+2,000-token prompts and a queue of eight 200-token prompts are the same bound and not the same work), and chunked
+prefill keeps one long prompt from monopolizing the turn. vLLM and SGLang both ship this pair; llama.cpp server has
+neither. Second, a shared content-addressed prefix cache: hash the token prefix and share the KV blocks across
+requests and across conversations, so a common system prefix is paid once. vLLM's automatic prefix caching and
+SGLang's radix cache are that mechanism; Strata's cache is per conversation, and the experiment below shows what
+that costs when the prefix is shared across conversations. Third, KV-pressure preemption with a real counter: when
+the KV pool is under pressure, preempt the least valuable request and recompute it later, and count the event, so
+the dashboard shows pressure instead of a hardcoded 0.
+
+**The conversation-cache experiment: the per-conversation cache does not give cross-conversation prefix reuse.**
+Lane A ran with `--conversation-cache-mib 2048`. The metrics view reported `conversation_cache.enabled` true and
+`parked` 0, and the three separate requests that shared a 580-token system prefix reported `requests_reused` 0 and
+`cached_tokens` 0: the cache was enabled and it gave nothing back. TTFT was 1.507, 1.381 and 1.359 s with the cache
+enabled against 1.025, 0.816 and 0.827 s without it, so the enabled arm was the slower one in all three requests.
+The setting was therefore reverted to `server.json.pre-convcache-20261210`. The reason is in the engine's own
+semantics: `--conversation-cache-mib` is a host-RAM budget for parked conversation checkpoints
+(`src/program/generate.cpp:805-816`), keyed by conversation and requiring the prompt cache
+(`src/program/generate.cpp:3062`), and the server's view of it counts the parked conversations and the reused
+tokens (`serve/server.py:809-818`). Three requests with a shared prefix are three conversations, so nothing is
+parked and nothing is reused: the shared-prefix win needs the shared, content-addressed cache described above, not
+a bigger conversation budget.
+
+Verification by the parent after the deployment and the observability patch passed 22 focused tests, the full serve
+suite (888 tests, 0 failures, 11 skipped) and `just quality` (exit 0). This entry is the record of that deployment,
+audit and experiment; the audit's code claims were read from the shipped source at `656ebeb42`, and the deployment,
+canary, counter and latency numbers are the deploying session's measurements, which this recording session could
+not re-probe because the host was not reachable from it. The recording session's own `just quality` run on the main
+machine exited 1, with `serve-tests` erroring 279 of 737 tests on `PermissionError` while binding a socket and the
+three C++ checks failing to compile because ccache cannot write its temporary files outside the workspace; both are
+the sandbox's write and socket limits, not a change in this entry, which touches documentation and evidence only.
+
+Non-claims. The bound of 8 is a measured test setting, not a universal recommendation, and the shipped default
+remains unbounded (`STRATA_MAX_QUEUE_DEPTH` defaults to 0). Production lanes A and B now have the queue bound and
+the observability counters, and they do not have the shared prefix cache, token-budget admission, KV-pressure
+preemption, a draining health gate, or a connection cap. The comparison figures are quoted from the cited sources
+and were not re-measured here; the SGLang and TensorRT-LLM rows are documentation-level claims from upstream
+projects that were not reachable from this session. The deployment tree's tokenizer swap changes tokenization and
+may change output. The conversation-cache experiment was one lane and one prompt shape. No claim is made about
+other engines or models.
