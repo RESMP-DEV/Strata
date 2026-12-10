@@ -24,9 +24,18 @@
       "count": 2,
       "model": "NVIDIA GeForce RTX 3090 Ti",
       "vram_total_mib_per_card": 24564,
-      "vram_used_mib": [23584, 23620],
-      "vram_used_fraction": [0.96, 0.962],
-      "vram_free_mib": [532, 495],
+      "vram_used_mib": [
+        23584,
+        23620
+      ],
+      "vram_used_fraction": [
+        0.96,
+        0.962
+      ],
+      "vram_free_mib": [
+        532,
+        495
+      ],
       "compute_capability": "8.6",
       "sm_count_per_card": 84,
       "pcie_topology": {
@@ -69,13 +78,13 @@
         "vram_free_mib": 532,
         "rss_kib": 22077712,
         "rss_gib": 21.05,
-        "dev_zero_shared_mapping_gib": 19.53,
         "heap_gib": 1.09,
         "vm_pin_kib": 0,
         "vm_lck_kib": 0,
         "startup_log": "experts loaded: 18.77 GiB at 6.68 GiB/s; filling the GPU's expert cache (6,300 experts, 11.54 GiB of VRAM)",
         "expert_hit_rate_recent": "96.9 to 98.8 percent at 121.9 to 126.9 tok/s",
-        "queue_depth_env": "STRATA_MAX_QUEUE_DEPTH=8"
+        "queue_depth_env": "STRATA_MAX_QUEUE_DEPTH=8",
+        "private_anonymous_arena_gib": 20.267
       },
       {
         "lane": "B",
@@ -90,56 +99,162 @@
         "vram_free_mib": 495,
         "rss_kib": 22295124,
         "rss_gib": 21.26,
-        "dev_zero_shared_mapping_gib": 19.60,
         "heap_gib": 1.22,
         "vm_pin_kib": 0,
         "vm_lck_kib": 0,
         "startup_log": "experts loaded: 18.77 GiB at 6.77 GiB/s; same 6,300 experts, 11.54 GiB of VRAM",
         "expert_hit_rate_recent": "100.0 percent on 1-token probes at 8.7k to 14.2k tok/s",
-        "queue_depth_env": "STRATA_MAX_QUEUE_DEPTH=8"
+        "queue_depth_env": "STRATA_MAX_QUEUE_DEPTH=8",
+        "private_anonymous_arena_gib": 20.468
       }
     ],
     "host_meminfo_ledger": [
-      {"bucket": "anon (private)", "size": "41.95 GiB", "detail": "10,996,778 pages"},
-      {"bucket": "file-backed page cache", "size": "36.52 GiB", "detail": "9,574,568 pages, the Optane-resident model tree"},
-      {"bucket": "free", "size": "3.58 GiB", "detail": "937,309 pages"},
-      {"bucket": "reclaimable slab", "size": "6.99 GiB", "detail": "1,833,682 pages"},
-      {"bucket": "unreclaimable slab", "size": "0.92 GiB", "detail": "240,324 pages"},
-      {"bucket": "page tables, kernel stacks, percpu", "size": "1.98 GiB", "detail": "2,073,536 kB"},
-      {"bucket": "sum", "size": "91.94 GiB", "detail": "equals MemTotal 96,404,180 kB exactly"}
+      {
+        "bucket": "anon (private)",
+        "size": "41.95 GiB",
+        "detail": "10,996,778 pages"
+      },
+      {
+        "bucket": "file-backed page cache",
+        "size": "36.52 GiB",
+        "detail": "9,574,568 pages, the Optane-resident model tree"
+      },
+      {
+        "bucket": "free",
+        "size": "3.58 GiB",
+        "detail": "937,309 pages"
+      },
+      {
+        "bucket": "reclaimable slab",
+        "size": "6.99 GiB",
+        "detail": "1,833,682 pages"
+      },
+      {
+        "bucket": "unreclaimable slab",
+        "size": "0.92 GiB",
+        "detail": "240,324 pages"
+      },
+      {
+        "bucket": "page tables, kernel stacks, percpu",
+        "size": "1.98 GiB",
+        "detail": "2,073,536 kB"
+      },
+      {
+        "bucket": "sum",
+        "size": "91.94 GiB",
+        "detail": "equals MemTotal 96,404,180 kB exactly"
+      }
     ],
     "duplication": {
       "resident_ram_in_use_gib": 47.22,
-      "two_private_expert_arena_copies_gib": 39.13,
+      "two_private_expert_arena_copies_gib": 40.74,
       "one_expert_arena_gib": 18.77,
       "arena_bytes_derivation": "10,240 experts x 1,966,822 B = 20,140,257,280 B = 18.757 GiB",
       "page_lock_state": "VmPin 0 kB and VmLck 0 kB on both engines, so the arena and the KV host copy are pageable and evictable",
-      "p2p_state": "cudaMemcpyPeer returns cudaSuccess while the destination stays 0xEE in both directions, so device memory cannot be shared across the two processes"
+      "p2p_state": "cudaMemcpyPeer returns cudaSuccess while the destination stays 0xEE in both directions, so device memory cannot be shared across the two processes",
+      "two_private_arena_copies_note": "20.267 GiB (lane A) + 20.468 GiB (lane B) of rw-p anonymous mappings measured live on 2026-12-10; Pss 20.97 and 21.17 GiB against Rss 21.05 and 21.26 GiB, so the arenas are private and not shared. The earlier 39.13 GiB came from a smaps parsing error that read the inode field (0) as a /dev/zero pathname."
     },
     "per_card_breakdown": [
-      {"component": "expert cache in VRAM", "size_gib": 11.54, "detail": "6,300 slots of 1,966,822 B, 61.5 percent of the 10,240 profiled experts resident"},
-      {"component": "KV pool in VRAM", "size_gib": 5.625, "detail": "1,048,576 cells x 576 B per cell per layer x 10 QSA layers at --max-context 1048576 --kv q4_0"},
-      {"component": "residual", "size_gib": 5.87, "detail": "dense trunk weights, session and state, CUDA context, graphs and the reserve, 23,584 minus 11,817 minus 5,760 MiB"},
-      {"component": "reserve over-subscription", "size_gib": null, "detail": "--vram-reserve-mib 896 asks for 896 MiB while only 495 to 532 MiB is actually free"}
+      {
+        "component": "expert cache in VRAM",
+        "size_gib": 11.54,
+        "detail": "6,300 slots of 1,966,822 B, 61.5 percent of the 10,240 profiled experts resident"
+      },
+      {
+        "component": "KV pool in VRAM",
+        "size_gib": 5.625,
+        "detail": "1,048,576 cells x 576 B per cell per layer x 10 QSA layers at --max-context 1048576 --kv q4_0"
+      },
+      {
+        "component": "residual",
+        "size_gib": 5.87,
+        "detail": "dense trunk weights, session and state, CUDA context, graphs and the reserve, 23,584 minus 11,817 minus 5,760 MiB"
+      },
+      {
+        "component": "reserve over-subscription",
+        "size_gib": null,
+        "detail": "--vram-reserve-mib 896 asks for 896 MiB while only 495 to 532 MiB is actually free"
+      }
     ],
     "kv_pool_over_provision": {
       "pool_allocated_gib": 5.625,
       "bytes_per_cell_per_layer": 576,
       "qsa_layers": 10,
       "rows": [
-        {"context_tokens": 14467, "kv_needed_mib": 79.5, "pool_allocated_mib": 5760, "over_provision_x": 72},
-        {"context_tokens": 32768, "kv_needed_mib": 180, "pool_allocated_mib": 5760, "over_provision_x": 32},
-        {"context_tokens": 131072, "kv_needed_mib": 720, "pool_allocated_mib": 5760, "over_provision_x": 8},
-        {"context_tokens": 262144, "kv_needed_mib": 1440, "pool_allocated_mib": 5760, "over_provision_x": 4},
-        {"context_tokens": 1048576, "kv_needed_mib": 5760, "pool_allocated_mib": 5760, "over_provision_x": 1}
+        {
+          "context_tokens": 14467,
+          "kv_needed_mib": 79.5,
+          "pool_allocated_mib": 5760,
+          "over_provision_x": 72
+        },
+        {
+          "context_tokens": 32768,
+          "kv_needed_mib": 180,
+          "pool_allocated_mib": 5760,
+          "over_provision_x": 32
+        },
+        {
+          "context_tokens": 131072,
+          "kv_needed_mib": 720,
+          "pool_allocated_mib": 5760,
+          "over_provision_x": 8
+        },
+        {
+          "context_tokens": 262144,
+          "kv_needed_mib": 1440,
+          "pool_allocated_mib": 5760,
+          "over_provision_x": 4
+        },
+        {
+          "context_tokens": 1048576,
+          "kv_needed_mib": 5760,
+          "pool_allocated_mib": 5760,
+          "over_provision_x": 1
+        }
       ],
       "note": "the longest observed Qwen4-35B context on a lane is 75,660 tokens, 435.8 MiB of KV, so about 5.3 GiB per card is committed to a context 13x beyond the longest observed one"
     },
     "kv_modes_measured": [
-      {"arm": "baseline, all KV in VRAM", "expert_slots": 6300, "expert_cache_gib": 11.54, "kv_host_ram_gib": 0, "decode_ms_per_token": 9.057, "engine_tok_per_s": 110.0, "ttft_ms": 1147.8, "residency_fraction": 0.615},
-      {"arm": "--kv-resident 20480", "expert_slots": 9305, "expert_cache_gib": 17.05, "kv_host_ram_gib": 5.625, "decode_ms_per_token": 8.883, "engine_tok_per_s": 112.1, "ttft_ms": 1059.6, "residency_fraction": 0.909},
-      {"arm": "--kv-resident 65536", "expert_slots": 9171, "expert_cache_gib": 16.81, "kv_host_ram_gib": 5.625, "decode_ms_per_token": 8.793, "engine_tok_per_s": 113.3, "ttft_ms": 1064.7, "residency_fraction": 0.909},
-      {"arm": "--kv-grow", "expert_slots": 9306, "expert_cache_gib": 17.05, "kv_host_ram_gib": 0, "decode_ms_per_token": 8.791, "engine_tok_per_s": 113.3, "ttft_ms": 767.8, "residency_fraction": 0.909}
+      {
+        "arm": "baseline, all KV in VRAM",
+        "expert_slots": 6300,
+        "expert_cache_gib": 11.54,
+        "kv_host_ram_gib": 0,
+        "decode_ms_per_token": 9.057,
+        "engine_tok_per_s": 110.0,
+        "ttft_ms": 1147.8,
+        "residency_fraction": 0.615
+      },
+      {
+        "arm": "--kv-resident 20480",
+        "expert_slots": 9305,
+        "expert_cache_gib": 17.05,
+        "kv_host_ram_gib": 5.625,
+        "decode_ms_per_token": 8.883,
+        "engine_tok_per_s": 112.1,
+        "ttft_ms": 1059.6,
+        "residency_fraction": 0.909
+      },
+      {
+        "arm": "--kv-resident 65536",
+        "expert_slots": 9171,
+        "expert_cache_gib": 16.81,
+        "kv_host_ram_gib": 5.625,
+        "decode_ms_per_token": 8.793,
+        "engine_tok_per_s": 113.3,
+        "ttft_ms": 1064.7,
+        "residency_fraction": 0.909
+      },
+      {
+        "arm": "--kv-grow",
+        "expert_slots": 9306,
+        "expert_cache_gib": 17.05,
+        "kv_host_ram_gib": 0,
+        "decode_ms_per_token": 8.791,
+        "engine_tok_per_s": 113.3,
+        "ttft_ms": 767.8,
+        "residency_fraction": 0.909
+      }
     ],
     "kv_mode_note": "freeing 5.515 GiB of VRAM buys 3,011 expert slots by the engine's own bytes-per-slot figure, 9,305 measured against 9,311 predicted; --kv-grow touches only about 120 MiB of KV VRAM at a 4k session",
     "two_lanes_versus_one_engine": {
@@ -176,13 +291,48 @@
   "hil_gates": {
     "verdict": "the 2026-12-10 failure was protocol, not tooling: the composition of seven surfaces let an 8.25 percent full range be published as a 4 percent noise band",
     "existing_surfaces": [
-      {"id": "A1", "tool": "tools/b550_hillclimb.py", "measures": "per-lane TTFT, ms per token, tok/s, warm versus cold delta, byte-identical output capture", "gap_it_let_through": "no rig control, so a 450 W boost droop lands inside the measurement; no dispersion gate, so an 8.25 percent swing is reported as data; no SLO and no deploy identity"},
-      {"id": "A2", "tool": "tools/b550_optuna_sweep.py", "measures": "multi-objective TPE over 9 coupled knobs with a measured baseline noise floor", "gap_it_let_through": "the spread statistic is a full range, max minus min at line 717, applied as a one-sided threshold at lines 609-610, which is 8.25 percent over a 9.0416 median published as a 4 percent band; 10 of 12 trials were random startup; one rep per trial; --noise-floor-reps 0 silently disables the guard at lines 725-729"},
-      {"id": "A3", "tool": "tools/b550_serving_bench.py", "measures": "closed-loop concurrency by prompt length with goodput and a /metrics delta", "gap_it_let_through": "one global SLO pair at lines 98-99 applied to a 12-token chat and a 400-token prefill, which drives long-prompt goodput to 0.00; the default concurrency axis 1,2,4 at line 924 never reaches saturation"},
-      {"id": "A4", "tool": "tools/optimizer_gate.py", "measures": "a six-stage planning gate over artifact sha256 plus verification commands", "gap_it_let_through": "no serving stage exists in STAGE_REQUIREMENTS at lines 24-128, so a B550 serving sweep cannot pass through the sha256-manifest gate at all"},
-      {"id": "A5", "tool": "tools/quant_candidate_plan.py", "measures": "a quantization provenance planner, explicitly not a benchmark", "gap_it_let_through": "orthogonal to the serving HIL; it governs provenance, not the rig, the workload or deploy identity"},
-      {"id": "A6", "tool": "scripts/check_docs.py", "measures": "README and docs navigation only", "gap_it_let_through": "compiles nothing and measures nothing, which is expected and recorded only for gate completeness"},
-      {"id": "A7", "tool": "scripts/strata.py quality", "measures": "the host-safe repository gate", "gap_it_let_through": "it never compiles the engine, so a CUDA-only break cannot fail it; just quality is correctly host-safe, so the fix is to bind a CUDA compile receipt rather than to require nvcc locally"}
+      {
+        "id": "A1",
+        "tool": "tools/b550_hillclimb.py",
+        "measures": "per-lane TTFT, ms per token, tok/s, warm versus cold delta, byte-identical output capture",
+        "gap_it_let_through": "no rig control, so a 450 W boost droop lands inside the measurement; no dispersion gate, so an 8.25 percent swing is reported as data; no SLO and no deploy identity"
+      },
+      {
+        "id": "A2",
+        "tool": "tools/b550_optuna_sweep.py",
+        "measures": "multi-objective TPE over 9 coupled knobs with a measured baseline noise floor",
+        "gap_it_let_through": "the spread statistic is a full range, max minus min at line 717, applied as a one-sided threshold at lines 609-610, which is 8.25 percent over a 9.0416 median published as a 4 percent band; 10 of 12 trials were random startup; one rep per trial; --noise-floor-reps 0 silently disables the guard at lines 725-729"
+      },
+      {
+        "id": "A3",
+        "tool": "tools/b550_serving_bench.py",
+        "measures": "closed-loop concurrency by prompt length with goodput and a /metrics delta",
+        "gap_it_let_through": "one global SLO pair at lines 98-99 applied to a 12-token chat and a 400-token prefill, which drives long-prompt goodput to 0.00; the default concurrency axis 1,2,4 at line 924 never reaches saturation"
+      },
+      {
+        "id": "A4",
+        "tool": "tools/optimizer_gate.py",
+        "measures": "a six-stage planning gate over artifact sha256 plus verification commands",
+        "gap_it_let_through": "no serving stage exists in STAGE_REQUIREMENTS at lines 24-128, so a B550 serving sweep cannot pass through the sha256-manifest gate at all"
+      },
+      {
+        "id": "A5",
+        "tool": "tools/quant_candidate_plan.py",
+        "measures": "a quantization provenance planner, explicitly not a benchmark",
+        "gap_it_let_through": "orthogonal to the serving HIL; it governs provenance, not the rig, the workload or deploy identity"
+      },
+      {
+        "id": "A6",
+        "tool": "scripts/check_docs.py",
+        "measures": "README and docs navigation only",
+        "gap_it_let_through": "compiles nothing and measures nothing, which is expected and recorded only for gate completeness"
+      },
+      {
+        "id": "A7",
+        "tool": "scripts/strata.py quality",
+        "measures": "the host-safe repository gate",
+        "gap_it_let_through": "it never compiles the engine, so a CUDA-only break cannot fail it; just quality is correctly host-safe, so the fix is to bind a CUDA compile receipt rather than to require nvcc locally"
+      }
     ],
     "clock_control_absence": "a repo-wide search for lock-gpu-clocks, lock-memory-clocks, setpersistence, power-limit, fan-speed and applications-clocks across every non-markdown file returns zero hits, so no clock or thermal control exists anywhere in the tree today",
     "gates": [
@@ -220,12 +370,44 @@
       }
     ],
     "immediate_fixes": [
-      {"id": "S1", "owned_file": "tools/b550_optuna_sweep.py", "change": "reject a degenerate repetition budget before any trial starts; enforce reps_per_trial at least 3 and noise_floor_reps at least 5, because --noise-floor-reps 0 today sets baseline_median to None and disables the guard"},
-      {"id": "S2", "owned_file": "tools/b550_optuna_sweep.py", "change": "replace the full-range threshold with a CV-based floor and label the range honestly as a range", "recomputed_threshold": {"baseline_median_ms": 9.0416, "cv_floor_fraction": 0.01, "formula": "9.0416 - 9.0416*0.01", "new_threshold_ms": 8.9512, "recorded_threshold_ms": 8.2956, "effect": "both the recorded best model trial 8.3775 and the real 2.9 percent win 8.791 clear the recomputed floor, so the recorded trials_beating_noise_floor 0 is an artifact of the 8.25 percent range threshold rather than a result"}},
-      {"id": "S3", "owned_file": "tools/b550_serving_bench.py with new tools/b550_slo_profiles.json", "change": "make the SLO class explicit, bind each cell to a class by its --prompt-repeat band"},
-      {"id": "S4", "owned_file": "tools/b550_serving_bench.py", "change": "extend the concurrency axis past saturation to 8, 16, 24, 32 and require warmup_in_flight_max plus the /metrics delta in every cell"},
-      {"id": "S5", "owned_file": "evidence/b550-optuna-and-kv-correction-2026-12-10.json", "change": "append a correction field to the durable receipt that still carries the false 4 percent noise band label, without rewriting the historical run"},
-      {"id": "S6", "owned_file": "tools/b550_hillclimb.py, tools/b550_optuna_sweep.py", "change": "state in each tool docstring what the tool does not guarantee, including that it does not pin clocks"}
+      {
+        "id": "S1",
+        "owned_file": "tools/b550_optuna_sweep.py",
+        "change": "reject a degenerate repetition budget before any trial starts; enforce reps_per_trial at least 3 and noise_floor_reps at least 5, because --noise-floor-reps 0 today sets baseline_median to None and disables the guard"
+      },
+      {
+        "id": "S2",
+        "owned_file": "tools/b550_optuna_sweep.py",
+        "change": "replace the full-range threshold with a CV-based floor and label the range honestly as a range",
+        "recomputed_threshold": {
+          "baseline_median_ms": 9.0416,
+          "cv_floor_fraction": 0.01,
+          "formula": "9.0416 - 9.0416*0.01",
+          "new_threshold_ms": 8.9512,
+          "recorded_threshold_ms": 8.2956,
+          "effect": "both the recorded best model trial 8.3775 and the real 2.9 percent win 8.791 clear the recomputed floor, so the recorded trials_beating_noise_floor 0 is an artifact of the 8.25 percent range threshold rather than a result"
+        }
+      },
+      {
+        "id": "S3",
+        "owned_file": "tools/b550_serving_bench.py with new tools/b550_slo_profiles.json",
+        "change": "make the SLO class explicit, bind each cell to a class by its --prompt-repeat band"
+      },
+      {
+        "id": "S4",
+        "owned_file": "tools/b550_serving_bench.py",
+        "change": "extend the concurrency axis past saturation to 8, 16, 24, 32 and require warmup_in_flight_max plus the /metrics delta in every cell"
+      },
+      {
+        "id": "S5",
+        "owned_file": "evidence/b550-optuna-and-kv-correction-2026-12-10.json",
+        "change": "append a correction field to the durable receipt that still carries the false 4 percent noise band label, without rewriting the historical run"
+      },
+      {
+        "id": "S6",
+        "owned_file": "tools/b550_hillclimb.py, tools/b550_optuna_sweep.py",
+        "change": "state in each tool docstring what the tool does not guarantee, including that it does not pin clocks"
+      }
     ]
   },
   "tetra_optane": {
@@ -234,7 +416,12 @@
       "ownership": "guest-owned, Elliot Arledge's machine; never promoted into authoritative inventory",
       "ssh_probing_requires_operator_permission": true,
       "operator_grant": "2026-12-08, blanket capability for the Optane drive on Tetra, and for that drive only",
-      "protected_drives_do_not_touch": ["d1 /data", "d2 /scratch", "a9 root", "aa /home"],
+      "protected_drives_do_not_touch": [
+        "d1 /data",
+        "d2 /scratch",
+        "a9 root",
+        "aa /home"
+      ],
       "guard": "fail-closed four-tier guard, read-only, fs-scratch, raw-unbind-ro, raw-write, with raw-unbind-ro and raw-write marked destructive",
       "board": "ASUS Pro WS WRX90E-SAGE SE",
       "cpu": "AMD Ryzen Threadripper PRO 9985WX, 64 cores, 128 threads, 128 CPU-direct PCIe 5.0 lanes",
@@ -261,20 +448,63 @@
       "qd1_4k_ext4_p50_us": 7.71,
       "qd48_4k_iops": 592037,
       "qd48_4k_p99_999_us": 197.63,
-      "optane_to_blackwell_vram": {"p50_us": 111.71, "p99_us": 140.94, "engram_tok_per_s": 8893.2, "mb_per_s": 1748.47, "deadline": "300 us Layer-1 deadline cleared on 100 percent of 2,000 waves", "method": "io_uring plus O_DIRECT plus cudaHostAlloc plus cudaMemcpyAsync, zero nvidia-fs, zero unbind, zero root"},
+      "optane_to_blackwell_vram": {
+        "p50_us": 111.71,
+        "p99_us": 140.94,
+        "engram_tok_per_s": 8893.2,
+        "mb_per_s": 1748.47,
+        "deadline": "300 us Layer-1 deadline cleared on 100 percent of 2,000 waves",
+        "method": "io_uring plus O_DIRECT plus cudaHostAlloc plus cudaMemcpyAsync, zero nvidia-fs, zero unbind, zero root"
+      },
       "cufile_posix_compat_p50_us": 204.62,
       "cufile_slowdown_x": 1.83
     },
     "comparison": [
-      {"dimension": "ownership", "b550": "self-owned, SSH needs no operator permission", "tetra": "guest-owned, operator permission required, grant covers the Optane only"},
-      {"dimension": "RAM", "b550": "91 GiB, 91.94 GiB MemTotal", "tetra": "256 GiB physical, 246.72 GiB OS-visible, 8 DDR5 ECC channels"},
-      {"dimension": "GPUs", "b550": "2x RTX 3090 Ti, 24 GiB, SM 8.6", "tetra": "4x RTX PRO 6000 Blackwell, 97,887 MiB, SM 12.0, Gen5 x16"},
-      {"dimension": "Optane placement", "b550": "P4800X 750 GB behind the chipset, sharing IOMMU group 15 with GPU0, NIC, SATA and Wi-Fi", "tetra": "900P 480 GB on the CPU-direct root complex, isolated IOMMU group, workstation AER"},
-      {"dimension": "Optane QD1 4K p50", "b550": "12.99 us, 59,363 IOPS", "tetra": "8.03 us raw, 7.71 us ext4, 107,384 IOPS"},
-      {"dimension": "fast-NAND competition", "b550": "one 56.58 us root SSD plus a 4,895 us HDD", "tetra": "five rivals: 8.10 us bimodal 9100 PRO, 62.72 us 9100 PRO, 89.60 us SN8100, 132.10 us P310, 173.06 us SA510"},
-      {"dimension": "Optane to GPU", "b550": "not measured; H2D is 2.87 GB/s on the chipset card or 26.2 GB/s on the CPU-root card", "tetra": "111.71 us P50, 8,893.2 tok/s, 1,748.47 MB/s"},
-      {"dimension": "RAM-overflow premise", "b550": "real: 24 to 48 paused sessions need 33.2 to 66.4 GB INT8 KV against 45 GiB free", "tetra": "absent: 246.72 GiB is visible and the guest's workloads, not ours, define what fills it"},
-      {"dimension": "model home", "b550": "/mnt/optane/models/Qwen4-35B-A3B, 33 GiB", "tetra": "none; Strata's model fits one 96 GiB card anyway"}
+      {
+        "dimension": "ownership",
+        "b550": "self-owned, SSH needs no operator permission",
+        "tetra": "guest-owned, operator permission required, grant covers the Optane only"
+      },
+      {
+        "dimension": "RAM",
+        "b550": "91 GiB, 91.94 GiB MemTotal",
+        "tetra": "256 GiB physical, 246.72 GiB OS-visible, 8 DDR5 ECC channels"
+      },
+      {
+        "dimension": "GPUs",
+        "b550": "2x RTX 3090 Ti, 24 GiB, SM 8.6",
+        "tetra": "4x RTX PRO 6000 Blackwell, 97,887 MiB, SM 12.0, Gen5 x16"
+      },
+      {
+        "dimension": "Optane placement",
+        "b550": "P4800X 750 GB behind the chipset, sharing IOMMU group 15 with GPU0, NIC, SATA and Wi-Fi",
+        "tetra": "900P 480 GB on the CPU-direct root complex, isolated IOMMU group, workstation AER"
+      },
+      {
+        "dimension": "Optane QD1 4K p50",
+        "b550": "12.99 us, 59,363 IOPS",
+        "tetra": "8.03 us raw, 7.71 us ext4, 107,384 IOPS"
+      },
+      {
+        "dimension": "fast-NAND competition",
+        "b550": "one 56.58 us root SSD plus a 4,895 us HDD",
+        "tetra": "five rivals: 8.10 us bimodal 9100 PRO, 62.72 us 9100 PRO, 89.60 us SN8100, 132.10 us P310, 173.06 us SA510"
+      },
+      {
+        "dimension": "Optane to GPU",
+        "b550": "not measured; H2D is 2.87 GB/s on the chipset card or 26.2 GB/s on the CPU-root card",
+        "tetra": "111.71 us P50, 8,893.2 tok/s, 1,748.47 MB/s"
+      },
+      {
+        "dimension": "RAM-overflow premise",
+        "b550": "real: 24 to 48 paused sessions need 33.2 to 66.4 GB INT8 KV against 45 GiB free",
+        "tetra": "absent: 246.72 GiB is visible and the guest's workloads, not ours, define what fills it"
+      },
+      {
+        "dimension": "model home",
+        "b550": "/mnt/optane/models/Qwen4-35B-A3B, 33 GiB",
+        "tetra": "none; Strata's model fits one 96 GiB card anyway"
+      }
     ],
     "fits_better": [
       "the 4 KiB versus 512 B packing decision, which on Tetra is a capacity decision on a 447 GiB drive and cuts the Engram table from 366.2 GiB to 195.3 GiB, not only a latency one",
@@ -284,13 +514,34 @@
       "the guest's own DeepSeek-V4.1-Flash-1017 Engram table, which fits nowhere else"
     ],
     "does_not_transplant": [
-      {"item": "mFlashKV idea 7, mflashkv_target.ko, GPU-driven RDMA NVMe", "reason": "Tetra's Blackwell cards pass the SM gate at 12.0, but the module's PCI vendor allowlist 0x1e3b, 0x144d, Huawei rejects Intel 0x8086 outright at mflashkv_target.c:238, there is no RDMA-capable NIC installed, RoCEv2 plus DOCA GPUNetIO is required, and insmod on a guest-owned host is forbidden"},
-      {"item": "Strata's B550 serving stack", "reason": "the model placement on /mnt/optane, the two-card layer-split ordering with the fast card first, the expert streaming rules that exist because of a 91 GiB RAM ceiling, and the measured dual-GPU P2P behavior are all B550-specific"},
-      {"item": "the session-overflow and KV-tier premise", "reason": "there is no Tetra counterpart at 246.72 GiB of visible RAM"},
-      {"item": "any write outside the Optane", "reason": "four NVMe BDFs and the SATA drive are protected_drives_do_not_touch, and the grant covers that one drive"},
-      {"item": "bulk or cold storage on the Optane", "reason": "NAND wins sequential, 2,871 against 2,547 MiB/s on B550, and Tetra's 9100 PRO competes on the same terms"},
-      {"item": "reclaiming the drive", "reason": "the owner's 130 GiB of trees are preserved in place with a same-host copy at /scratch/optane-preserved-20261208, and the owner has not answered the one yes/no question sent on 2026-12-08"},
-      {"item": "the rsync transfer path", "reason": "the Tetra transfer rule is tar over SSH; the one rsync run exited 23 on 130,336 root-owned files"}
+      {
+        "item": "mFlashKV idea 7, mflashkv_target.ko, GPU-driven RDMA NVMe",
+        "reason": "Tetra's Blackwell cards pass the SM gate at 12.0, but the module's PCI vendor allowlist 0x1e3b, 0x144d, Huawei rejects Intel 0x8086 outright at mflashkv_target.c:238, there is no RDMA-capable NIC installed, RoCEv2 plus DOCA GPUNetIO is required, and insmod on a guest-owned host is forbidden"
+      },
+      {
+        "item": "Strata's B550 serving stack",
+        "reason": "the model placement on /mnt/optane, the two-card layer-split ordering with the fast card first, the expert streaming rules that exist because of a 91 GiB RAM ceiling, and the measured dual-GPU P2P behavior are all B550-specific"
+      },
+      {
+        "item": "the session-overflow and KV-tier premise",
+        "reason": "there is no Tetra counterpart at 246.72 GiB of visible RAM"
+      },
+      {
+        "item": "any write outside the Optane",
+        "reason": "four NVMe BDFs and the SATA drive are protected_drives_do_not_touch, and the grant covers that one drive"
+      },
+      {
+        "item": "bulk or cold storage on the Optane",
+        "reason": "NAND wins sequential, 2,871 against 2,547 MiB/s on B550, and Tetra's 9100 PRO competes on the same terms"
+      },
+      {
+        "item": "reclaiming the drive",
+        "reason": "the owner's 130 GiB of trees are preserved in place with a same-host copy at /scratch/optane-preserved-20261208, and the owner has not answered the one yes/no question sent on 2026-12-08"
+      },
+      {
+        "item": "the rsync transfer path",
+        "reason": "the Tetra transfer rule is tar over SSH; the one rsync run exited 23 on 130,336 root-owned files"
+      }
     ],
     "unknown_until_probed": [
       "full-table 195.3 GiB multi-stream contention",
@@ -325,7 +576,7 @@
     },
     "measured_decision": {
       "per_expert_size_saving_percent": 5.3,
-      "per_expert_quality_loss_percent": 1.10,
+      "per_expert_quality_loss_percent": 1.1,
       "verdict": "not worth the engine change at this scale",
       "source": "evidence/iq-arm-serving-decision-2026-10-23.json, decisions and engine_boundary"
     },
@@ -350,16 +601,44 @@
       "note": "the prefiller capacity multiplier is the format by hot-expert-count product, measured on the real B550 split pack",
       "two_card_vram_budget_gib": 47.1,
       "rows": [
-        {"experts_per_layer": 0, "label": "dense only", "total_gib": 1.767},
-        {"experts_per_layer": 64, "total_gib": 9.238},
-        {"experts_per_layer": 128, "total_gib": 16.708},
-        {"experts_per_layer": 256, "total_gib": 31.650},
-        {"experts_per_layer": 512, "total_gib": 61.533}
+        {
+          "experts_per_layer": 0,
+          "label": "dense only",
+          "total_gib": 1.767
+        },
+        {
+          "experts_per_layer": 64,
+          "total_gib": 9.238
+        },
+        {
+          "experts_per_layer": 128,
+          "total_gib": 16.708
+        },
+        {
+          "experts_per_layer": 256,
+          "total_gib": 31.65
+        },
+        {
+          "experts_per_layer": 512,
+          "total_gib": 61.533
+        }
       ],
       "same_coverage_at_other_bitwidths": [
-        {"format": "MXFP4 at 4.25 bpw", "experts_per_layer": 256, "total_gib": 29.883},
-        {"format": "IQ3_XXS class at 3.25 bpw", "experts_per_layer": 256, "total_gib": 22.9},
-        {"format": "IQ2_S class at 2.75 bpw", "experts_per_layer": 256, "total_gib": 19.3}
+        {
+          "format": "MXFP4 at 4.25 bpw",
+          "experts_per_layer": 256,
+          "total_gib": 29.883
+        },
+        {
+          "format": "IQ3_XXS class at 3.25 bpw",
+          "experts_per_layer": 256,
+          "total_gib": 22.9
+        },
+        {
+          "format": "IQ2_S class at 2.75 bpw",
+          "experts_per_layer": 256,
+          "total_gib": 19.3
+        }
       ],
       "why_it_binds": "the difference between fits on one card beside the decoder and does not"
     },
@@ -376,16 +655,56 @@
       "concurrency_control": "output tok/s is flat across concurrency C for both arms and both prompt lengths in evidence/b550-throughput-vs-concurrency-2026-12-10.json, so a capacity win must be spent on state, not on aggregate throughput"
     },
     "gaps": [
-      {"id": "G1", "gap": "ExpertLayout v4 encodes per-layer uniformity, so per-expert formats are not representable", "anchor": "include/strata/kernels/cpu/expert_layout.hpp:18-47,35,99"},
-      {"id": "G2", "gap": "no MXFP4 compute kernels and no MXFP4 quantizer; recognition only", "anchor": "include/strata/artifact/gguf_reader.hpp:111,220"},
-      {"id": "G3", "gap": "the RCO Transformers 5.7.0 pin blocks the target architecture, and upstream omits the release-specific GGUF and IQuant export path", "anchor": "RCO/requirements.txt:10, tools/validate_qwen4exp_rco.py:25,79-83, GSQ issue #9 as recorded in evidence/gsq-rco-upstream-forks-2026-10-23.json"},
-      {"id": "G4", "gap": "prefill and decode quant asymmetry has no KV-compatibility contract, and the GDN recurrent state has no quantized representation", "anchor": "include/strata/kernels/kv_stream.hpp:1-6,51, src/program/generate.cpp:945,9389-9391"},
-      {"id": "G5", "gap": "the prefill and decode role split is not committed anywhere", "anchor": "evidence/qwen4-35b-role-split-uncommitted-2026-12-08.json"},
-      {"id": "G6", "gap": "no owned block quantizer for any FP4 format and no numeric quality gate; tools/optimizer_gate.py:33 names a heldout_kl_gate artifact and checks no value against it", "anchor": "tools/optimizer_gate.py:33, docs/architecture.md:6024-6033"},
-      {"id": "G7", "gap": "the single-format ruling is not recorded as one decision with a gate; four places do not agree", "anchor": "docs/architecture.md:45-70,96,102"},
-      {"id": "G8", "gap": "Strata's own per-expert RCO allocation has neither an engine path nor an end-to-end quality number", "anchor": "evidence/rco-expert-width-allocation-2026-10-23.json"},
-      {"id": "G9", "gap": "the KV tier's own acceptance gates are unmet, and a quantized prefiller inherits them", "anchor": "docs/architecture.md:103,151"},
-      {"id": "G10", "gap": "the measured concurrency result caps the whole workstream, because output tok/s is flat across C on this host", "anchor": "evidence/b550-throughput-vs-concurrency-2026-12-10.json"}
+      {
+        "id": "G1",
+        "gap": "ExpertLayout v4 encodes per-layer uniformity, so per-expert formats are not representable",
+        "anchor": "include/strata/kernels/cpu/expert_layout.hpp:18-47,35,99"
+      },
+      {
+        "id": "G2",
+        "gap": "no MXFP4 compute kernels and no MXFP4 quantizer; recognition only",
+        "anchor": "include/strata/artifact/gguf_reader.hpp:111,220"
+      },
+      {
+        "id": "G3",
+        "gap": "the RCO Transformers 5.7.0 pin blocks the target architecture, and upstream omits the release-specific GGUF and IQuant export path",
+        "anchor": "RCO/requirements.txt:10, tools/validate_qwen4exp_rco.py:25,79-83, GSQ issue #9 as recorded in evidence/gsq-rco-upstream-forks-2026-10-23.json"
+      },
+      {
+        "id": "G4",
+        "gap": "prefill and decode quant asymmetry has no KV-compatibility contract, and the GDN recurrent state has no quantized representation",
+        "anchor": "include/strata/kernels/kv_stream.hpp:1-6,51, src/program/generate.cpp:945,9389-9391"
+      },
+      {
+        "id": "G5",
+        "gap": "the prefill and decode role split is not committed anywhere",
+        "anchor": "evidence/qwen4-35b-role-split-uncommitted-2026-12-08.json"
+      },
+      {
+        "id": "G6",
+        "gap": "no owned block quantizer for any FP4 format and no numeric quality gate; tools/optimizer_gate.py:33 names a heldout_kl_gate artifact and checks no value against it",
+        "anchor": "tools/optimizer_gate.py:33, docs/architecture.md:6024-6033"
+      },
+      {
+        "id": "G7",
+        "gap": "the single-format ruling is not recorded as one decision with a gate; four places do not agree",
+        "anchor": "docs/architecture.md:45-70,96,102"
+      },
+      {
+        "id": "G8",
+        "gap": "Strata's own per-expert RCO allocation has neither an engine path nor an end-to-end quality number",
+        "anchor": "evidence/rco-expert-width-allocation-2026-10-23.json"
+      },
+      {
+        "id": "G9",
+        "gap": "the KV tier's own acceptance gates are unmet, and a quantized prefiller inherits them",
+        "anchor": "docs/architecture.md:103,151"
+      },
+      {
+        "id": "G10",
+        "gap": "the measured concurrency result caps the whole workstream, because output tok/s is flat across C on this host",
+        "anchor": "evidence/b550-throughput-vs-concurrency-2026-12-10.json"
+      }
     ]
   },
   "upstream_state": {
@@ -400,7 +719,9 @@
       "releases": 0,
       "open_pull_requests": 0,
       "closed_pull_requests": 0,
-      "branches": ["main"],
+      "branches": [
+        "main"
+      ],
       "local_checkout": "/Users/kearm/.local/share/strata-tools/RCO, on the same commit with a clean tree, 0 ahead and 0 behind origin/main",
       "byte_identity_check": "all 37 tracked files verified byte-for-byte against the upstream GitHub contents API, zero mismatches",
       "dormancy": "about six months",
@@ -410,7 +731,10 @@
       "arxiv_id": "2605.00649",
       "current_version": "v3",
       "v3_date": "2026-09-27",
-      "earlier_versions": {"v1": "2026-05-01", "v2": "2026-05-07"},
+      "earlier_versions": {
+        "v1": "2026-05-01",
+        "v2": "2026-05-07"
+      },
       "v3_addition": "simultaneous-constraint enforcement, one q by q solve and a q-dimensional Newton retraction per step, with independent binary searches when disjoint",
       "abstract_change": "the expected budget enforced exactly at every iterate, replacing the earlier exact budget enforcement phrasing",
       "released_code_implements": "the disjoint-group special case, project_gradient_per_layer, retraction_per_layer and vector_transport_per_layer in src/manifold.py plus --per-layer-budget in rco_search_prune.py, which covers paper Appendix E.1 equal experts per layer for GGUF export",
@@ -464,13 +788,33 @@
         "ODP delivers a 1.78x time-to-first-token speedup over the weight-only baseline at 8K prompt length in llama.cpp"
       ],
       "odp_ttft_table": [
-        {"prompt_tokens": 8192, "baseline_ms": 12273.2, "odp_ms": 6902.1, "speedup_x": 1.7782},
-        {"prompt_tokens": 4096, "baseline_ms": 5242.2, "odp_ms": 3795.2, "speedup_x": 1.3813},
-        {"prompt_tokens": 128, "baseline_ms": 170.5, "odp_ms": 3041.1, "speedup_x": 0.0562, "note": "ODP is 17.8x slower at 128 tokens"}
+        {
+          "prompt_tokens": 8192,
+          "baseline_ms": 12273.2,
+          "odp_ms": 6902.1,
+          "speedup_x": 1.7782
+        },
+        {
+          "prompt_tokens": 4096,
+          "baseline_ms": 5242.2,
+          "odp_ms": 3795.2,
+          "speedup_x": 1.3813
+        },
+        {
+          "prompt_tokens": 128,
+          "baseline_ms": 170.5,
+          "odp_ms": 3041.1,
+          "speedup_x": 0.0562,
+          "note": "ODP is 17.8x slower at 128 tokens"
+        }
       ],
       "mxfp4_asymmetric_arm": {
         "arm_definition": "mxfp4pd is W4A4 prefill feeding W4A16 decode, both engines load the SAME weight files, so the pair isolates where activation quantization is applied",
-        "kimi_k3_mmmu_pro_percent": {"mxfp4a16_w4a16_decode": 79.93, "mxfp4_w4a4_both_phases": 79.18, "mxfp4pd_w4a4_prefill_to_w4a16_decode": 79.71},
+        "kimi_k3_mmmu_pro_percent": {
+          "mxfp4a16_w4a16_decode": 79.93,
+          "mxfp4_w4a4_both_phases": 79.18,
+          "mxfp4pd_w4a4_prefill_to_w4a16_decode": 79.71
+        },
         "items_per_run": 1730,
         "penalty_recovered_fraction": 0.71,
         "penalty_recovered_detail": "0.53 of the 0.75 point W4A4 penalty is recovered, reproducing the paper's own Kimi-K3 row",
@@ -492,49 +836,214 @@
   },
   "triage": {
     "track_1_adopt_now": [
-      {"id": "T1-01", "anchor": "serve/server.py:6358 versus :6372", "change": "admit before prepare, take the queue slot before svc.prepare()", "status": "verified-in-source"},
-      {"id": "T1-02", "anchor": "serve/images.py:369-376", "change": "route image jobs through _queue_admit so the queue depth bound covers every endpoint", "status": "verified-in-source"},
-      {"id": "T1-03", "anchor": "serve/server.py:5848-5852", "change": "return 503 when the engine is not loaded", "status": "verified-in-source"},
-      {"id": "T1-04", "anchor": "serve/server.py:7633-7645", "change": "bounded SIGTERM drain", "status": "verified-in-source"},
-      {"id": "T1-05", "anchor": "serve/server.py:280-296", "change": "opt-in whole-request deadline, default off so the shipped path stays byte-identical", "status": "verified-in-source"},
-      {"id": "T1-06", "anchor": "src/core/kv_file_store.cpp:134", "change": "O_DIRECT plus flock on the KV file store", "status": "verified-in-source"},
-      {"id": "T1-07", "anchor": "src/core/kv_tier_hooks.cpp:249,262-269", "change": "scatter into the device slots and drop the QsaState::host mirror", "status": "verified-in-source"},
-      {"id": "T1-08", "anchor": "src/core/kv_coordinator.cpp:607", "change": "wire submit_read as the prefetch path; today only unit tests call it", "status": "verified-in-source"},
-      {"id": "T1-09", "anchor": "include/strata/core/kv_coordinator.hpp:70-88", "change": "extend kv_tier_session_id with model id and system-prompt hash and bump the store format", "status": "verified-in-source"},
-      {"id": "T1-10", "anchor": "src/core/remote_experts.cpp:261 and src/core/remote_expert_opt.cu:14", "change": "make K a runtime parameter; both hardcode 10 while the served model routes top-8", "status": "verified-in-source"},
-      {"id": "T1-11", "anchor": "sycl/src/program/generate.cpp:1962,2357,3295,4915,9055", "change": "adopt the CUDA peer predicate in the SYCL port", "status": "verified-in-source"},
-      {"id": "T1-12", "anchor": "third_party/llama.cpp/conversion/__init__.py:243-244,344", "change": "add Qwen4MoeForConditionalGeneration to the converter maps", "status": "verified-in-source"},
-      {"id": "T1-13", "anchor": "src/program/generate.cpp:5360-5368", "change": "make --kv-grow work under a layer split", "status": "verified-in-source"},
-      {"id": "T1-14", "anchor": "src/program/generate.cpp:6199-6206", "change": "give the KV pool a declared VRAM claim first, then size the expert cache from what remains", "status": "verified-in-source"},
-      {"id": "T1-15", "anchor": "src/program/generate.cpp:6237-6254", "change": "stop auto-shrinking an operator-set reserve toward the 300 MiB floor", "status": "verified-in-source"},
-      {"id": "T1-16", "anchor": "docs/q2_0-contract.md, docs/pack-format.md, docs/activation-contract.md", "change": "write the three missing contracts and add a dangling-reference check to scripts/check_docs.py", "status": "verified-in-source"},
-      {"id": "T1-17", "anchor": "src/program/generate.cpp:5779-5782 with src/core/pinned.cu:410-476", "change": "page-lock the expert arena in bounded slices; VmPin is 0 kB today", "status": "verified-in-source defect, proposed fix shape"},
-      {"id": "T1-18", "anchor": "docs/architecture.md:4899-4903 and evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json", "change": "make the single --layer-split engine the documented deployment default", "status": "verified-in-source"}
+      {
+        "id": "T1-01",
+        "anchor": "serve/server.py:6358 versus :6372",
+        "change": "admit before prepare, take the queue slot before svc.prepare()",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-02",
+        "anchor": "serve/images.py:369-376",
+        "change": "route image jobs through _queue_admit so the queue depth bound covers every endpoint",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-03",
+        "anchor": "serve/server.py:5848-5852",
+        "change": "return 503 when the engine is not loaded",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-04",
+        "anchor": "serve/server.py:7633-7645",
+        "change": "bounded SIGTERM drain",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-05",
+        "anchor": "serve/server.py:280-296",
+        "change": "opt-in whole-request deadline, default off so the shipped path stays byte-identical",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-06",
+        "anchor": "src/core/kv_file_store.cpp:134",
+        "change": "O_DIRECT plus flock on the KV file store",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-07",
+        "anchor": "src/core/kv_tier_hooks.cpp:249,262-269",
+        "change": "scatter into the device slots and drop the QsaState::host mirror",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-08",
+        "anchor": "src/core/kv_coordinator.cpp:607",
+        "change": "wire submit_read as the prefetch path; today only unit tests call it",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-09",
+        "anchor": "include/strata/core/kv_coordinator.hpp:70-88",
+        "change": "extend kv_tier_session_id with model id and system-prompt hash and bump the store format",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-10",
+        "anchor": "src/core/remote_experts.cpp:261 and src/core/remote_expert_opt.cu:14",
+        "change": "make K a runtime parameter; both hardcode 10 while the served model routes top-8",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-11",
+        "anchor": "sycl/src/program/generate.cpp:1962,2357,3295,4915,9055",
+        "change": "adopt the CUDA peer predicate in the SYCL port",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-12",
+        "anchor": "third_party/llama.cpp/conversion/__init__.py:243-244,344",
+        "change": "add Qwen4MoeForConditionalGeneration to the converter maps",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-13",
+        "anchor": "src/program/generate.cpp:5360-5368",
+        "change": "make --kv-grow work under a layer split",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-14",
+        "anchor": "src/program/generate.cpp:6199-6206",
+        "change": "give the KV pool a declared VRAM claim first, then size the expert cache from what remains",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-15",
+        "anchor": "src/program/generate.cpp:6237-6254",
+        "change": "stop auto-shrinking an operator-set reserve toward the 300 MiB floor",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-16",
+        "anchor": "docs/q2_0-contract.md, docs/pack-format.md, docs/activation-contract.md",
+        "change": "write the three missing contracts and add a dangling-reference check to scripts/check_docs.py",
+        "status": "verified-in-source"
+      },
+      {
+        "id": "T1-17",
+        "anchor": "src/program/generate.cpp:5779-5782 with src/core/pinned.cu:410-476",
+        "change": "page-lock the expert arena in bounded slices; VmPin is 0 kB today",
+        "status": "verified-in-source defect, proposed fix shape"
+      },
+      {
+        "id": "T1-18",
+        "anchor": "docs/architecture.md:4899-4903 and evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json",
+        "change": "make the single --layer-split engine the documented deployment default",
+        "status": "verified-in-source"
+      }
     ],
     "track_2_conditional": [
-      {"id": "T2-01", "idea": "Optane-backed cold KV tier with exact LRU and selection prefetch", "gate": "T1-06, T1-07, T1-08, a larger L1, then Optane media validation", "promotion_evidence": "Optane 4K QD1 at 12.99 us p50 and 18.56 us p99 and 2,519 MiB/s at 132K QD4 against NAND GC tails, in a run whose read amp is near 1"},
-      {"id": "T2-02", "idea": "cross-process KV store sharing", "gate": "T1-09 identity and T1-06 exclusive writers first", "promotion_evidence": "a multi-process soak with no store corruption and no cross-model read"},
-      {"id": "T2-03", "idea": "--kv-tier with --batch and with a layer split", "gate": "stage and slot coordinator keys, per-stage tier wiring, DMA placement on the CPU-root GPU, then the --kv-grow unlock of T1-13", "promotion_evidence": "a tier run under --layer-split whose restores land on the fast link"},
-      {"id": "T2-04", "idea": "runtime-K generalization and peer-tier placement policy", "gate": "T1-10 runtime K and T1-11 predicate parity first", "promotion_evidence": "a measured primary-to-peer rebalance with a placement argument and a per-token peer reduce"},
-      {"id": "T2-05", "idea": "GPU-DMA expert residency out of the page-locked arena", "gate": "T1-17 bounded-slice pinning first", "promotion_evidence": "a GPU-DMA expert fetch beating the measured 19.41 ms/token CPU pool"},
-      {"id": "T2-06", "idea": "small-block 4 KiB KV, global exact LRU, prefill-tail warm-up", "gate": "T2-01 media path first", "promotion_evidence": "Optane 4K QD1 at 12.99 us against 32.3 us for mFlashKV's local SSD, a 2.49x edge"},
-      {"id": "T2-07", "idea": "shared content-addressed prefix pool and multi-session checkpoint pool at C=24+", "gate": "T2-01 tier first", "promotion_evidence": "restores of 14K to 128K KV in 31 to 524 ms against recompute, with 239 full 112K sessions fitting in 468 GiB"},
-      {"id": "T2-08", "idea": "preemption by pause and evict-to-Optane", "gate": "serving preemption wiring first", "promotion_evidence": "an evict-and-restore measured at 31 to 524 ms against the 3.6 to 65.5 s drop-and-reprefill path"},
-      {"id": "T2-09", "idea": "full quant-aware RCO W4A16 and W4A4 measurement", "gate": "candidate generator and oracle builder, then a readiness recheck", "promotion_evidence": "a green quant-aware gate with the candidate writer and oracle builder in place and a free GPU"}
+      {
+        "id": "T2-01",
+        "idea": "Optane-backed cold KV tier with exact LRU and selection prefetch",
+        "gate": "T1-06, T1-07, T1-08, a larger L1, then Optane media validation",
+        "promotion_evidence": "Optane 4K QD1 at 12.99 us p50 and 18.56 us p99 and 2,519 MiB/s at 132K QD4 against NAND GC tails, in a run whose read amp is near 1"
+      },
+      {
+        "id": "T2-02",
+        "idea": "cross-process KV store sharing",
+        "gate": "T1-09 identity and T1-06 exclusive writers first",
+        "promotion_evidence": "a multi-process soak with no store corruption and no cross-model read"
+      },
+      {
+        "id": "T2-03",
+        "idea": "--kv-tier with --batch and with a layer split",
+        "gate": "stage and slot coordinator keys, per-stage tier wiring, DMA placement on the CPU-root GPU, then the --kv-grow unlock of T1-13",
+        "promotion_evidence": "a tier run under --layer-split whose restores land on the fast link"
+      },
+      {
+        "id": "T2-04",
+        "idea": "runtime-K generalization and peer-tier placement policy",
+        "gate": "T1-10 runtime K and T1-11 predicate parity first",
+        "promotion_evidence": "a measured primary-to-peer rebalance with a placement argument and a per-token peer reduce"
+      },
+      {
+        "id": "T2-05",
+        "idea": "GPU-DMA expert residency out of the page-locked arena",
+        "gate": "T1-17 bounded-slice pinning first",
+        "promotion_evidence": "a GPU-DMA expert fetch beating the measured 19.41 ms/token CPU pool"
+      },
+      {
+        "id": "T2-06",
+        "idea": "small-block 4 KiB KV, global exact LRU, prefill-tail warm-up",
+        "gate": "T2-01 media path first",
+        "promotion_evidence": "Optane 4K QD1 at 12.99 us against 32.3 us for mFlashKV's local SSD, a 2.49x edge"
+      },
+      {
+        "id": "T2-07",
+        "idea": "shared content-addressed prefix pool and multi-session checkpoint pool at C=24+",
+        "gate": "T2-01 tier first",
+        "promotion_evidence": "restores of 14K to 128K KV in 31 to 524 ms against recompute, with 239 full 112K sessions fitting in 468 GiB"
+      },
+      {
+        "id": "T2-08",
+        "idea": "preemption by pause and evict-to-Optane",
+        "gate": "serving preemption wiring first",
+        "promotion_evidence": "an evict-and-restore measured at 31 to 524 ms against the 3.6 to 65.5 s drop-and-reprefill path"
+      },
+      {
+        "id": "T2-09",
+        "idea": "full quant-aware RCO W4A16 and W4A4 measurement",
+        "gate": "candidate generator and oracle builder, then a readiness recheck",
+        "promotion_evidence": "a green quant-aware gate with the candidate writer and oracle builder in place and a free GPU"
+      }
     ],
     "track_3_explicit_no": [
-      {"id": "T3-01", "rejected": "the mFlashKV GPU-driven NVMe kernel, mflashkv_target.ko", "reason": "requires sm_90+ or Ascend 950 while B550 cards are sm_86, RoCEv2, and non-Intel PCI vendor IDs, so Intel 0x8086 is excluded by hardware", "anchor": "evidence/b550-optane-mflashkv-math-2026-12-10.json and upstream MFlashKV/target/mflashkv_target.c:238"},
-      {"id": "T3-02", "rejected": "MLA, CSA2 and trained-KV representation co-design for the served model", "reason": "model-weight gated; Qwen4-35B-A3B is GQA 16Q:2KV, not MLA", "anchor": "docs/architecture.md:5726,5850-5858"},
-      {"id": "T3-03", "rejected": "per-expert mixed-bitwidth RCO in the serving path", "reason": "saves 5.3 percent while losing 1.10 percent quality, and ExpertLayout stores one format and one blob size per layer", "anchor": "evidence/iq-arm-serving-decision-2026-10-23.json"},
-      {"id": "T3-04", "rejected": "routing bulk sequential KV preload through the Optane tier", "reason": "root NAND measures 2,871 MiB/s against Optane at 2,547 MiB/s on bulk sequential 1 MiB QD16", "anchor": "evidence/b550-optane-mflashkv-math-2026-12-10.json"}
+      {
+        "id": "T3-01",
+        "rejected": "the mFlashKV GPU-driven NVMe kernel, mflashkv_target.ko",
+        "reason": "requires sm_90+ or Ascend 950 while B550 cards are sm_86, RoCEv2, and non-Intel PCI vendor IDs, so Intel 0x8086 is excluded by hardware",
+        "anchor": "evidence/b550-optane-mflashkv-math-2026-12-10.json and upstream MFlashKV/target/mflashkv_target.c:238"
+      },
+      {
+        "id": "T3-02",
+        "rejected": "MLA, CSA2 and trained-KV representation co-design for the served model",
+        "reason": "model-weight gated; Qwen4-35B-A3B is GQA 16Q:2KV, not MLA",
+        "anchor": "docs/architecture.md:5726,5850-5858"
+      },
+      {
+        "id": "T3-03",
+        "rejected": "per-expert mixed-bitwidth RCO in the serving path",
+        "reason": "saves 5.3 percent while losing 1.10 percent quality, and ExpertLayout stores one format and one blob size per layer",
+        "anchor": "evidence/iq-arm-serving-decision-2026-10-23.json"
+      },
+      {
+        "id": "T3-04",
+        "rejected": "routing bulk sequential KV preload through the Optane tier",
+        "reason": "root NAND measures 2,871 MiB/s against Optane at 2,547 MiB/s on bulk sequential 1 MiB QD16",
+        "anchor": "evidence/b550-optane-mflashkv-math-2026-12-10.json"
+      }
     ],
     "sequencing_collision": {
       "statement": "--kv-grow is refused when multi_gpu is set at src/program/generate.cpp:5361-5365 and --kv-tier is refused with a layer split at :3132-3137, so the fastest measured deployment, one layer-split engine at 109.13 tok/s, and the lever that frees the 5.625 GiB KV pool cannot both be in effect until T2-03 lands",
       "status": "the single most important sequencing fact in this pass"
     },
     "corrections_to_parent_anchors": [
-      {"anchor": "CUDA peer predicate", "parent_brief_said": "peer_device >= 1", "corrected_to": "peer_device != primary_device", "source": "src/program/generate.cpp:3028 against sycl/src/program/generate.cpp:1962,2357,3295,4915,9055"},
-      {"anchor": "expert-slot figure", "parent_brief_said": "roughly 3,005 expert slots", "corrected_to": "3,011, measured 9,305 against a predicted 9,311", "source": "docs/architecture.md:5068"}
+      {
+        "anchor": "CUDA peer predicate",
+        "parent_brief_said": "peer_device >= 1",
+        "corrected_to": "peer_device != primary_device",
+        "source": "src/program/generate.cpp:3028 against sycl/src/program/generate.cpp:1962,2357,3295,4915,9055"
+      },
+      {
+        "anchor": "expert-slot figure",
+        "parent_brief_said": "roughly 3,005 expert slots",
+        "corrected_to": "3,011, measured 9,305 against a predicted 9,311",
+        "source": "docs/architecture.md:5068"
+      }
     ]
   },
   "strata_resident_budget": {
@@ -643,5 +1152,13 @@
     "The triage rows are source-inspected observations with anchors re-verified by the read-only triage worker. No build, test suite or just quality run was executed for this entry, so each row's check column names a command to run rather than a result.",
     "The resident budget is the established Strata Qwen4-35B-A3B budget reused from evidence/b550-optane-mflashkv-math-2026-12-10.json, not a new measurement, and the storage declarations cite manifest device keys and media classes rather than claiming a new device identity.",
     "just quality was deliberately not run in this pass because it is slow; the parent runs it after this worker finishes. The seven commands listed under checks are the checks that were actually run."
+  ],
+  "corrections": [
+    {
+      "id": "ARENA-PARSE",
+      "subject": "the previous turn mislabeled the expert arena as a /dev/zero shared mapping",
+      "correction": "The arena is a private rw-p anonymous mapping: 20.267 GiB on lane A and 20.468 GiB on lane B, with Pss 20.97 and 21.17 GiB against Rss 21.05 and 21.26 GiB. The two copies total 40.74 GiB, not 39.13 GiB, and they are not shared. The earlier figures came from a smaps parsing error that read the inode field (0) as a /dev/zero pathname.",
+      "still_open": "the 18.77 GiB expert payload versus the ~20.3-20.5 GiB arena mapping difference is slot alignment and padding, not a measured per-slot figure; confirm against the engine startup INFO line before relying on the exact arena size"
+    }
   ]
 }
