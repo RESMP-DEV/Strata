@@ -5073,3 +5073,124 @@ The DRAM cost is bounded and affordable: `--kv-resident` pins the whole K/V, 5.6
 the 45.08 GiB MemAvailable; `--kv-grow` costs zero host RAM for the K/V. So the corrected statement is the opposite
 of the earlier one: **DRAM is a decode lever here, and the KV cache is the lever**, because VRAM at 96% is the
 binding constraint and KV is the largest block that can leave.
+
+## 2026-12-10 — Diagnosis: the sweep was not a serving benchmark, and the numbers were arbitrary
+
+A judgment-tier review of the sweep methodology (Antigravity Gemini 4 Neon, conversation
+`17f94e67-c078-47fe-bc5e-76905260e561`) found eight defects. They are recorded here because each one
+invalidates a conclusion this file previously stated as measured.
+
+**1. The objective was wrong.** Optimizing median ms per output token at concurrency 1 ignores TTFT, p95/p99
+inter-token latency, queueing, prefill-decode interference, and goodput. A configuration that trims 0.2 ms off
+concurrency-1 median decode can produce severe p99 ITL stalls at long context, or collapse throughput at
+concurrency 2 to 4 when batched speculative tokens inflate the active MoE expert union and saturate PCIe.
+
+**2. The workload was degenerate.** A 500-token prompt on a 1,048,576-context server never exercises the knobs
+being swept: prefill chunking at 8,192 or 16,384 is dead code at 500 tokens, and `kv_resident` from 20,480 to
+131,072 is 27x to 173x larger than the workload, so KV streaming never occurs and the knob acts as an
+unacknowledged VRAM tax. Repeating one identical prompt at temperature 0 also artificially heats a narrow expert
+subset and measures that prompt's n-gram repetition rather than traffic entropy.
+
+**3. Concurrency 1 cannot measure load balancing.** At C=1 a 256-expert top-8 MoE activates 8 experts per layer
+per step with zero queuing and zero prefill-versus-decode interference. At C=2 to 4 the union of active experts
+expands toward 8*C, and the bottleneck moves from GDDR6X bandwidth to expert-cache misses over PCIe. Every
+conclusion about load balancing drawn at C=1 is invalid under load.
+
+**4. The bounds were arbitrary and the coupling was ignored.** On a card at 96% VRAM, `expert_cache`,
+`kv_resident` and `vram_reserve_mib` obey a hard conservation sum. Sweeping them independently with round numbers
+physically excluded the optimum: `expert_cache` was capped at 7,168 and `kv_resident` floored at 20,480, which
+blocked exactly the regime the single-flag test found (6,300 to 9,305 slots).
+
+**5. The budget was underpowered.** Twelve trials across nine mixed dimensions is 1.33 samples per dimension,
+which cannot estimate main effects let alone interactions. Treating 0 of 12 winners as evidence that tuning fails
+is a Type II error from undersampling an unpruned space.
+
+**6. The noise arithmetic was invalid.** Three baseline runs gave 9.0416 ms/token with a 0.746 spread, which is an
+8.25% full range mislabeled as a "4 percent noise band". Subtracting the whole range to get an 8.2956 threshold
+demanded an 8.25% improvement and therefore rejected the real 2.9% win (9.057 to 8.791). Worse, an 8.25% spread
+on a deterministic temperature-0 single-prompt benchmark is not a noise floor; it is evidence of an uncontrolled
+rig: boost-clock droop on a 450 W card, cold versus warm expert cache across three reps after a restart,
+prompt-cache leakage, or host and PCIe interference.
+
+**7. "Load balancing" was never defined.** The nine knobs mixed VRAM partitioning, host and PCIe data placement,
+speculative decoding, and prefill scheduling into one flat sweep, so opposing effects cancelled and no result
+could be attributed to any mechanism.
+
+**8. There was no telemetry and no clamping check.** Trials restarted the engine and recorded a scalar, without
+logging realized expert slots, expert-cache hit rate, PCIe stall time, KV spill rate, or OOM and clamping events.
+A flag that was silently clamped at 96% VRAM would have been invisible.
+
+**What a serving sweep actually is.** A constrained multi-objective problem mapping the Pareto frontier between
+request latency (TTFT and ITL tails) and serving capacity (throughput or goodput), driven by a realistic load
+model over prompt-length, output-length and shared-prefix distributions, bounded by explicit SLO and VRAM
+feasibility constraints, and distinguishing the concurrency-1 optimum from the loaded optimum because they
+frequently disagree on a MoE.
+
+**The protocol that should have run.** Stabilize the rig first: lock clocks and thermals, add a post-restart
+warmup suite, control prompt-cache state, and get repeated steady-state runs under 1% coefficient of variation
+rather than 8.25%. Then build an exact VRAM and PCIe budget from telemetry: bytes per expert slot, bytes per KV
+token, the OOM-safe reserve floor, and re-parameterize so the expert cache always claims the remaining VRAM
+instead of being swept as an independent dimension. Then profile: expert-cache hit rate versus slot count, active
+expert union versus concurrency, PCIe stalls, and the context length where host-streamed KV overtakes the gain
+from extra resident experts. Then OFAT screening across C=1 short, C=1 long and C=4 mixed to prune dead knobs.
+Only then a 12 to 18 point deterministic factorial grid over the two or three surviving resource knobs, with a
+separate speculative-decoding grid conditioned on concurrency.
+
+**Optuna was the wrong tool here.** Each trial costs a full 35B MoE restart plus a multi-concurrency evaluation,
+capping the practical budget at roughly 15 to 40 full evaluations, and Optuna's default `n_startup_trials=10`
+spends 83% of a 12-trial budget on random search. The knobs are not an opaque black box: VRAM partitioning is a
+1D conservation constraint that independent per-dimension sampling violates, `ple_io` is binary, the reserve is a
+measured safety floor rather than an optimization target, and prefill chunk size is a monotone TTFT-versus-ITL
+trade. A sampler only becomes defensible after the space is reduced to three to five genuinely continuous
+interacting knobs, the constraint is encoded analytically, rig jitter is under 1% CV, and the budget is at least
+50 to 100 trials.
+
+**The single biggest change:** replace the single-request, 500-token, concurrency-1 median-decode microbenchmark
+with a controlled multi-concurrency, multi-length serving benchmark measuring client-side p50/p95 TTFT, p50/p95
+ITL and SLO goodput. Everything else depends on it: with the old benchmark the prefill knob was dead, KV streaming
+was never stressed, speculative drafting was overfit to one static prompt, and MoE expert-union thrashing under
+load was invisible.
+
+## 2026-12-10 — The serving benchmark, and what it found that the microbenchmark hid
+
+`tools/b550_serving_bench.py` is the benchmark the earlier work lacked: a closed-loop load generator that sweeps
+concurrency and prompt length, records client-side TTFT and inter-token latency percentiles from the SSE read
+timestamps, and reports SLO goodput. First run, three arms, concurrency 1, 2 and 4, 500-token and 14,479-token
+prompts, 6 requests per cell after 2 warm-ups, lane B serving but idle:
+
+| Arm | C | prompt tok | TTFT p50 ms | ITL p95 ms | output tok/s | goodput |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 1 | 510 | 1,141 | 10.1 | 74.7 | 1.00 |
+| baseline | 1 | 14,479 | 9,123 | 9.7 | 22.3 | 0.00 |
+| baseline | 4 | 511 | 9,313 | 10.2 | 77.0 | 0.17 |
+| baseline | 4 | 14,479 | 37,756 | 9.9 | 22.3 | 0.00 |
+| `--kv-resident 20480` | 1 | 14,479 | 6,243 | 9.7 | 29.8 | 0.00 |
+| `--kv-resident 20480` | 4 | 14,479 | 27,740 | 9.6 | 29.8 | 0.00 |
+| `--kv-grow` | 1 | 511 | 765 | 10.0 | 83.0 | 1.00 |
+| `--kv-grow` | 1 | 14,480 | **5,046** | 9.4 | **34.9** | 0.00 |
+| `--kv-grow` | 4 | 512 | 7,976 | 15.9 | 87.6 | 0.17 |
+| `--kv-grow` | 4 | 14,480 | **23,417** | 9.2 | **32.4** | 0.00 |
+
+**The KV win is real and it is a TTFT win, not a decode win.** At concurrency 1 with long prompts, `--kv-grow` cuts
+TTFT from 9,123 to 5,046 ms (45%) and lifts output from 22.3 to 34.9 tok/s (57%). At concurrency 4 it cuts TTFT
+from 37,756 to 23,417 ms (38%) and lifts output from 22.3 to 32.4 tok/s (45%). The earlier microbenchmark saw only
+a 2.9% decode improvement because it measured steady-state decode at concurrency 1, where the freed VRAM has
+almost nothing to do: the benefit is in prefill and in the queue that forms behind it. That is exactly the
+substitution the judgment review predicted.
+
+**Two things the benchmark exposed that were previously invisible.** First, short-prompt TTFT explodes with
+concurrency: 1,141 ms at C=1 becomes 9,313 ms at C=4 for a 511-token prompt, an 8x increase, because the engine
+does not batch and four prompts serialize behind one another. Throughput stays flat at about 75 tok/s across
+C=1, 2 and 4, which is the signature of serialization rather than load scaling. Second, goodput collapses from
+1.00 to 0.17 at concurrency 2 with the default SLO of 2,000 ms TTFT and 50 ms p99 ITL, so the interactive SLO is
+already missed at two concurrent users on this host.
+
+**One caveat on the goodput column.** Every long-prompt cell reads 0.00 because a 2,000 ms TTFT threshold is not
+achievable for a 14,479-token prompt on this hardware at any concurrency; that is a benchmark-configuration
+artefact, not a finding. SLOs have to be set per context class before goodput means anything, which the review
+also said. The honest long-prompt comparison is the TTFT and throughput columns above.
+
+**Remaining defects in the rig, per the review, still open.** Clocks and thermals are not locked, there is no
+standardized post-restart warmup suite, prompt-cache state is controlled only by per-request nonces, and repeated
+steady-state runs have not been shown to hold under 1% coefficient of variation. Those are prerequisites for any
+further sweep, and until they are met a 2% difference is not interpretable.
