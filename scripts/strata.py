@@ -29,6 +29,8 @@ SCOPE = (
     "the DeepSeek-V4.1-Flash RCO budget planner's own unit tests, "
     "the optimizer-stage readiness gate's manifest, SHA-256, and host-command checks "
     "on synthetic fixtures, "
+    "the measurement receipt gate's own completeness, pairing, dispersion, and "
+    "resolvability contract cases, "
     "script tests, maintained-script Ruff lint/format, shell warning lint, and Git "
     "whitespace on this host. It does not compile CUDA, HIP, or SYCL, run the full "
     "setup matrix, start the "
@@ -36,7 +38,11 @@ SCOPE = (
     "The RCO planner tests exercise index classification and integer budget arithmetic "
     "on synthetic fixtures; they do not load, convert, or run DeepSeek-V4.1-Flash. "
     "The optimizer gate does not invoke an optimizer or GPU and does not establish "
-    "optimizer quality."
+    "optimizer quality. "
+    "The measurement receipt gate proves that a receipt is complete, that two arms "
+    "are a valid pair, and that a delta below two standard errors is reported as "
+    "not resolvable at the recorded rep count, on synthetic fixtures. It validates "
+    "no historical receipt and re-judges no recorded measurement."
 )
 
 
@@ -228,6 +234,10 @@ def quality() -> int:
                     [sys.executable, "scripts/check_kv_tier_config.py", "--self-test"],
                 ),
                 run_logged(
+                    "measurement-receipt",
+                    [sys.executable, "scripts/check_measurement_receipt.py", "--self-test"],
+                ),
+                run_logged(
                     "kv-tier-acceptance",
                     [sys.executable, "tools/kv_tier_acceptance.py", "--self-test"],
                 ),
@@ -243,6 +253,7 @@ def quality() -> int:
                         "tools.test_materialize_pruned_qwen4exp",
                         "tools.test_deepseek_rco_plan",
                         "tools.test_deepseek_rco_materialization_plan",
+                        "tools.test_measurement_receipt",
                         "tools.test_optimizer_gate",
                         "tools.test_quant_candidate_plan",
                         "tools.test_rco_adapter_runner",
