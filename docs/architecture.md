@@ -6321,3 +6321,437 @@ fragmentation and GC variance (`790-1,536` IOPS at 132 KiB QD1, `483-7,415` IOPS
 
 The structured measurements, derivations, re-evaluation buckets, verification checks, and non-claims are recorded in
 [b550 Optane versus mFlashKV math evidence](../evidence/b550-optane-mflashkv-math-2026-12-10.json).
+
+## 2026-12-10 — Hardware-in-the-loop rebuilt, the VRAM and RAM ledger, Tetra's Optane 900P, and the adopt/conditional/discard triage
+
+This entry answers four questions in order, then keeps the ledger, the rig, the storage comparison, the co-design and the
+triage that answer them.
+
+**First, VRAM and RAM are misallocated, not short.** Both RTX 3090 Ti cards are at **96.0% and 96.2% used**
+(`23,584` and `23,620` of `24,564 MiB`), leaving `532 MiB` and `495 MiB` free. Each card pre-allocates a
+**5.625 GiB KV pool** for a 1M-token context that is **72x** the measured `14,467`-token workload, and the pool is
+the single largest block that could move: moving it to host RAM buys `3,011` expert slots and lifts residency from
+`61.5%` to `90.9%`. At the same time, **39.13 GiB of the `47.22 GiB` RAM in use is two private copies of one
+`18.77 GiB` expert arena**, one per lane, and **neither is mlock'd** (`VmPin 0 kB`, `VmLck 0 kB` on both engines), so
+the arena is pageable and evictable under pressure. The waste is duplication and pre-provisioning, not idleness.
+
+**Second, the hardware-in-the-loop failure was protocol, not tooling.** An **8.25% full range** on a
+`9.0416 ms/token` baseline was published as a "4 percent noise band", 10 of 12 Optuna trials were random startup
+draws, every trial was measured with one rep, **no clock pinning exists anywhere in the tree** (a repo-wide search
+for `lock-gpu-clocks`, `lock-memory-clocks`, `setpersistence`, `power-limit` and `fan-speed` across every
+non-markdown file returns zero hits), and `just quality` cannot see a CUDA break because it never compiles the
+engine. The fix is a four-gate protocol, not a new tuner.
+
+**Third, Tetra's Optane 900P is the guest's store, not ours.** It measures **8.03 us QD1 4K p50 / 107,384 IOPS**
+and has a proven **111.71 us** Optane-to-Blackwell-VRAM leg at `8,893.2 tok/s`. Its job is the guest's
+DeepSeek-V4.1-Flash-1017 Engram table at `195.3 GiB` with 4 KiB packing. Strata's own footprint
+(`23.95 GB` resident + streamed) fits **one 96 GiB card** and **Tetra's `246.72 GiB` RAM**, so Strata's
+Qwen4-35B-A3B does not need it: the `91 GiB` RAM ceiling that made Optane load-bearing on B550 does not exist on
+Tetra. mFlashKV's GPU-driven NVMe cannot transplant to Tetra either, and not for the reason it fails on B550:
+Tetra's Blackwell cards pass the SM gate at `12.0`, but the module's PCI vendor allowlist rejects **Intel
+`0x8086`** outright, there is no RDMA-capable NIC installed, and `insmod` on a guest-owned host is forbidden.
+
+**Fourth, there is no new RCO.** Upstream `main` is still `9a1e09c` ("fix remove weight normalization",
+2026-06-13), **byte-identical to our pin** across all 37 tracked files, with zero tags, zero releases and zero
+pull requests. The paper alone advanced to **arXiv:2605.00649 v3** (2026-09-27), whose simultaneous-constraint
+machinery, one `q x q` solve and a `q`-dimensional Newton retraction per step, is **not in the released code**: the
+tree implements only the disjoint-group special case, and searches for `newton`, `slack`, `inequality`,
+`num_budgets`, `multiple constraint` and `joint sparsity` across every upstream `.py`, `.sh` and `.md` return NONE.
+
+**The VRAM and RAM ledger.**
+
+The parent's read-only probe of the two live production lanes on 2026-12-10 about 09:30Z found more than "both
+cards are nearly full". It found two different source trees, a PCIe asymmetry that puts the fast card alone, and a
+pair of pageable arenas.
+
+| Item | Lane A (port `18081`, pid 569757) | Lane B (port `18082`, pid 569990) |
+| --- | --- | --- |
+| Engine binary | `/home/kearm/strata-build-lockup/build/strata` | `/home/kearm/src/strata-port/build-qwen4-35b/strata` (a **different tree**) |
+| `CUDA_VISIBLE_DEVICES` | `0`, PCI `0000:04:00.0`, **chipset Gen3 x4** | `1`, PCI `0000:08:00.0`, **CPU-root Gen4 x16** |
+| VRAM used / free | `23,536 MiB` used, `532 MiB` free of `24,564 MiB` | `23,572 MiB` used, `495 MiB` free |
+| Host RSS | `22,077,712 kB` (`21.05 GiB`): **19.53 GiB** `/dev/zero` shared mapping + `1.09 GiB` heap | `22,295,124 kB` (`21.26 GiB`): **19.60 GiB** `/dev/zero` + `1.22 GiB` heap |
+| `VmPin` / `VmLck` | `0 kB` / `0 kB`, **nothing is locked** | `0 kB` / `0 kB` |
+| Startup log | "experts loaded: 18.77 GiB at 6.68 GiB/s", "filling the GPU's expert cache (**6,300 experts, 11.54 GiB of VRAM**)" | "experts loaded: 18.77 GiB at 6.77 GiB/s", same 6,300 experts and 11.54 GiB |
+| Expert hit rate | `96.9%` to `98.8%` at `121.9` to `126.9 tok/s` | `100.0%` on 1-token probes at `8.7k` to `14.2k tok/s` |
+| Queue depth | `STRATA_MAX_QUEUE_DEPTH=8` | `STRATA_MAX_QUEUE_DEPTH=8` |
+
+The host ledger reconciles exactly to `MemTotal 96,404,180 kB` (`91.94 GiB`): anon `41.95 GiB`
+(`10,996,778` pages), file-backed page cache `36.52 GiB` (`9,574,568` pages), free `3.58 GiB`, reclaimable slab
+`6.99 GiB`, unreclaimable slab `0.92 GiB`, and page tables, kernel stacks and percpu `1.98 GiB`. The overlay view
+is `MemFree 4,543 MiB` against `MemAvailable 46,924 MiB` with `Cached 41,290,332 kB`, `AnonPages 43,787,748 kB`,
+`SwapTotal 8,388,604 kB` of which `73 kB` is used, and `HugePages_Total 0`. The `18.77 GiB` arena is exactly the
+full UD-Q4_K_M expert set, `10,240` experts x `1,966,822 B = 20,140,257,280 B`, and it is held twice.
+
+What fills a card, per card, is a three-part split: the **11.54 GiB expert cache** (6,300 slots, `61.5%` of the
+10,240 profiled experts), the **5.625 GiB KV pool** (`576 B` per cell per layer x 10 QSA layers at
+`--max-context 1048576 --kv q4_0`), and a **~5.87 GiB residual** of dense trunk weights, session state, the CUDA
+context, graphs and the reserve (`23,584 - 11,817 - 5,760 MiB`). The reserve is already over-subscribed before the
+pool grows: `--vram-reserve-mib 896` asks for `896 MiB` while only `495` to `532 MiB` is actually free, and the
+engine's own `--expert-cache auto` sizing (`src/program/generate.cpp:6199-6206`) expands the cache until the card is
+full, with the reserve auto-shrinking toward `300 MiB` (`src/program/generate.cpp:6237-6254`).
+
+The KV pool is sized for a context nobody runs. At `576 B` per cell per layer across 10 layers:
+
+| Live context | KV payload needed | Pool allocated | Over-provision |
+| --- | --- | --- | --- |
+| `14,467` tok (measured workload) | `79.5 MiB` | `5,760 MiB` | **72x** |
+| `32,768` tok | `180 MiB` | `5,760 MiB` | `32x` |
+| `131,072` tok | `720 MiB` | `5,760 MiB` | `8x` |
+| `262,144` tok | `1,440 MiB` | `5,760 MiB` | `4x` |
+| `1,048,576` tok (the configured max) | `5,760 MiB` | `5,760 MiB` | `1x` |
+
+The longest observed Qwen4-35B context on a lane is `75,660` tokens (`435.8 MiB` of KV), so roughly `5.3 GiB` per
+card is committed to a context 13x beyond the longest observed one.
+
+The three KV modes measured on one card, with the fifth arm from the same run, show what that `5.625 GiB` is worth:
+
+| Arm | Expert slots | Expert cache | KV host RAM | Decode ms/token | Engine tok/s | TTFT | Residency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline, all KV in VRAM | 6,300 | `11.54 GiB` | `0` | `9.057` | `110.0` | `1,147.8 ms` | `61.5%` |
+| `--kv-resident 20480` | **9,305** | `17.05 GiB` | `5.625 GiB` pinned | `8.883` | `112.1` | `1,059.6 ms` | **90.9%** |
+| `--kv-resident 65536` | 9,171 | `16.81 GiB` | `5.625 GiB` pinned | `8.793` | `113.3` | `1,064.7 ms` | `90.9%` |
+| `--kv-grow` | **9,306** | `17.05 GiB` | `0` | **8.791** | **113.3** | **767.8 ms** | `90.9%` |
+
+Freeing `5.515 GiB` of VRAM buys **3,011** expert slots by the engine's own bytes-per-slot figure, `9,305` measured
+against a predicted `9,311`; `--kv-grow` touches only about `120 MiB` of KV VRAM at a 4k session, which is why its
+TTFT is `33%` better.
+
+Two lanes against one engine is the shape that decides the deployment:
+
+| Shape | Aggregate tok/s | Expert residency | Expert bytes on VRAM | Host arenas | Cross-card traffic |
+| --- | --- | --- | --- | --- | --- |
+| two single-GPU lanes | **94.4** (tier1 `50.8` + tier2 `47.2`; the fast card alone was `98.4`) | `61.5%` | `23.08 GiB` | 2 | none, but `2.58 MiB`/token for the peer-residency variant, 66x the split |
+| one `--layer-split 30` engine | **109.13** (`131.0` engine tok/s, `7.6043 ms/token`, `400.3 ms` short TTFT) | **100%** | `18.76 GiB` | 1 | **40 KiB/token**, zero expert bytes |
+
+The split already beat the duplication, and it is the only configuration that needs the weights once.
+
+**The hardware-in-the-loop rebuilt.**
+
+Seven surfaces already exist, four of them can produce a number, two can turn that number into a verdict, and only
+one can produce a receipt. The 2026-12-10 failure was their *composition*, not one bug: each surface let through
+one specific thing.
+
+| # | Surface | What it measures | The gap it let through |
+| --- | --- | --- | --- |
+| A1 | `tools/b550_hillclimb.py` | per-lane TTFT, ms/token, tok/s, warm-versus-cold delta, byte-identical output capture | **no rig control**, so a 450 W boost droop lands inside the measurement; **no dispersion gate**, so an `8.25%` swing is reported as data; no SLO and no deploy identity |
+| A2 | `tools/b550_optuna_sweep.py` | multi-objective TPE over 9 coupled knobs with a measured baseline noise floor | the spread statistic is a **full range**, `max - min` at `tools/b550_optuna_sweep.py:717`, applied as a one-sided threshold at `:609-610`; **10 of 12 trials were random startup**; one rep per trial; `--noise-floor-reps 0` silently disables the guard at `:725-729` |
+| A3 | `tools/b550_serving_bench.py` | closed-loop concurrency x prompt length with goodput and a `/metrics` delta | **one global SLO pair** at `:98-99` applied to a 12-token chat and a 400-token prefill, which drives long-prompt goodput to `0.00`; the default concurrency axis `1,2,4` at `:924` never reaches saturation |
+| A4 | `tools/optimizer_gate.py` | a 6-stage *planning* gate over artifact sha256 plus verification commands | **no serving stage** in `STAGE_REQUIREMENTS` at `:24-128`, so a B550 serving sweep cannot pass through the sha256-manifest gate at all |
+| A5 | `tools/quant_candidate_plan.py` | a quantization provenance planner, explicitly not a benchmark | orthogonal to the serving HIL; it governs provenance, not the rig, the workload or deploy identity |
+| A6 | `scripts/check_docs.py` | README and docs navigation | compiles nothing and measures nothing, which is expected and recorded for gate completeness |
+| A7 | `scripts/strata.py quality` | the host-safe repository gate | **it never compiles the engine**, so a CUDA-only break cannot fail it; `just quality` is correctly host-safe, so the fix is to bind a CUDA compile *receipt*, not to require nvcc locally |
+
+Four gates fix that, in order: H2 is invalid without H1, and H3 and H4 results are untrustworthy without H1 and H2.
+
+| Gate | Owning file | Requirement | Acceptance command |
+| --- | --- | --- | --- |
+| **H1 rig** | `tools/b550_rig.py` (new), host-safe test `scripts/check_b550_rig.py` (new) | pin clocks, memory clocks, persistence and power limit and restore them on exit; record temperature before and after every cell and fail a throttled cell; script the post-restart warmup so a cold rep cannot enter the spread; then prove CV below 1% over 5 reps at C=1 | `python3 tools/b550_rig.py --host b550-zt --verify-repeatability --concurrency 1 --reps 5 --require-cv-pct 1.0` |
+| **H2 screening** | `tools/b550_screening.py` (new); `tools/b550_optuna_sweep.py` gains `--require-grid-receipt` | OFAT at the engine's real minimum and maximum levels, then a deterministic 12 to 18 point grid over the coupled VRAM partition with the design matrix written into the receipt, and the tuner refuses to start without it | `python3 tools/b550_screening.py --mode grid --host b550-zt --points 12-18 --seed 0` |
+| **H3 workload** | `tools/b550_serving_bench.py` (edit), `tools/kv_tier_acceptance.py` (edit), `scripts/b550_acceptance.py` (edit) | per-context-class SLOs bound to the `--prompt-repeat` band; the concurrency axis extended past `1,2,4` to include 8, 16, 24, 32 with `warmup_in_flight_max` and the `/metrics` delta required in every cell; a KV-tier promote/demote hysteresis arm | `python3 tools/b550_serving_bench.py --host b550-zt --concurrency 1,2,4,8,16,24,32 --prompt-repeat 12,100,400 --slo-profile tools/b550_slo_profiles.json` |
+| **H4 build/deploy** | `scripts/b550_acceptance.py` (edit), `tools/optimizer_gate.py` (edit) adds `serving.b550` | the CUDA compile runs where nvcc exists and the host-safe binding is a check on the compile receipt and its sha256; a sha256 deploy manifest naming the engine binary, config and model artifacts; a rollback recording the previous binary's sha256 and the active config path | `python3 scripts/b550_acceptance.py --host b550-zt --stage build` then `python3 tools/optimizer_gate.py check --ready <serving-manifest>.json` |
+
+The thresholds are all in-repo values rather than new numbers: the `5` in H1 is
+`DEFAULT_NOISE_FLOOR_REPS = 5` (`tools/b550_optuna_sweep.py:140`); the `12-18` in H2 is corroborated by the
+measured failure, 12 trials over 9 dimensions is 1.33 samples per dimension, a Type II error from undersampling;
+the `1e-4` NLL tolerance and the 600K-then-800K scale ladder in H3 are pre-registered in
+`tools/kv_tier_acceptance.py:12,31`; and `EXPECTED_GPU = "NVIDIA GeForce RTX 3090 Ti"`
+(`scripts/b550_acceptance.py:28`) and the 900 s command timeout (`tools/optimizer_gate.py:253`) are the existing
+H4 values. The per-context-class TTFT and ITL values are deliberately **not** proposed here: they must come from
+the H1-measured baseline and not from an arbitrary number.
+
+Six immediate fixes follow, two of which are worth naming in full.
+
+- **S1** rejects a degenerate repetition budget before any trial starts, because `--noise-floor-reps 0` today
+  silently disables the guard and sets `baseline_median = None` (`tools/b550_optuna_sweep.py:725-729`).
+- **S2** replaces the full-range threshold with a CV-based floor. Recomputed from the recorded values rather than
+  re-measured: with `baseline_median = 9.0416` and a 1% CV floor the threshold becomes
+  **`9.0416 - 9.0416 * 0.01 = 8.9512`**, not the recorded `8.2956`. Both the recorded best model trial
+  (`8.3775`) and the real `2.9%` win (`8.791`) clear the recomputed floor, so the recorded
+  `trials_beating_noise_floor: 0` is an artifact of the `8.25%` range threshold rather than a result.
+- **S3** makes the SLO class explicit in the bench and binds each cell to a class by its `--prompt-repeat` band.
+- **S4** extends the concurrency axis past saturation and requires `warmup_in_flight_max` plus the `/metrics`
+  delta in every cell.
+- **S5** appends a correction field to the durable receipt that still carries the false "4 percent noise band"
+  label, without rewriting the historical run.
+- **S6** states in each tool's docstring what the tool does *not* guarantee, including that it does not pin clocks.
+
+The load-bearing consequence of H1 is that the `8.25%` spread is not achievable noise on a controlled 450 W card.
+Until H1 exists and passes, the 1% CV floor is unmeetable, which is exactly why the sweep could not distinguish a
+rig artifact from a real effect.
+
+**Tetra's Optane 900P, and what does not transplant.**
+
+Tetra is guest-owned, its SSH probing needs operator permission, and the operator grant of 2026-12-08 covers
+**that Optane drive only**. The other four NVMe BDFs are `protected_drives_do_not_touch`, a fail-closed four-tier
+guard owns raw access, and the owner's question about the preserved trees is unanswered.
+
+| Dimension | B550 (self-owned) | Tetra (guest-owned) |
+| --- | --- | --- |
+| RAM | `91 GiB` (`91.94 GiB` MemTotal) | `256 GiB` physical, **`246.72 GiB` OS-visible**, 8 DDR5-6400 RDIMM channels, SECDED ECC, EDAC-observable, `251-271 GiB/s` read bandwidth |
+| GPUs | 2x RTX 3090 Ti, 24 GiB, **SM 8.6** | 4x RTX PRO 6000 Blackwell, `97,887 MiB` each, **SM 12.0**, Gen5 x16 |
+| Optane | P4800X 750 GB (`ET000750KWJTF`), Gen3 x4, **behind the chipset**, sharing IOMMU group 15 with GPU0, NIC, SATA and Wi-Fi | 900P 480 GB (`SSDPED1D480GAH`), Gen3 x4, **CPU-direct root complex**, isolated IOMMU group, workstation AER, `447.13 GiB` usable at `0000:11:00.0` |
+| Optane QD1 4K randread | `12.99 us` p50, `59,363` IOPS | **`8.03 us` p50 / `107,384` IOPS** raw, `7.71 us` on ext4 |
+| Fast-NAND competition | one `56.58 us` root SSD plus a `4,895 us` HDD | **five** rivals: `8.10 us` bimodal 9100 PRO (mean `31.03 us`, `31,102` IOPS), `62.72 us` 9100 PRO, `89.60 us` SN8100, `132.10 us` P310, `173.06 us` SA510 |
+| Optane to GPU | not measured; H2D is `2.87 GB/s` on the chipset card, `26.2 GB/s` on the CPU-root card | **`111.71 us` P50, `8,893.2` tok/s, `1,748.47 MB/s`**, clearing a 300 us deadline on 100% of 2,000 waves |
+| RAM-overflow premise | real: 24 to 48 paused sessions need `33.2` to `66.4 GB` INT8 KV against `45 GiB` free | **absent**: `246.72 GiB` is visible, and the guest's workloads, not ours, define what fills it |
+
+What fits better on Tetra, and why. The 4 KiB-versus-512 B packing decision was made *on this drive* and on Tetra
+it is also a **capacity** decision, cutting the Engram table from `366.2 GiB` to `195.3 GiB` on a `447 GiB` drive
+where B550's `698.6 GiB` has no such squeeze. The Optane-to-VRAM path reaches mFlashKV idea 7's goal by another
+route and is unreachable on B550's SM 8.6. The anti-wedge discipline, the Arbiter lease, the EDAC and AER counters
+and the dead-man's watchdog, was built for Tetra and is possible there because the Optane has an isolated IOMMU
+group, whereas B550's Optane shares IOMMU group 15 with GPU0, the NIC, SATA and Wi-Fi, which is where the
+2026-10-25 and 2026-11-24 wedges came from. Storage-tier ideas that depend on flat single-block latency, mFlashKV
+ideas 2, 3, 4 and 5, become clean on a drive whose 4 KiB QD1 p50 is `7.71 us` with a `101.89 us` p99.999 at 70/30
+QD16. And the guest's own DeepSeek-V4.1-Flash-1017 Engram table fits nowhere else.
+
+What does not transplant, with the concrete reason:
+
+- **mFlashKV idea 7, `mflashkv_target.ko`, GPU-driven RDMA NVMe.** Tetra fails for the *opposite* reason from
+  B550: SM `12.0` passes the SM gate, but the module's PCI vendor allowlist (`0x1e3b`, `0x144d`, Huawei) rejects
+  Intel `0x8086` outright at `mflashkv_target.c:238`, there is no RDMA-capable NIC installed, RoCEv2 plus DOCA
+  GPUNetIO is required, and `insmod` on a guest-owned host is forbidden.
+- **Strata's B550 serving stack.** The `/mnt/optane/models/Qwen4-35B-A3B/` placement, the two-3090-Ti layer-split
+  ordering with the fast card first, the expert streaming rules that exist because of a `91 GiB` RAM ceiling, and
+  the measured dual-GPU P2P behavior are all B550-specific.
+- **The session-overflow and KV-tier premise.** "24+ paused sessions need `33.2` to `66.4 GB` INT8 KV, exceeding
+  B550's 45 GiB free RAM" has no Tetra counterpart.
+- **Any write outside the Optane**, raw unbind, format or repartition without satisfying the guard's
+  `--confirm-destructive-bdf`, `--confirm-serial`, `--unmounted` and `--backup-receipt` requirements.
+- **Bulk or cold storage on the Optane.** NAND wins sequential (`2,871` against `2,547 MiB/s` on B550), and the
+  placement allow list is latency-sensitive classes only.
+- **Reclaiming the drive** while the owner's question is unanswered: `130 GiB` of the owner's trees are preserved
+  in place, with a same-host copy at `/scratch/optane-preserved-20261208`.
+- **The rsync path.** The Tetra transfer rule is `tar` over SSH; the one rsync run exited `23` on 130,336
+  root-owned files.
+
+Unknown until probed under Tetra's rules, and therefore not claimed here: full-table (`195.3 GiB`) multi-stream
+contention; `exp-04` raw BAR0 PCIe P2P; true GPUDirect Storage, since `nvidia_fs` is not loaded on Tetra's kernel
+and `cuFile` ran in POSIX-compat mode at `1.83x` slower; sustained thermal, SMART and endurance behavior, with one
+`133.5 s` window peaking at `76.38 °C` and no SMART baseline; the exact DIMM identity; the live state of the
+guest's vLLM service; the current Optane free space and tree presence; long-horizon EDAC and AER drift; **whether
+Strata's engine even builds and runs on Tetra**, since the build default is `CMAKE_CUDA_ARCHITECTURES 120` and no
+Strata build, run or benchmark on Tetra is recorded; and whether any workload on Tetra needs `447 GiB` of fast
+storage, which is the guest's decision.
+
+The Optane's designated role is therefore narrow and already proven: **the fast, read-mostly, 4 KiB-packed Engram
+and n-gram store for the guest's DeepSeek-V4.1-Flash-1017 workload, and nothing else**. Strata's own
+Qwen4-35B-A3B footprint (`23.95 GB` resident plus streamed) fits one `96 GiB` Blackwell card and Tetra's
+`246.72 GiB` of RAM, so the `91 GiB` RAM ceiling that made the B550 Optane load-bearing simply does not exist on
+Tetra.
+
+**Quantization co-design and the upstream state.**
+
+ISTA-DASLab's GSQ-RCO release for Qwen4-35B-A3B publishes a **per-tensor, per-layer** allocation over `911`
+tensors and prunes nothing. That shape is directly consumable by Strata's `ExpertLayout` v4, which stores one format
+and one blob size per layer (`include/strata/kernels/cpu/expert_layout.hpp:35,39-41,99`) and whose packer writes one
+line per layer (`tools/iq_pack.py:719-770`), rejecting gate-versus-up type disagreement at `:746` and disagreeing
+router widths at `:733,:735`; the ISTA allocation has gate equal to up in `41` of `41` blocks and a uniform 256
+experts per layer. **Per-expert** RCO cannot be represented: it would need per-expert format and byte-size tables
+and a `native_experts.txt` bump beyond v4. The measured prize is **5.3% size for 1.10% quality**, which does not pay
+for the engine change, so per-expert mixed bitwidth is an explicit no in the serving path.
+
+The RCO Transformers pin blocks the target architecture: `RCO/requirements.txt:10` pins `transformers==5.7.0`,
+which predates `qwen4_exp`, while Strata's own gate requires at least `5.16.0`
+(`tools/validate_qwen4exp_rco.py:25,79-83`) and was validated only at `5.20.2` on a tiny random model on CPU and
+on one Modal NVIDIA L4. Every RCO run against Qwen4 or Flash-Next therefore needs an out-of-tree pin override, and
+no full-target RCO search has ever run in Strata.
+
+The binding constraint on a quantized prefill is **KV compatibility, not bandwidth**. K is cached post-RoPE
+(`src/program/generate.cpp:945`), the session config fingerprint covers the rope, the K/V format and the arithmetic
+switches (`src/program/generate.cpp:9389-9391`), the cold-store group geometry is derived from the format
+(`blocks_per_group = 4096 / gcd(block_bytes, 4096)`), five KV formats exist
+(`include/strata/kernels/kv_stream.hpp:51`), there is no format-negotiation surface between a prefill role and a
+decode role, and the GDN recurrent state, the largest prefiller payload, has **no quantized representation at
+all**. The prefill/decode role split itself exists only as a host-local patch
+(`evidence/qwen4-35b-role-split-uncommitted-2026-12-08.patch`, SHA-256 prefix `0fd8c4ad`) and conflicts with the
+KV cold-tier fix.
+
+The prefiller capacity multiplier is the format-by-hot-expert-count product, measured on the real B550 split pack:
+
+| Experts per layer | Prefiller state at the measured format | Against the two-card `47.1 GiB` VRAM budget |
+| --- | --- | --- |
+| dense only | `1.767 GiB` | fits easily |
+| 64 | `9.238 GiB` | fits |
+| 128 | `16.708 GiB` | fits |
+| 256 | `31.650 GiB` | fits |
+| 512 | `61.533 GiB` | does not fit |
+
+The same `256`-expert coverage costs `29.883 GiB` at MXFP4's `4.25 bpw`, about `22.9 GiB` at IQ3_XXS-class
+`3.25 bpw` and about `19.3 GiB` at `2.75 bpw`: the difference between "fits on one card beside the decoder" and
+"does not". And a quantized prefill buys **capacity, not throughput**, on this host: the `3.00 bpw` GSQ-RCO IQ3_XXS
+artifact decoded at `50.06 tok/s` against the 4-bit MXFP4A16 artifact's `13.47 tok/s`, MXFP4 prefilled only about
+`7%` faster while costing `1.79x` the disk and `1.9x` the VRAM, and output tok/s is flat across concurrency C for
+both arms and both prompt lengths, so a capacity win must be spent on **state**.
+
+On the upstream state: `IST-DASLab/RCO` `main` is still `9a1e09c` (`2026-06-13`), byte-identical to our pin across
+all 37 tracked files, with zero tags, zero releases and zero pull requests, so the repository has been dormant for
+about six months. The paper alone advanced to **arXiv:2605.00649 v3** (`2026-09-27`), which adds
+simultaneous-constraint enforcement, one `q x q` solve and a `q`-dimensional Newton retraction per step, and
+changes the abstract from "exact budget enforcement" to "the expected budget enforced exactly at every iterate". The
+released tree implements only the disjoint-group special case (`project_gradient_per_layer`, `retraction_per_layer`,
+`vector_transport_per_layer` in `src/manifold.py` plus `--per-layer-budget` in `rco_search_prune.py`), which covers
+paper Appendix E.1 and **not** E.2. On HuggingFace, the Qwen4-35B-A3B GSQ-RCO card moved from our baseline
+`44ffdcf7` to `5ad37d06` with a **README-only** diff that adds a "Strata Engine" section and an "LM Studio"
+section, all 23 other tree entries keeping identical oids; the added Strata section links to the personal upstream
+account `github.com/Niko1221/Strata` rather than the RESMP-DEV mirror. Our `setup.py` Coder pin `5348543e` is
+**three commits stale**, because upstream replaced shard 1 of the IQ1_M build on 2026-10-19 (`d1d94679`,
+`6e7d7948`, `bba88856`); the old revision still resolves, so installs are not broken. `IST-DASLab/GSQ` is unchanged
+at `03fc16484` and went to v3 on 2026-11-10, accepted at NeurIPS 2026.
+
+The asymmetric prefill/decode quantization work is now published upstream, and it is exactly our shape. The
+Disaggregated Quantization arm, `arXiv:2609.26333` v1 (`2026-09-22`) with code at
+`github.com/IST-DASLab/disaggregated-quantization` and prefiller weights at
+`huggingface.co/ISTA-DASLab/Qwen3.8-27B-NVFP4-prefiller`, defines an `mxfp4pd` arm as "W4A4 prefill feeding W4A16
+decode ... Both engines load the SAME weight files ... so the pair isolates where activation quantization is
+applied". Recomputing the four recorded Kimi-K3 MMMU-Pro runs per arm (`1,730` items each) gives `mxfp4a16`
+(W4A16 decode) `79.93%`, `mxfp4` (W4A4 in both phases) `79.18%` and `mxfp4pd` (W4A4 prefill to W4A16 decode)
+`79.71%`, which reproduces the paper's own row and means the asymmetric split recovers **about 71% of the W4A4
+accuracy penalty**, `0.53` of `0.75` points. The same repo's measured TTFT ladder shows the shape *and its limit*:
+
+| Prompt tokens | Weight-only baseline | ODP | Speedup |
+| --- | --- | --- | --- |
+| `8,192` | `12,273.2 ms` | `6,902.1 ms` | `1.7782x` |
+| `4,096` | `5,242.2 ms` | `3,795.2 ms` | `1.3813x` |
+| `128` | `170.5 ms` | `3,041.1 ms` | **17.8x slower** |
+
+The paper's own boundary statement is the constraint we must design for: "Separate prefill and decode instances hold
+their own model weights and exchange a prompt KV cache, so decode must interpret representations produced by
+prefill ... the interface between phases is instead the cache", with the limitation that in multi-turn use "cached
+assistant tokens retain decode-produced KV entries, while rebuilding their cache through prefill can produce
+different representations for the same token history. Robustness to this cache-policy dependence remains
+untested."
+
+Two upstream facts keep NVFP4 and MXFP4 where they belong. The Qwen3.8-27B NVFP4 prefiller was **withdrawn** for a
+model-family mismatch, not a hardware reason (revert `d952f22`), because the 27B reference is dense with ordinary
+transformer KV state while Flash-Next is a hybrid MoE, so NVFP4 stays out of Strata's setup path, and B550's
+Ampere `sm_86` runs neither FP4 MMA nor FP8 tensor cores. MXFP4 in Strata is a **size policy, not a compute
+format**: recognition only (`include/strata/artifact/gguf_reader.hpp:111,220`, `tools/gguf_reader.py:27,47`), with
+no kernel and no quantizer in `src/`, `include/` or `sycl/`. The cheapest unsettled win in this space is Softmax
+Pool FP4, because Strata already pools one key per `idx_block` cells into an F32 buffer and scores blocks with a
+top-k, so FP4-compressing the pooled key is a change to the pooled representation rather than a new mechanism, and
+it is training-free to evaluate. It has never been run.
+
+**The triage.**
+
+We cannot keep every idea, so the triage is the deliverable. Three tracks, every row carrying a file:line anchor
+re-verified against the primary artifact.
+
+Track 1, adopt now, software fixes executable directly, 18 rows:
+
+| ID | Anchor | The concrete change |
+| --- | --- | --- |
+| T1-01 | `serve/server.py:6358` vs `:6372` | admit before prepare, take the queue slot before `svc.prepare()` |
+| T1-02 | `serve/images.py:369-376` | route image jobs through `_queue_admit` so the depth bound covers every endpoint |
+| T1-03 | `serve/server.py:5848-5852` | return 503 when the engine is not loaded |
+| T1-04 | `serve/server.py:7633-7645` | bounded SIGTERM drain |
+| T1-05 | `serve/server.py:280-296` | opt-in whole-request deadline, default off so the shipped path stays byte-identical |
+| T1-06 | `src/core/kv_file_store.cpp:134` | `O_DIRECT` plus `flock` on the KV file store |
+| T1-07 | `src/core/kv_tier_hooks.cpp:249,262-269` | scatter into the device slots and drop the `QsaState::host` mirror |
+| T1-08 | `src/core/kv_coordinator.cpp:607` | wire `submit_read` as the prefetch path; today only unit tests call it |
+| T1-09 | `include/strata/core/kv_coordinator.hpp:70-88` | extend `kv_tier_session_id` with model id and system-prompt hash and bump the store format |
+| T1-10 | `src/core/remote_experts.cpp:261`, `src/core/remote_expert_opt.cu:14` | make K a runtime parameter; both hardcode `10` while the served model routes top-8 |
+| T1-11 | `sycl/src/program/generate.cpp:1962,2357,3295,4915,9055` | adopt the CUDA peer predicate in the SYCL port |
+| T1-12 | `third_party/llama.cpp/conversion/__init__.py:243-244,344` | add `Qwen4MoeForConditionalGeneration` to the converter maps |
+| T1-13 | `src/program/generate.cpp:5360-5368` | make `--kv-grow` work under a layer split |
+| T1-14 | `src/program/generate.cpp:6199-6206` | give the KV pool a declared VRAM claim first, then size the expert cache from what remains |
+| T1-15 | `src/program/generate.cpp:6237-6254` | stop auto-shrinking an operator-set reserve toward the `300 MiB` floor |
+| T1-16 | `docs/q2_0-contract.md`, `docs/pack-format.md`, `docs/activation-contract.md` | write the three missing contracts and add a dangling-reference check to `scripts/check_docs.py` |
+| T1-17 | `src/program/generate.cpp:5779-5782` with `src/core/pinned.cu:410-476` | page-lock the expert arena in bounded slices; `VmPin` is `0 kB` today |
+| T1-18 | `docs/architecture.md:4899-4903`, `evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json` | make the single `--layer-split` engine the documented deployment default, `94.4` to `109.13 tok/s` |
+
+Track 2, conditional, each with the gate that promotes it, 9 rows:
+
+| ID | Idea | The gate that promotes it |
+| --- | --- | --- |
+| T2-01 | Optane-backed cold KV tier with exact LRU and selection prefetch | T1-06, T1-07, T1-08, a larger L1, then Optane media validation |
+| T2-02 | cross-process KV store sharing | T1-09 identity and T1-06 exclusive writers first |
+| T2-03 | `--kv-tier` with `--batch` and with a layer split | stage and slot coordinator keys, per-stage tier wiring, DMA placement on the CPU-root GPU, then the T1-13 `--kv-grow` unlock |
+| T2-04 | runtime-K generalization and peer-tier placement policy | T1-10 runtime K and T1-11 predicate parity first |
+| T2-05 | GPU-DMA expert residency out of the page-locked arena | T1-17 bounded-slice pinning first |
+| T2-06 | small-block 4 KiB KV, global exact LRU, prefill-tail warm-up | T2-01 media path first |
+| T2-07 | shared content-addressed prefix pool and multi-session checkpoint pool at C=24+ | T2-01 tier first |
+| T2-08 | preemption by pause and evict-to-Optane | serving preemption wiring first |
+| T2-09 | full quant-aware RCO W4A16 and W4A4 measurement | candidate generator and oracle builder, then a readiness recheck |
+
+Track 3, explicit no, to prevent scope bloat, 4 rows:
+
+| ID | Rejected option | The one-line reason |
+| --- | --- | --- |
+| T3-01 | the mFlashKV GPU-driven NVMe kernel, `mflashkv_target.ko` | requires sm_90+ or Ascend 950 while B550 cards are sm_86, RoCEv2, and non-Intel PCI vendor IDs, so Intel `0x8086` is excluded by hardware |
+| T3-02 | MLA, CSA2 and trained-KV representation co-design for the served model | model-weight gated; Qwen4-35B-A3B is GQA 16Q:2KV, not MLA |
+| T3-03 | per-expert mixed-bitwidth RCO in the serving path | saves 5.3% while losing 1.10% quality, and `ExpertLayout` stores one format and one blob size per layer |
+| T3-04 | routing bulk sequential KV preload through the Optane tier | root NAND measures `2,871 MiB/s` against Optane at `2,547 MiB/s` on bulk sequential 1 MiB QD16 |
+
+**The sequencing collision.** `--kv-grow` is refused when `multi_gpu` is set
+(`src/program/generate.cpp:5361-5365`) and `--kv-tier` is refused with a layer split (`:3132-3137`), so **the fastest
+measured deployment, one layer-split engine at `109.13 tok/s`, and the lever that frees the `5.625 GiB` KV pool
+cannot both be in effect** until T2-03 lands. That is the single most important sequencing fact in this pass, and it
+is why T1-13 and T2-03 have to be sequenced as one change rather than two.
+
+**Two corrections to the parent's anchors.** The CUDA peer predicate is `peer_device != primary_device`, not
+`peer_device >= 1` (`src/program/generate.cpp:3028` against the SYCL port), and the expert-slot figure is **3,011**,
+not roughly 3,005: `docs/architecture.md:5068` states it, measured `9,305` against a predicted `9,311`. The parent
+brief's figure looks like the same quantity rounded down.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "storage_measurements": [
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-p4800x-750g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+        "role": "live 2026-12-10 B550 Optane P4800X QD and block-size measurement, and the device whose QD1 4K p50 of 12.99 us is quoted above as the B550 side of the Tetra comparison"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-root-nvme-4tb",
+        "media_class": "flash-3d-nand",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 132k QD1/4/16, 1M seq QD16 on 84-percent-full ext4 /",
+        "role": "live 2026-12-10 B550 root NAND NVMe control against Optane P4800X, and the source of the 2,871 MiB/s bulk-sequential figure that keeps bulk traffic off the Optane tier"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "tetra-optane-900p-480g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_512b_qd1_qd16_qd48_and_optane_to_vram_p50",
+        "pattern": "io_uring with O_DIRECT under an exclusive Arbiter device:tetra-optane lease, raw and ext4 at 512 B and 4 KiB QD1, 4 KiB QD16 mixed 70/30, and Engram 4 KiB QD48, then the Optane to Blackwell VRAM leg with cudaHostAlloc plus cudaMemcpyAsync",
+        "role": "recorded 2026-12-08 Tetra Optane 900P measurement, 8.03 us QD1 4K p50 and 107,384 IOPS with a 111.71 us P50 Optane-to-VRAM leg, quoted above as the guest's Engram store and not re-probed because Tetra is guest-owned and the grant covers that drive only"
+      }
+    }
+  ]
+}
+```
+
+**Non-claims.** No Strata C++ code was changed or compiled, no service was touched, no quantization or model run was
+executed, and no model was downloaded. The B550 numbers are read-only `ssh b550-zt` probes from 2026-12-10 taken by
+the parent session; they were not re-probed from this documentation worker. The Tetra numbers are quoted from local
+records and were not re-probed, because the host is guest-owned and the operator grant covers that Optane drive
+only. Upstream revisions were read from the GitHub and HuggingFace APIs, and every upstream accuracy, latency,
+throughput and IOPS figure above is reported rather than measured. The `8.9512` replacement threshold is recomputed
+arithmetic on the recorded `9.0416` baseline and the stated 1% CV requirement, not a re-measurement. `just quality`
+was deliberately not run in this pass because it is slow; the parent runs it afterwards.
+
+The full ledger, the gate definitions, the co-design gaps, the upstream state, the triage rows and the non-claims
+are recorded in
+[B550 HIL, Optane and co-design evidence](../evidence/b550-hil-optane-codesign-2026-12-10.json).
