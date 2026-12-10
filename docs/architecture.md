@@ -4975,3 +4975,57 @@ victims from its own residency (`src/core/peer_experts.cpp:370`), and the HIP bu
 while CUDA uses `peer_device != primary_device`. Making residency the default path needs runtime-K generalization, a
 placement argument, a measured primary-to-peer rebalance, and a per-token reduce on the peer tier; even then the
 per-token reduce is 655,360 B per token, still 16x the split.
+
+## 2026-12-09 — Optuna sweep, NVLink, and the DRAM question: the sweep found noise, the cards do have NVLink, and DRAM is not the decode lever
+
+Three questions, three measured answers.
+
+**The Optuna sweep found noise, not a knob.** `tools/b550_optuna_sweep.py` swept nine knobs over 12 trials
+on GPU0 with lane B left serving: expert cache slots, VRAM reserve, spec window and threshold, suffix drafts,
+PLE io mode, prefill chunk, `pcie-frac`, and KV resident. Trial 0 reported 8.0504 ms/token against a
+production baseline of 8.857, a 9% apparent win, and the TPE sampler preferred it. Re-measuring that exact
+configuration with 5 reps after 2 warm-ups gave **8.912 ms/token, 111.8 engine tok/s**, which is the baseline
+within 0.6%, not a 9% gain. The per-trial values spread 8.05 to 9.63, about 20%, for configurations whose real
+differences are a few percent, so a single rep per trial cannot rank them. The conclusion is the same one the
+six-arm sweep reached: **the production configuration is already at the local optimum for this knob set**, and
+a sweep that can see a real difference needs repeated measurements per trial, which multiplies sweep time by
+the rep count. The driver persists every trial to SQLite and a JSONL log, so a later sweep with reps continues
+the same study rather than starting over.
+
+**The RTX 3090 Ti does have NVLink.** NVIDIA's 30-series spec table lists `NVIDIA NVLink (SLI-Ready) | Yes` for
+both the 3090 Ti and the 3090, and marks the same row `-` for the 3080 and 3080 Ti
+(https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/). Launch reviews put the
+third-generation link at 112.5 GB/s
+(https://www.tweaktown.com/reviews/10074/msi-geforce-rtx-3090-ti-suprim/index.html). The live driver agrees:
+`nvidia-smi nvlink -s` on these cards reports `all links are inactive`, while an Ada laptop GPU reports
+`Device does not have or support Nvlink`. So the user's plan is sound and my earlier assumption was wrong. What
+is missing is hardware, not capability: no NVLink bridge is installed, and the ASUS TUF card is 3.2 slots wide
+against the spacing of the two occupied x16 slots, so bridge fit has to be confirmed physically before buying.
+It also does not fix the other problem: `cudaMemcpyPeer` returning success while moving nothing is GeForce
+peer-access policy, not the chipset, which is why a patched driver is the only way to get direct PCIe P2P here,
+and even then the chipset slot caps it near 3 GB/s.
+
+**NVLink would invert the residency ranking.** The measured gap is 1.4 ms/token (8.99 against 7.62) and the
+arithmetic says why: residency moves 2.58 MiB per token and pays the staged link twice, 1.87 ms/token at
+2.9 GB/s, while the split pays 0.014 ms/token. At NVLink-class bandwidth the residency round trip falls to
+0.05-0.10 ms/token, which removes essentially the whole fabric term and puts residency at parity or better.
+The remaining costs NVLink does not remove are the 655,360 B per token peer reduce and per-layer
+synchronization, so the win is real but not unbounded.
+
+**DRAM is not a decode lever on this host.** The accounting reconciles exactly: MemTotal 96,404,180 kB is
+free pages 937,309 plus anon 10,996,778 plus file 9,574,568 plus reclaimable slab 1,833,682 plus unreclaimable
+240,324 plus 2,073,536 of page tables, kernel stacks and percpu. Of the 41.95 GiB of anonymous memory,
+**40.88 GiB is two duplicate 18.77 GiB expert arenas**, one per lane. The 45 GiB of MemAvailable is entirely
+reclaimable page cache, and the arenas are THP-backed anonymous memory rather than mlock'd (`VmPin` and
+`VmLck` are 0, system `Unevictable` is 8 MiB). VRAM is the real limit at 96% used on both cards. One correction
+to an earlier note: swap exists (`/swap.img`, 8 GiB, 44 KiB used), so this host is not swapless.
+
+What DRAM can and cannot do here, per knob: `--kv-tier`, `--kv-tier-l1` and `--kv-resident` are the only decode
+levers, and only indirectly, by freeing VRAM for expert-cache slots. `--ple-io ram` caps at the 0.08% that PLE
+reads already cost. `--shared-expert-arena FILE` is the one genuine DRAM win, letting both lanes share a single
+arena and freeing 18.77 GiB, but it buys DRAM, not VRAM, so it does nothing for decode. A warm page cache for
+shard1 matters for prefill and cold start, because a restart now pays a 22 GiB Optane read, and
+`--prompt-cache` with `--conversation-cache-mib` helps the same phase. Every one of those knobs is parsed once
+at startup and applied at init, so each needs that lane's engine restarted. The only no-restart actions are
+page-cache state and the per-admission memory guard, which re-reads MemAvailable on each admit and only bites
+once `--conversation-cache-mib` is above zero.
