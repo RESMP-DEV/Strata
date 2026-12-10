@@ -351,5 +351,26 @@
     "The lane measurements are the deploying session's and were not re-probed here.",
     "The upstream rows marked quoted were not reachable from this session.",
     "No claim is made about other engines or models."
-  ]
+  ],
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {
+        "name": "non-expert tensors (788 of the 911 in shard 1)",
+        "bytes": 2964966912
+      },
+      {
+        "name": "expert pool blk.0-40 after the 25 percent prune",
+        "bytes": 9468624896
+      }
+    ],
+    "streamed_terms": [
+      {
+        "name": "per_layer_token_embd.weight",
+        "bytes": 11520258048
+      }
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  }
 }
