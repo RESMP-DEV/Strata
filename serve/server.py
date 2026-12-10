@@ -264,6 +264,13 @@ try:
 except ValueError:
     ADMIT_SHORT_FIRST = 0
 ADMIT_MAX_WAIT_S = _timeout_env("STRATA_ADMIT_MAX_WAIT_S", 30.0) or 0.0
+# The single turn's queue bound.  Unbounded (0) was the old behaviour and stays the default, so the default runtime
+# path is unchanged; set STRATA_MAX_QUEUE_DEPTH to refuse the (bound + 1)th waiting request with 429 and Retry-After
+# instead of parking it.  Measured on B550 with Qwen4-35B-A3B: at C=24 the median wait is already 23 to 30 s and the
+# 20th percentile of served requests keeps full decode speed, so a bound near the number of requests that can be
+# served inside one interactive wait is the useful setting, and the exact number is a per-deployment choice.
+MAX_QUEUE_DEPTH = max(0, int(os.environ.get("STRATA_MAX_QUEUE_DEPTH") or 0))
+QUEUE_RETRY_AFTER_S = _timeout_env("STRATA_QUEUE_RETRY_AFTER_S", 1.0) or 1.0
 # #1608: the bounds that keep a stalled client, a wedged engine or a dead request thread from pinning a thread or a
 # console for good.  Each one is an environment variable with a generous default, so a healthy request, a healthy
 # stream and a healthy build never reach them.
@@ -387,6 +394,13 @@ class ModelBusy(RuntimeError):
 class EngineBusy(RuntimeError):
     """#1608: the engine's control lines did not free up in time: the request that waited for them ends with a loud
     error instead of waiting for good.  The engine itself may be fine - it is the turn that did not come."""
+
+
+class QueueFull(RuntimeError):
+    """The single turn's queue is at its bound, so the request is refused at once rather than parked for minutes.
+    `retry_after` carries the seconds for the Retry-After header.  Unbounded queueing was the old behaviour: at
+    concurrency 24 to 96 every request waited and the median wait reached 103 s, so a caller stacking requests got
+    no signal that the server was already saturated."""
 
 
 class EngineSilent(EngineDied):
@@ -3445,6 +3459,23 @@ class Service:
     def loaded(self) -> bool:
         return not hasattr(self.engine, "alive") or self.engine.alive()
 
+    def _queue_admit(self) -> None:
+        """Count a request into the single turn's queue, or refuse it while the queue is at its bound.
+
+        The bound is STRATA_MAX_QUEUE_DEPTH (0 = unbounded, the old behaviour).  Without a bound a caller that
+        stacks requests gets no signal: at C=24 to 96 on B550 every request was accepted and the median one waited
+        23 to 103 s.  With a bound the excess is refused at once with 429 and Retry-After, so the caller can queue
+        on its own side where it can see the depth."""
+        with self.status_lock:
+            depth = self.status.get("queued", 0)
+            if MAX_QUEUE_DEPTH and depth >= MAX_QUEUE_DEPTH:
+                why = QueueFull(
+                    f"the engine's queue is full ({depth} waiting, the bound is {MAX_QUEUE_DEPTH}); "
+                    f"retry in {QUEUE_RETRY_AFTER_S:g} s")
+                why.retry_after = QUEUE_RETRY_AFTER_S
+                raise why
+            self.status["queued"] = depth + 1
+
     def slot_action(self, slot: str, action: str, filename) -> tuple[int, dict]:
         """llama-server's POST /slots/{id}?action=save|restore {"filename": ...}: the conversation the engine holds,
         to or from a file in slot_save_path.  -> (HTTP status, body)."""
@@ -3471,8 +3502,7 @@ class Service:
             except OSError:
                 return error(404, f"no saved session named {filename}")
         self.last_request_at = time.time()                  # the idle unload counts this as activity
-        with self.status_lock:
-            self.status["queued"] += 1
+        self._queue_admit()
         waiting = True
         try:
             with self.fifo:
@@ -3780,8 +3810,7 @@ class Service:
             return
         trace = getattr(self.request_trace, "record", None)
         waiting = time.perf_counter()
-        with self.status_lock:                          # #1603: waiting for the fifo to start the engine is queued, not nothing
-            self.status["queued"] += 1
+        self._queue_admit()
         counted = True
         try:
             with self.fifo:
@@ -4512,8 +4541,7 @@ class Service:
         par = bool(getattr(self.engine, "batch", 0))
         st = {} if par else self.status
         rate = collections.deque(maxlen=32) if par else self.rate
-        with self.status_lock:
-            self.status["queued"] += 1
+        self._queue_admit()
         try:
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
@@ -5921,6 +5949,9 @@ def make_handler(svc: Service):
                     except EngineDied as e:                  # EngineSilent included: the engine was ended
                         code, body = 500, {"error": {"code": 500, "message": str(e) + "; the next request starts "
                                                      "the engine again", "type": "server_error"}}
+                    except QueueFull as e:
+                        code, body = 429, {"error": {"code": 429, "type": "queue_full", "message": str(e),
+                                                     "retry_after_s": getattr(e, "retry_after", None)}}
                     self._json(code, body)
                 elif path == "/v1/chat/completions":
                     self._openai(req)
@@ -5944,6 +5975,10 @@ def make_handler(svc: Service):
                     self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
             except ModelBusy as e:
                 self._json(409, {"error": {"type": "model_busy", "message": str(e)}})
+            except QueueFull as e:                        # the queue is at its bound: refuse now, not in a minute
+                ra = getattr(e, "retry_after", None)
+                self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                           headers={"Retry-After": str(int(ra))} if ra else None)
             except StructuredOutputError as e:
                 self._json(502, {"error": {"type": "structured_output_failed", "code": "structured_output_failed",
                                           "message": str(e)}})
@@ -6315,6 +6350,10 @@ def make_handler(svc: Service):
                 return self._json(e.status, e.body())
             except ModelBusy as e:
                 return self._json(409, responses_error_body(str(e), "server_error", code="model_busy"))
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, responses_error_body(str(e), "server_error", code="queue_full"),
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
             except (GpuBusy, EngineStarting, EngineStuck, EngineDied) as e:
                 return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
 
