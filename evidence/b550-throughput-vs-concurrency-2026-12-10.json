@@ -1,0 +1,139 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Measure throughput versus concurrency for Strata Qwen4-35B-A3B with clocks pinned, comparing baseline against KV residency",
+  "recorded_at": "2026-12-10T05:40:00Z",
+  "scope": "Closed-loop load with reps scaled to max(4, 2*C) so inflight_max equals the requested concurrency; clocks pinned at 1905 MHz SM and 10251 MHz memory on both cards for the run and released afterwards.",
+  "source_revision": "6f45a17c6d60900f2a35914d22e3757c4ea40e14",
+  "rig": {
+    "gpu_clock_mhz": 1905,
+    "mem_clock_mhz": 10251,
+    "temperature_c_under_load": "45 to 59",
+    "throttling": "none observed",
+    "inflight_verified": "inflight_max equals concurrency for every cell",
+    "clock_state_after": "locks released with -rgc and -rmc, card back to boost (2100 MHz max)"
+  },
+  "short_prompts": [
+    {
+      "arm": "baseline",
+      "c": 1,
+      "ttft_p50_ms": 1078,
+      "ttft_p95_ms": 1141,
+      "itl_p95_ms": 17.7,
+      "output_tok_s": 74.7,
+      "goodput": 1.0
+    },
+    {
+      "arm": "baseline",
+      "c": 2,
+      "ttft_p50_ms": 4346,
+      "ttft_p95_ms": 4398,
+      "itl_p95_ms": 14.1,
+      "output_tok_s": 76.2,
+      "goodput": 0.25
+    },
+    {
+      "arm": "baseline",
+      "c": 4,
+      "ttft_p50_ms": 10908,
+      "ttft_p95_ms": 10976,
+      "itl_p95_ms": 17.2,
+      "output_tok_s": 77.2,
+      "goodput": 0.12
+    },
+    {
+      "arm": "baseline",
+      "c": 8,
+      "ttft_p50_ms": 23008,
+      "ttft_p95_ms": 24484,
+      "itl_p95_ms": 10.4,
+      "output_tok_s": 75.2,
+      "goodput": 0.06
+    },
+    {
+      "arm": "kv_grow",
+      "c": 1,
+      "ttft_p50_ms": 774,
+      "ttft_p95_ms": 782,
+      "itl_p95_ms": 16.8,
+      "output_tok_s": 85.2,
+      "goodput": 1.0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 2,
+      "ttft_p50_ms": 3728,
+      "ttft_p95_ms": 3746,
+      "itl_p95_ms": 10.1,
+      "output_tok_s": 86.3,
+      "goodput": 0.25
+    },
+    {
+      "arm": "kv_grow",
+      "c": 4,
+      "ttft_p50_ms": 9922,
+      "ttft_p95_ms": 9964,
+      "itl_p95_ms": 9.4,
+      "output_tok_s": 83.5,
+      "goodput": 0.12
+    },
+    {
+      "arm": "kv_grow",
+      "c": 8,
+      "ttft_p50_ms": 21336,
+      "ttft_p95_ms": 21696,
+      "itl_p95_ms": 16.8,
+      "output_tok_s": 86.2,
+      "goodput": 0.06
+    }
+  ],
+  "long_prompts": [
+    {
+      "arm": "baseline",
+      "c": 1,
+      "ttft_p50_ms": 9038,
+      "output_tok_s": 22.4
+    },
+    {
+      "arm": "baseline",
+      "c": 2,
+      "ttft_p50_ms": 20503,
+      "output_tok_s": 22.3
+    },
+    {
+      "arm": "baseline",
+      "c": 4,
+      "ttft_p50_ms": 43340,
+      "output_tok_s": 22.3
+    },
+    {
+      "arm": "kv_grow",
+      "c": 1,
+      "ttft_p50_ms": 4999,
+      "output_tok_s": 34.7
+    },
+    {
+      "arm": "kv_grow",
+      "c": 2,
+      "ttft_p50_ms": 12334,
+      "output_tok_s": 34.9
+    },
+    {
+      "arm": "kv_grow",
+      "c": 4,
+      "ttft_p50_ms": 26966,
+      "output_tok_s": 34.7
+    }
+  ],
+  "findings": {
+    "concurrency_buys_no_throughput": "output tok/s is flat across C for both arms and both prompt lengths: baseline 74.7 to 77.2 short and 22.3 to 22.4 long from C=1 to C=8; kv_grow 83.5 to 86.3 short and 34.7 to 34.9 long",
+    "ttft_scales_linearly_with_concurrency": "baseline short prompts 1078 to 4346 to 10908 to 23008 ms at C=1,2,4,8, about 21x at C=8, while aggregate rate does not move, which is serialization",
+    "kv_residency_raises_the_flat_line": "short prompts 74.7 to 85.2 tok/s (+14 percent), long prompts 22.4 to 34.7 tok/s (+55 percent), with TTFT lower at every concurrency: 1078 to 774 ms at C=1 short, 9038 to 4999 ms at C=1 long, 43340 to 26966 ms at C=4 long",
+    "goodput_is_an_slo_on_concurrency": "goodput falls 1.00, 0.25, 0.12, 0.06 as C rises because TTFT grows linearly while the SLO is fixed at 2000 ms, so the maximum concurrency meeting a 2 s TTFT is C=1 for short prompts and C=0 for long ones in either arm"
+  },
+  "non_claims": [
+    "Throughput is flat because the engine does not batch; a configuration that batched would convert concurrency into throughput, and this run did not test --batch.",
+    "Three to sixteen requests per cell depending on concurrency, enough to establish the flat line and not enough to resolve a few percent difference.",
+    "The clock pin was a stabilization for measurement and was released afterwards, so production runs boost to 2100 MHz.",
+    "Goodput uses a 2000 ms TTFT and 50 ms p99 ITL SLO, which is unachievable for long prompts at any concurrency."
+  ]
+}

@@ -5194,3 +5194,56 @@ also said. The honest long-prompt comparison is the TTFT and throughput columns 
 standardized post-restart warmup suite, prompt-cache state is controlled only by per-request nonces, and repeated
 steady-state runs have not been shown to hold under 1% coefficient of variation. Those are prerequisites for any
 further sweep, and until they are met a 2% difference is not interpretable.
+
+## 2026-12-10 — Throughput versus concurrency, with clocks pinned: the work rate is flat, so the only lever is the single-stream rate
+
+The objective here is throughput, and concurrency is how throughput is bought: if a server converts concurrency into
+work, aggregate tokens per second rises with the number of requests in flight. This run measured that conversion
+directly, with GPU clocks pinned at 1905 MHz SM and 10251 MHz memory on both cards (45 to 59 C under load, no
+throttling), `inflight_max` verified equal to the requested concurrency, and `reps` scaled to `max(4, 2*C)` so every
+worker completed at least two real rounds.
+
+**Short prompts, 511 tokens:**
+
+| Arm | C | TTFT p50 ms | TTFT p95 ms | ITL p95 ms | output tok/s | goodput |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 1 | 1,078 | 1,141 | 17.7 | 74.7 | 1.00 |
+| baseline | 2 | 4,346 | 4,398 | 14.1 | 76.2 | 0.25 |
+| baseline | 4 | 10,908 | 10,976 | 17.2 | 77.2 | 0.12 |
+| baseline | 8 | 23,008 | 24,484 | 10.4 | 75.2 | 0.06 |
+| `--kv-grow` | 1 | 774 | 782 | 16.8 | 85.2 | 1.00 |
+| `--kv-grow` | 2 | 3,728 | 3,746 | 10.1 | 86.3 | 0.25 |
+| `--kv-grow` | 4 | 9,922 | 9,964 | 9.4 | 83.5 | 0.12 |
+| `--kv-grow` | 8 | 21,336 | 21,696 | 16.8 | 86.2 | 0.06 |
+
+**Long prompts, 14,480 tokens:**
+
+| Arm | C | TTFT p50 ms | TTFT p95 ms | output tok/s |
+| --- | --- | --- | --- | --- |
+| baseline | 1 | 9,038 | 9,038 | 22.4 |
+| baseline | 2 | 20,503 | 20,532 | 22.3 |
+| baseline | 4 | 43,340 | 43,441 | 22.3 |
+| `--kv-grow` | 1 | 4,999 | 5,000 | 34.7 |
+| `--kv-grow` | 2 | 12,334 | 12,338 | 34.9 |
+| `--kv-grow` | 4 | 26,966 | 27,205 | 34.7 |
+
+**The conversion is zero.** Output tok/s is flat across concurrency for both arms and both prompt lengths: baseline
+holds 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 on long ones from C=1 to C=8, and `--kv-grow` holds 83.5 to
+86.3 and 34.7 to 34.9. Adding requests in flight does not add work; TTFT grows roughly linearly with C (1,078 to 4,346
+to 10,908 to 23,008 ms for baseline short prompts, about 21x at C=8) while the aggregate rate does not move. That is
+serialization, and it is the single most important fact about this engine's serving behaviour: concurrency buys no
+throughput, so throughput can only be raised by making the single-stream path faster.
+
+**KV residency raises the flat line.** `--kv-grow` lifts short-prompt throughput from 74.7 to 85.2 tok/s (+14%) and
+long-prompt throughput from 22.4 to 34.7 tok/s (+55%), and lowers TTFT at every concurrency: 1,078 to 774 ms at C=1
+short, 9,038 to 4,999 ms at C=1 long, 43,340 to 26,966 ms at C=4 long. Because TTFT scales with C, that reduction
+compounds: at C=4 long prompts the baseline needs 43.3 s where `--kv-grow` needs 27.0 s.
+
+**Why goodput collapses.** Goodput falls 1.00, 0.25, 0.12, 0.06 as C rises because the SLO fixes TTFT at 2,000 ms
+while TTFT grows linearly with concurrency. On this engine an SLO on TTFT is really an SLO on concurrency, and the
+maximum concurrency that meets a 2 s TTFT is C=1 for short prompts and C=0 for long ones at any arm.
+
+**What this says about the sweep.** The knobs that matter are the ones that change the single-stream rate, and the
+concurrency axis is not a dimension to optimize: it is the load you measure the single-stream rate under. That is why
+the earlier nine-knob sweep could not find anything; it was searching a space whose only live axis is the single-stream
+rate, and it was measuring it with one request at C=1 in a way that hid the prefill and queue effects that dominate.
