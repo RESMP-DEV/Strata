@@ -4777,9 +4777,10 @@ Flash-Next checkpoint that a naive `qwen4` grep credits. Strata already implemen
 256x8 routing (`src/core/layer.cpp:419`, `src/core/mtp.cpp:1110`), the GDN plus QSA hybrid at 3:1 with
 `full_attention_interval` 4 (`include/strata/core/geometry.hpp:79`), hyper-connections, PLE n-gram with
 seven table formats, and the expert residency tiers. What it lacks, ranked by user-visible impact on
-one GPU plus system RAM: FP8 KV cache (`include/strata/kernels/kv_stream.hpp:48` offers only F16,
-Int8, Q4, and Hybrid), an expert disk-offload tier below the host-resident one, an MTP drafter derived
+one GPU plus system RAM: an expert disk-offload tier below the host-resident one, an MTP drafter derived
 for the 256x8 geometry rather than Flash-Next's 512x10, a native multimodal ViT, and FP8 trunk weights.
+FP8 KV cache is not in that list: `kKvFp8` is 4 and the software-emulated FP8 E4M3fn path exists
+(`include/strata/kernels/kv_stream.hpp:48-51`).
 llama.cpp merged the model (PR 33626) with GDN, QSA, PLE, and MTP complete and a three-tier MoE cache;
 SGLang has Paged Experts and merged the `qwen4_moe` mapping; vLLM merged the architecture but has no
 expert paging; MLX-LM is a draft PR; KTransformers has no Qwen4 architecture at all.
@@ -5665,10 +5666,11 @@ DwarfStar figures are published numbers, not measurements by this project.
 
 **MLA is not a cue for Qwen4-35B-A3B.** The model Strata serves on the B550 lanes is Qwen4-35B-A3B, and its
 attention is grouped-query attention: the model's own config gives 16 query heads over 2 KV heads
-(`/tmp/qwen4_35b_config.json`, `text_config.num_attention_heads` 16 and `num_key_value_heads` 2), the local geometry
-contract uses the same shape (`tools/qwen4exp_moe_probe.py:46-47`), and the 36 linear-attention plus 12
+(`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`, `text_config.num_attention_heads` 16 and `num_key_value_heads` 2), the local geometry
+contract uses the same shape (`tools/qwen4exp_moe_probe.py:46-47`), and the 30 linear-attention plus 10
 full-attention layer mix is a hybrid of linear attention and QSA-style full attention
-(`scripts/check_compression.py:132`). The MLA-shaped config is DeepSeek-V4.1's, with one KV head and low-rank
+(`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`; the 36/12 mix at `scripts/check_compression.py:132`
+belongs to the 48-layer artifact). The MLA-shaped config is DeepSeek-V4.1's, with one KV head and low-rank
 query and output projections (`include/strata/deepseek/geometry.hpp:56-61`). So the MLA cue is recorded as a cue
 for the DeepSeek model architecture, and it is not a cue for the served model.
 
@@ -5695,3 +5697,164 @@ model was run and no DeepSeek artifact was built. The six workstreams are a plan
 the statuses describe the shipped source at `b3bd38d52`. The lane measurements in this entry are the deploying
 session's and were not re-probed here, because outbound SSH is blocked in this session. The upstream rows marked
 quoted were not reachable from this session. No claim is made about other engines or models.
+
+## 2026-12-10 — The Chinese serving cue map, the mFlashKV idea extraction, the queue taxonomy, the CSA2 and MLA backstop, and two corrections
+
+This entry records five things that were answered or read in one session and that change what this project should
+do next. The first is the queue taxonomy: what the DeepSeek serving queues actually are, and which of the queue
+mechanisms found in the Chinese serving engines survive a single-host, single-engine port. The second is mFlashKV,
+the MiniMax paper and the repository beside it, and a ranked extraction of its ideas. The third is the CSA2 and MLA
+hard backstop, with the gate each one needs. The fourth is the correction to how Qwen4-35B-A3B's attention is
+described. The fifth is two corrections to earlier text, one in this file and one in `docs/KV_DISAGGREGATION.md`.
+
+This entry changes documentation and evidence only. No code, no configuration and no service were touched.
+
+### The queue taxonomy: the DeepSeek queues are not a queue template
+
+The question answered here was whether the DeepSeek serving queues are a user-facing queue template that a
+single-host server copies to get its request queue right. They are not. They are cluster-scale placement and
+dispatch mechanisms: they decide where a request's prefill and decode run, how experts are placed across devices,
+and how tokens are routed between machines. A template is not what they are.
+
+At Strata's scale they collapse to one FIFO with a bound plus optional batch slots, which is the shape the server
+already has: `STRATA_MAX_QUEUE_DEPTH` bounds the queue (`serve/server.py:272`), `PARALLEL_MAX = 8` caps the
+engine's batch window (`serve/server.py:2794`), and the ordering is first-in first-out. The cluster-scale
+mechanisms have no single-host form to collapse into, because each of them needs more than one machine to divide
+the work across.
+
+Strata's own measurements point the same way from the other side. Output tok/s is flat across C for both arms and
+both prompt lengths, baseline 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 tok/s on long prompts from C=1
+to C=8 (`evidence/b550-throughput-vs-concurrency-2026-12-10.json`), and the C=24, C=48 and C=96 run accepted the
+requests and fell in throughput (`evidence/b550-high-concurrency-2026-12-10.json`). On one host with one engine the
+scheduling lever is the single-stream rate, not a parallel attention layout.
+
+So the useful question is not "which queue template" but "which mechanisms survive the port". The portable ones
+are below, each with the source it was read from and what it would mean for Strata. The sources are upstream
+projects whose documentation and source were not reachable from this session, so the rows are quoted rather than
+read here, and none of them was built, started or benchmarked.
+
+| Idea | Source | What it would mean for Strata |
+| --- | --- | --- |
+| Mechanism and policy are separate decisions | AIBrix | The engine exposes a mechanism and a separate policy chooses when to use it. Strata's batch window and queue bound become policy knobs rather than hardcoded behaviour. Workstream 6 |
+| Prefill admission is separate from ordering | SGLang | Admission asks which requests may start; ordering asks which runs next. That is the split between workstream 2's admission and workstream 6's ordering, and it is why the two workstreams carry separate acceptance |
+| Aging keeps a request from being starved | SGLang HRRN | The aging rule that workstream 6 names as a gap has a named upstream counterpart. Workstream 6 |
+| Prefix-aware admission over complete blocks | SGLang LPM with the MindIE block rule | Admission accounts for the shared prefix and admits a block only when it is complete, which is the shape a Strata shared prefix cache needs. Workstream 3 |
+| Delay instead of refusal | SGLang PrefillDelayer | A request that cannot start immediately waits instead of being refused, which is the difference workstream 2's deadline and the current depth bound draw. Workstream 2 |
+| Reorder inside prefill instead of dropping | LMDeploy | The prefill path reorders rather than discards, so a full queue costs latency instead of a refusal. Workstream 2 |
+| Periodic expert rebalancing | DeepSeek | Expert placement is rebalanced on a period rather than per request, which bounds the control-plane cost of workstream 5's placement policy. Workstream 5 |
+| Locality-aware activation | ServerlessLLM | Activation follows data locality, which on a single host reduces to activating the lane that already holds the bytes. Workstreams 3 and 5 |
+| CPU and device work overlap | xLLM | The host-side work for a step overlaps the device step, which is the shape the PLE and expert streaming paths already have to respect. Workstream 5 |
+| An owner-agnostic Mooncake KV ABI | Mooncake, against Strata's existing boundary | The KV store interface does not care who owns the bytes. Strata already has this shape as the `KvBlockStore` ABI in `docs/KV_DISAGGREGATION.md` and in the Mooncake boundary entry above. Workstream 3 |
+
+The queue ideas that are not portable are the cluster-scale ones: continuous batching beyond the measured result,
+DeepSeek expert parallelism and data-parallel attention, AIBrix distributed KV, MindIE SplitFuse and data
+parallelism, and ByteDance live migration. Each needs a second machine or a second engine to mean anything, and the
+measured flat throughput curve says the payoff is not on this host.
+
+Two absences are worth recording. Qwen, GLM, Kimi and MiniMax publish no proprietary scheduler in the sources
+opened, so there is no fourth-party scheduling design to copy from them. SGLang and MindIE are not checked out
+here, so their rows are read from their upstream documentation and not from their source.
+
+### mFlashKV: what the paper is, and what to take from it
+
+**Identity.** mFlashKV is MiniMax's paper arXiv 2612.09588, dated 2026-12-06. It is a 3T-parameter MiniMax-M4
+co-design between HBM and SSD. The GitHub repository beside it is only the I/O link: CUDA on SM90+ with DOCA
+GPUNetIO, and Ascend 950 with AIV. It is not the serving system, and the serving system is not in the repository.
+That distinction governs everything below. The mechanisms can be read and the ideas can be extracted, but nothing in
+that repository is a scheduler or a policy to port.
+
+**Mechanisms.** The paper describes a trained two-layer lookahead that predicts the blocks a request will need, a
+Softmax Pool that compresses the index to FP4, a 16-token block that equals one 4 KiB page, a global exact-LRU
+pool, prefill-tail warming, and GPU-driven RDMA NVMe.
+
+**Measured benefit.** The paper reports 1.5 to 1.8x Janus throughput and 48 to 52 percent lower time per output
+token. Those are MiniMax-M4 single-model figures from an unrefereed paper that is three days old. They are recorded
+as reported numbers and are not a target for this project.
+
+**Ranked idea extraction.**
+
+| Rank | Idea | Cost | Why, and what it would take |
+| --- | --- | --- | --- |
+| 1 | Softmax Pool for the QSA indexer | Low | Strata already pools one key per `idx_block` cells into an F32 buffer and scores blocks with a top-k, so an FP4-compressed pooled key is a change to the pooled representation and not a new mechanism. It is training-free to evaluate: pool, compress to FP4, score, and report the selection-flip rate against the F32 baseline. Workstream 3 |
+| 2 | Global exact-LRU pool across layers and requests | Medium | One LRU over KV groups rather than one per layer. This is the policy `docs/KV_DISAGGREGATION.md` Gap 2 already describes; the paper's contribution is that the pool is global. Workstream 3 |
+| 3 | Warm decode cache from the prefill tail selections | Medium | The selections the prefill already made become the decode cache's warm entries, so the first decode steps do not re-rank what the prefill just ranked. Workstream 3 |
+| 4 | Page-aligned KV blocks | Low to medium | A 16-token block that equals one 4 KiB page. Strata's page is already one indexer block of 4 cells (`include/strata/kernels/qsa.hpp:117-119`), so this is a page-size alignment question against the storage page, not a new mechanism. Workstream 3 |
+| 5 | Janus-style selection prefetch | Medium, bounded | Prefetch what the selection step names, bounded by a stated depth and a byte budget, because the read-ahead gap in `docs/KV_DISAGGREGATION.md` already names N and the byte budget as the two knobs to measure rather than guess. Workstream 3 |
+| 6 | KV representation co-design | High, model-gated | The paper's largest gains come from a KV representation the model was trained for. A model-gated item, not a serving change, and it belongs with the backstop below |
+| 7 | The GPU-driven NVMe library: do not port | Not applicable | It requires SM90+ or Ascend 950. The B550's 3090 Ti is SM86, so the library does not run on the host that would have to carry it |
+
+### The CSA2 and MLA hard backstop
+
+These two are decision records. They are not implementation claims, they are not current work, and neither can be
+tested on the model this project serves today.
+
+**CSA2, cross-layer KV and index reuse.** The figure is 890 B/token of global KV, about one quarter of V4-Flash and
+about one eighth of the persistent form. It requires a model trained for it: the reuse is a property of the
+trained weights and not of the serving code. The gate is a second model family, or a Qwen4 fine-tune carrying CSA2
+weights. Until one of those exists, the CSA2 item in workstream 3's gap list stays a recorded decision.
+
+**MLA, low-rank latent KV.** The figures are 93.3 percent KV reduction and 5.76x throughput, both from
+DeepSeek-V2. Qwen4-35B-A3B is not an MLA model: it is grouped-query attention with 16 query heads over 2 KV heads,
+read from the model's own config (`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`, `text_config.num_attention_heads` 16 and
+`num_key_value_heads` 2). The gate is a model trained with MLA.
+
+The MLA row also fixes the reading of the preceding entry. There, MLA was recorded as a cue for the DeepSeek
+architecture and not a cue for the served model. That reading holds. What this entry adds is that both CSA2 and MLA
+are hard backstops with explicit gates, so they are tracked as decisions with a gate rather than as open items in a
+workstream.
+
+### The Qwen4-35B-A3B attention correction
+
+Qwen4-35B-A3B is already block-sparse with a learned pooled-key indexer. It is not full attention, and the
+mFlashKV systems ideas therefore apply to it rather than being blocked by it.
+
+The primary source is the model's own config, read locally at `/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`: 16 query heads over 2 KV
+heads, `head_dim` 256, `partial_rotary_factor` 0.25 which gives 64 rotated dimensions, an indexer with 4 query heads
+and 1 shared key head, `indexer_head_dim` 128, `indexer_budget` 2048 tokens with `indexer_compress_ratio` 4 which
+gives 512 blocks, `full_attention_interval` 4, and 40 layers of which 30 are `linear_attention` and 10 are
+`full_attention`.
+
+The Strata side is shipped, not proposed. `include/strata/kernels/qsa.hpp:94-95` records the indexer geometry
+`idx_n_head 4, idx_dim 128, idx_block 4, idx_top_k 2048`, and `include/strata/kernels/qsa.hpp:111-119` sets the
+Qwen4-35B shapes (16 query heads over 2 KV heads, head dim 256, 64 rotated dims, 4 indexer query heads, 128 index
+dim, block 4, top-k 2048) with the page equal to one indexer block. `include/strata/core/geometry.hpp:45` carries
+`idx_block = 4` and `include/strata/core/geometry.hpp:80` carries `n_layers = 40` for this geometry.
+`include/strata/kernels/native_qsa_indexer.hpp:12-18` pins the F16 raw-key cache, the F32 pooling, one pooled key
+per four cells and the spare slot. `include/strata/kernels/qsa_select.hpp:8-12` names the two kernels:
+`qsa_block_scores`, one warp per query and block with FP32 scores, a relu per indexer head and a sum, and
+`qsa_block_topk`, a four-pass radix select over the query's blocks.
+
+So the block-sparse pooled-key indexer exists, Softmax Pool has a place to land, and the prefill-tail and prefetch
+ideas have a selection step to hook into. The preceding entry now carries the served model's 30 linear plus 10 full
+attention; the 36/12 mix at `scripts/check_compression.py:122-132` belongs to the 48-layer artifact and is kept
+only as a distinction.
+
+### The two corrections
+
+**Correction 1, `docs/KV_DISAGGREGATION.md`.** The text said the group LRU policy "is the same shape as the
+MFlashKV planner, applied to Strata's existing group rather than a new subsystem". It is withdrawn. The MFlashKV
+repository ships wave-split block I/O over bounded-depth queue pairs and no planner, so there is no planner shape to
+copy. The exact-LRU group policy is Strata's own design, informed by the paper's concept and not by that
+repository's code, and the file now says so.
+
+**Correction 2, this file, in the Qwen4-35B-A3B "what it lacks" list.** The text said "FP8 KV cache
+(`include/strata/kernels/kv_stream.hpp:48` offers only F16, Int8, Q4, and Hybrid)". It is withdrawn. `kKvFp8` is 4
+and the software-emulated FP8 E4M3fn path exists at `include/strata/kernels/kv_stream.hpp:48-51`, so FP8 KV comes
+off the what-it-lacks list. The rest of the list is unchanged and stays: an expert disk-offload tier below the
+host-resident one, an MTP drafter derived for the 256x8 geometry rather than Flash-Next's 512x10, a native
+multimodal ViT, and FP8 trunk weights.
+
+The commands behind this entry, their exit codes and the non-claims are in
+[serving-cues evidence](../evidence/serving-cues-mflashkv-queue-csa2-2026-12-10.json).
+
+Non-claims. No Strata code was changed, and this entry changes documentation and evidence only. No mFlashKV code
+was run and no mFlashKV artifact was built. The local MFlashKV checkout and its bundled paper were read by the
+parent, but the upstream network was not reachable from the documentation session (`urllib` to `arxiv.org` and to
+`export.arxiv.org` both failed to resolve), so the arXiv metadata was not re-fetched and the figures are quoted
+from the local paper and the brief. Those figures are MiniMax-M4 single-model results, they are unrefereed, and the paper is three days
+old. The queue figures are quoted, not measured: the DeepSeek serving queues, the ten portable queue ideas and the
+five not-portable ones were read from upstream documentation that this session could not reach, and no Chinese
+serving engine was built, started or benchmarked. Qwen, GLM, Kimi and MiniMax publish no proprietary scheduler in
+the sources opened, and SGLang and MindIE are not checked out here. CSA2 and MLA are hard backstops with gates, not
+implemented features and not current work. The Qwen4-35B-A3B correction rests on the model's own config and on
+Strata's shipped code, both read locally in this session.
