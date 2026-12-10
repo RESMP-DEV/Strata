@@ -290,6 +290,11 @@ WRITE_IDLE_S = _timeout_env("STRATA_WRITE_IDLE_S", 120.0)
 # entry through generation via the request's existing cancel event.  Off by default so healthy streams are untouched.
 REQUEST_DEADLINE_S = _timeout_env("STRATA_REQUEST_DEADLINE_S", 0.0)
 
+# Bounded drain on SIGTERM (opt-in; 0 = off, the default).  When > 0, SIGTERM stops admitting new requests
+# (answering 503 like an engine that is starting or stopping) and waits up to STRATA_DRAIN_S seconds for
+# in-flight requests to finish before closing.
+DRAIN_S = _timeout_env("STRATA_DRAIN_S", 0.0)
+
 # The read side of the same bound: a client that opens a connection and then says nothing holds a request thread
 # for good.  The socket's read timeout ends it: the handler sees the timeout, closes the connection and the thread
 # is free.  STRATA_HTTP_TIMEOUT_S overrides it (0 = off, the old behaviour).  The default is 30 s: a real client
@@ -3462,6 +3467,9 @@ class Service:
         self.last_request_at = None                      # when a request last started or finished
         self.started_at = time.time()
         self.status_lock = threading.Lock()
+        self.in_flight = 0
+        self.draining = False
+        self._drain_cond = threading.Condition(self.status_lock)
         self._last_refusal_log = 0.0                   # when the queue-full line was last printed (one per burst)
         self.mcp = None                                  # serve/mcp.py's McpHub when MCP servers are configured
         # sharing the GPU with other programs (all off by default): unload the engine after this many idle seconds,
@@ -3502,6 +3510,38 @@ class Service:
     def loaded(self) -> bool:
         return not hasattr(self.engine, "alive") or self.engine.alive()
 
+    def _begin_inflight(self) -> None:
+        """Count an admitted inference request, or refuse it when draining on SIGTERM."""
+        with self.status_lock:
+            if self.draining:
+                raise EngineStarting("the server is stopping; try again shortly")
+            self.in_flight += 1
+
+    def _end_inflight(self) -> None:
+        """Release one in-flight inference request and wake a waiting drain when none remain."""
+        with self._drain_cond:
+            if self.in_flight > 0:
+                self.in_flight -= 1
+            if self.in_flight == 0:
+                self._drain_cond.notify_all()
+
+    def begin_drain(self) -> None:
+        """Stop admitting new requests while draining in-flight ones."""
+        with self._drain_cond:
+            self.draining = True
+            self._drain_cond.notify_all()
+
+    def wait_drain(self, timeout_s: float) -> bool:
+        """Wait up to `timeout_s` seconds for in-flight requests to finish."""
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        with self._drain_cond:
+            while self.in_flight > 0:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return False
+                self._drain_cond.wait(timeout=min(1.0, rem))
+            return True
+
     def _queue_admit(self) -> None:
         """Count a request into the single turn's queue, or refuse it while the queue is at its bound.
 
@@ -3510,6 +3550,8 @@ class Service:
         23 to 103 s.  With a bound the excess is refused at once with 429 and Retry-After, so the caller can queue
         on its own side where it can see the depth.  A refusal is counted (totals.refused) and said once per burst."""
         with self.status_lock:
+            if self.draining:
+                raise EngineStarting("the server is stopping; try again shortly")
             depth = self.status.get("queued", 0)
             if MAX_QUEUE_DEPTH and depth >= MAX_QUEUE_DEPTH:
                 self.totals["refused"] = self.totals.get("refused", 0) + 1
@@ -6020,7 +6062,7 @@ def make_handler(svc: Service):
                 try:
                     svc.load()
                     self._json(200, {"status": "loaded"})
-                except GpuBusy as e:
+                except (GpuBusy, EngineStarting) as e:
                     ra = getattr(e, "retry_after", None)
                     self._json(503, {"error": {"type": "server_error", "message": str(e)}},
                                headers={"Retry-After": int(ra)} if ra else None)
@@ -6391,11 +6433,16 @@ def make_handler(svc: Service):
             """The OpenAI chat route: it holds one queue slot, taken before the prompt work,
             and gives it back on every way out (the answer, a refusal, a disconnect, a
             failure in prepare or generation)."""
+            entered = False
             queue_state = {}
             try:
+                svc._begin_inflight()
+                entered = True
                 return self._openai_request(req, queue_state)
             finally:
                 svc._queue_release(queue_state)
+                if entered:
+                    svc._end_inflight()
 
         def _openai_request(self, req, queue_state):
             deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
@@ -6509,11 +6556,20 @@ def make_handler(svc: Service):
             Errors use the Responses format; once the stream has started they arrive as a
             response.failed event.  It holds one queue slot, taken before the prompt work,
             and gives it back on every way out."""
+            entered = False
             queue_state = {}
             try:
+                svc._begin_inflight()
+                entered = True
                 return self._responses_request(req, queue_state)
+            except EngineStarting as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"),
+                                  headers={"Retry-After": int(ra)} if ra else None)
             finally:
                 svc._queue_release(queue_state)
+                if entered:
+                    svc._end_inflight()
 
         def _responses_request(self, req, queue_state):
             deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
@@ -6541,7 +6597,9 @@ def make_handler(svc: Service):
                 return self._json(429, responses_error_body(str(e), "server_error", code="queue_full"),
                                   headers={"Retry-After": str(int(ra))} if ra else None)
             except (GpuBusy, EngineStarting, EngineStuck, EngineDied) as e:
-                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
+                ra = getattr(e, "retry_after", None)
+                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"),
+                                  headers={"Retry-After": int(ra)} if ra else None)
 
             def check(text, finish):
                 return validated_json(text, validator, finish)
@@ -6697,11 +6755,16 @@ def make_handler(svc: Service):
             """The Anthropic route: it holds one queue slot, taken before the prompt work, and
             gives it back on every way out (the answer, a refusal, a disconnect, a failure
             in prepare or generation)."""
+            entered = False
             queue_state = {}
             try:
+                svc._begin_inflight()
+                entered = True
                 return self._anthropic_request(req, queue_state)
             finally:
                 svc._queue_release(queue_state)
+                if entered:
+                    svc._end_inflight()
 
         def _anthropic_request(self, req, queue_state):
             deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
@@ -7718,19 +7781,29 @@ def main() -> int:
         import webbrowser                                  # run-<model>.bat still passes --open)
         webbrowser.open(f"http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}/")
     # #96: docker stop sends SIGTERM, which Python ignores by default, so the container's PID 1 would be killed after
-    # the grace period with the engine still running. SIGTERM takes Ctrl+C's path below (QUIT to the engine).
+    # the grace period with the engine still running. SIGTERM takes Ctrl+C's path below (QUIT to the engine), or
+    # drains first when STRATA_DRAIN_S > 0.
     # SIGINT keeps Python's own handler, so Ctrl+C and a second Ctrl+C work as before.
+    class _Sigterm(BaseException):
+        pass
+
+    sigterm_seen = False
+
     def on_sigterm(signum, frame):
+        nonlocal sigterm_seen
+        if DRAIN_S and not sigterm_seen:
+            sigterm_seen = True
+            raise _Sigterm
         raise KeyboardInterrupt
+
     try:
         signal.signal(signal.SIGTERM, on_sigterm)
     except (ValueError, OSError, AttributeError):         # not the main thread
         pass
-    try:
-        while True:
-            time.sleep(1)                               # Windows never delivers Ctrl+C to an untimed Event.wait()
-    except KeyboardInterrupt:
-        print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
+
+    def run_closers(force_kill: bool = False) -> None:
+        if force_kill and getattr(engine, "proc", None):
+            engine.proc.kill()
         closers = [httpd.shutdown, getattr(engine, "close", None), vision.shutdown if vision else None,
                    hub.close if hub is not None else None]
         for close in filter(None, closers):
@@ -7745,6 +7818,26 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001 - never block the exit
             print(f"[strata] could not release the model files' cache: {e}", flush=True)
         print("[strata] stopped", flush=True)
+
+    try:
+        while True:
+            time.sleep(1)                               # Windows never delivers Ctrl+C to an untimed Event.wait()
+    except _Sigterm:
+        svc.begin_drain()
+        print(f"\n[strata] draining for up to {DRAIN_S:g} s (SIGTERM/Ctrl+C again to end the engine at once) ...",
+              flush=True)
+        force_kill = False
+        try:
+            drained = svc.wait_drain(DRAIN_S)
+            if not drained:
+                print(f"[strata] drain bound ({DRAIN_S:g} s) reached; stopping", flush=True)
+        except KeyboardInterrupt:
+            print("\n[strata] second signal during drain; stopping at once", flush=True)
+            force_kill = True
+        run_closers(force_kill=force_kill)
+    except KeyboardInterrupt:
+        print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
+        run_closers()
     return 0
 
 
