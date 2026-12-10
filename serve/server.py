@@ -285,6 +285,11 @@ QUEUE_REFUSAL_LOG_INTERVAL_S = 10.0
 # (ENGINE_STALL_S = 90 s): a client that read nothing for two minutes is not reading.
 WRITE_IDLE_S = _timeout_env("STRATA_WRITE_IDLE_S", 120.0)
 
+# Whole-request deadline (opt-in; 0 = off, the default).  A request that keeps making a little progress can hold a
+# queue slot and a batch slot indefinitely, so STRATA_REQUEST_DEADLINE_S > 0 bounds the whole request from route
+# entry through generation via the request's existing cancel event.  Off by default so healthy streams are untouched.
+REQUEST_DEADLINE_S = _timeout_env("STRATA_REQUEST_DEADLINE_S", 0.0)
+
 # The read side of the same bound: a client that opens a connection and then says nothing holds a request thread
 # for good.  The socket's read timeout ends it: the handler sees the timeout, closes the connection and the thread
 # is free.  STRATA_HTTP_TIMEOUT_S overrides it (0 = off, the old behaviour).  The default is 30 s: a real client
@@ -1790,7 +1795,7 @@ class StrataEngine:
                                                   f"ending: {sorted(self.slot_releasing)}) (issue #1603)", flush=True)
                                     self._reap_orphan_slots()
                                 if self.pick_slot(prompt) is None:
-                                    self.slot_cv.wait(timeout=1.0)
+                                    self.slot_cv.wait(timeout=0.1 if REQUEST_DEADLINE_S else 1.0)
                             if cancel.is_set():
                                 return
                             if not holding:
@@ -1876,14 +1881,18 @@ class StrataEngine:
                 live.update(state="decoding", first_token=time.time(), generated=len(out))
                 gen0 = len(out) - 1                         # the admission's own token: the slot feeds it first
                 going_solo = False
+                slot_beat = time.monotonic() if REQUEST_DEADLINE_S else 0.0
                 while True:
                     try:
-                        line = self.slot_q[slot].get(timeout=10.0)
+                        line = self.slot_q[slot].get(timeout=0.5 if REQUEST_DEADLINE_S else 10.0)
                     except queue.Empty:
                         if cancel.is_set() and not stop_sent:
                             self._send(f"BSTOP {slot}")
                             stop_sent = True
-                        yield None
+                        if not REQUEST_DEADLINE_S or time.monotonic() - slot_beat >= 10.0:
+                            if REQUEST_DEADLINE_S:
+                                slot_beat = time.monotonic()
+                            yield None
                         continue
                     if line is None:
                         phase = "none"
@@ -4623,14 +4632,26 @@ class Service:
                 # a client that left while queued gives its place up instead of taking the turn only to cancel there
                 got = False
                 try:
-                    while not got:
-                        got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
-                        if got:
-                            turn.callback(self.fifo.release)
-                        elif cancel.is_set():
-                            break
-                        else:
-                            yield "ping", None
+                    if REQUEST_DEADLINE_S:
+                        beat = time.monotonic()
+                        while not got:
+                            got = self.fifo.acquire(timeout=min(QUEUE_BEAT_S, 0.1))
+                            if got:
+                                turn.callback(self.fifo.release)
+                            elif cancel.is_set():
+                                break
+                            elif time.monotonic() - beat >= QUEUE_BEAT_S:
+                                beat = time.monotonic()
+                                yield "ping", None
+                    else:
+                        while not got:
+                            got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
+                            if got:
+                                turn.callback(self.fifo.release)
+                            elif cancel.is_set():
+                                break
+                            else:
+                                yield "ping", None
                 except BaseException:                    # the consumer closed us at a ping: no longer queued
                     self._queue_release(queue_state)
                     raise
@@ -5681,29 +5702,51 @@ def make_handler(svc: Service):
             self.send_header("Connection", "close")
             super().end_headers()
 
-        def _watch_client(self, cancel: threading.Event) -> None:
+        def _watch_client(self, cancel: threading.Event, deadline: float | None = None) -> None:
             """#430 #431: cancel the request as soon as its client hangs up.  A non-streamed request writes nothing
             until it ends, and a streamed one only a keep-alive per prompt chunk (and the first write after a hang-up
             usually still succeeds), so a dropped request kept the engine busy until its answer or the whole prompt
             was done.  Every 0.5 s: the socket readable with nothing to read (EOF) means the client closed it.  A
-            request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up."""
+            request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up.
+            When `deadline` (monotonic) is set, the same watcher also ends the request once that time passes."""
             done = self.watch_done = threading.Event()
             sock = self.connection
 
+            def check_socket() -> bool:
+                try:
+                    readable, _, _ = select.select([sock], [], [], 0)
+                    gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+                except socket.timeout:
+                    return False                          # #1608: the socket had the write bound set on it: no hang-up
+                except (ConnectionError, TimeoutError):
+                    gone = True
+                except (OSError, ValueError):            # the socket was closed here: the request has ended
+                    return True
+                if gone:
+                    self._note(outcome="disconnected")
+                    cancel.set()
+                    return True
+                return False
+
             def watch():
-                while not done.wait(0.5) and not cancel.is_set():
-                    try:
-                        readable, _, _ = select.select([sock], [], [], 0)
-                        gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
-                    except socket.timeout:
-                        continue                          # #1608: the socket had the write bound set on it: no hang-up
-                    except (ConnectionError, TimeoutError):
-                        gone = True
-                    except (OSError, ValueError):            # the socket was closed here: the request has ended
-                        return
-                    if gone:
-                        self._note(outcome="disconnected")
+                if deadline is None:
+                    while not done.wait(0.5) and not cancel.is_set():
+                        if check_socket():
+                            return
+                    return
+                while not cancel.is_set():
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        self._note(outcome="deadline")
                         cancel.set()
+                        return
+                    if done.wait(min(0.5, rem)):
+                        return
+                    if time.monotonic() >= deadline:
+                        self._note(outcome="deadline")
+                        cancel.set()
+                        return
+                    if check_socket():
                         return
 
             threading.Thread(target=watch, daemon=True, name="strata-client-watch").start()
@@ -6355,6 +6398,7 @@ def make_handler(svc: Service):
                 svc._queue_release(queue_state)
 
         def _openai_request(self, req, queue_state):
+            deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
             messages, tools, kw = openai_to_messages(req)
@@ -6391,7 +6435,7 @@ def make_handler(svc: Service):
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             cancel = threading.Event()
-            self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             if not req.get("stream"):
@@ -6472,6 +6516,7 @@ def make_handler(svc: Service):
                 svc._queue_release(queue_state)
 
         def _responses_request(self, req, queue_state):
+            deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
             try:
                 title = (responses_api.thread_title_events(req, svc.model_for(req))
                          if svc.codex_thread_titles else None)
@@ -6480,7 +6525,7 @@ def make_handler(svc: Service):
             if title is not None:
                 return self._responses_ready(req, title)
             cancel = threading.Event()
-            self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before prepare, which can take long)
             try:
                 ids, thinking, tools, max_new, asm, validator, req = self._responses_prepare(
                     queue_state, req, cancel)
@@ -6659,6 +6704,7 @@ def make_handler(svc: Service):
                 svc._queue_release(queue_state)
 
         def _anthropic_request(self, req, queue_state):
+            deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
             # the queue slot is taken before the engine load and the prompt work (tokenizing,
             # the tool images), so a queue at its bound refuses the request before either runs
             try:
@@ -6679,7 +6725,7 @@ def make_handler(svc: Service):
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             cancel = threading.Event()
-            self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
             if not req.get("stream"):
