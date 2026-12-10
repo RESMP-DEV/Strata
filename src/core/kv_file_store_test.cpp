@@ -7,6 +7,11 @@
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 using namespace strata::core;
 
 namespace {
@@ -164,6 +169,9 @@ int main() {
         if (!again.get(request, error)) return 25;
         if (out != payload) return 26;
 
+        // The file has one writer at a time, so this store gives the file back before the next one takes it.
+        again.close();
+
         // A store of another geometry does not reuse the file's bytes: it rewrites them.
         KvFileStore::Identity other = identity();
         other.geometry_id = 0x7777;
@@ -217,6 +225,179 @@ int main() {
         if (reopened.get(request, error)) { std::printf("a corrupt group was served: %s\n", error.c_str()); return 36; }
         if (reopened.checksum_errors() != 1) return 37;
     }
+
+    // 9. The store has ONE writer. A second open of the same file is refused with the path in the message,
+    //    and the first store's close gives the file back.
+    {
+        const std::string locked = "/tmp/strata-kv-file-store-lock-test.bin";
+        std::remove(locked.c_str());
+        KvFileStore first;
+        std::string error;
+        if (!first.open(locked, identity(), runs(), error)) {
+            std::printf("the locked open failed: %s\n", error.c_str());
+            return 40;
+        }
+        KvFileStore second;
+        std::string second_error;
+        if (second.open(locked, identity(), runs(), second_error)) {
+            std::printf("a second writer was let into the same file\n");
+            return 41;
+        }
+        if (second_error.find(locked) == std::string::npos) {
+            std::printf("the refusal does not name the path: %s\n", second_error.c_str());
+            return 42;
+        }
+        if (second_error.find("another writer") == std::string::npos) {
+            std::printf("the refusal does not say that another writer has it: %s\n", second_error.c_str());
+            return 43;
+        }
+        // The first store gives the file back when it closes.
+        first.close();
+        KvFileStore third;
+        if (!third.open(locked, identity(), runs(), error)) {
+            std::printf("the open after the close failed: %s\n", error.c_str());
+            return 44;
+        }
+        third.close();
+        std::remove(locked.c_str());
+    }
+
+    // 10. A group whose payload is not whole on disk is refused: the read cannot hand back the group's bytes.
+#if !defined(_WIN32)
+    {
+        const std::string partial = "/tmp/strata-kv-file-store-partial-test.bin";
+        std::remove(partial.c_str());
+        KvFileStore store;
+        std::string error;
+        if (!store.open(partial, identity(), runs(), error)) {
+            std::printf("the partial open failed: %s\n", error.c_str());
+            return 50;
+        }
+        std::vector<uint8_t> payload(256, 0x33);
+        KvBlockPut put;
+        put.key = key(0, 0);
+        put.src = payload.data();
+        put.bytes = payload.size();
+        put.checksum = checksum_of(payload);
+        if (!store.put(put, error)) {
+            std::printf("the partial put failed: %s\n", error.c_str());
+            return 51;
+        }
+        store.close();
+
+        // Cut the file in the middle of the group's payload. The group's marker is set, but the bytes the
+        // checksum covers are not there, so the group must be absent, not served.
+        uint64_t payload_offset = 0;
+        {
+            FILE* file = std::fopen(partial.c_str(), "r+b");
+            if (file == nullptr) return 52;
+            std::fseek(file, 0, SEEK_END);
+            const long size = std::ftell(file);
+            std::fseek(file, 0, SEEK_SET);
+            std::vector<uint8_t> header((size_t) size, 0);
+            if (std::fread(header.data(), 1, header.size(), file) != header.size()) return 53;
+            std::memcpy(&payload_offset, header.data() + kPayloadOffsetField, 8);
+            std::fclose(file);
+        }
+        if (payload_offset == 0) return 54;
+        if (::truncate(partial.c_str(), (off_t) (payload_offset + 128)) != 0) return 55;
+
+        KvFileStore reopened;
+        if (!reopened.open(partial, identity(), runs(), error)) {
+            std::printf("the partial reopen failed: %s\n", error.c_str());
+            return 56;
+        }
+        std::vector<uint8_t> out(256, 0);
+        KvBlockRequest request;
+        request.key = key(0, 0);
+        request.dst = out.data();
+        request.offset = 0;
+        request.bytes = out.size();
+        if (reopened.get(request, error)) {
+            std::printf("a group that is not whole on disk was served\n");
+            return 57;
+        }
+        std::remove(partial.c_str());
+    }
+#endif
+
+    // 11. The direct path is opt-in: asked for on this host, the store opens and says what it did.
+#if !defined(_WIN32)
+    {
+        const std::string direct_path = "/tmp/strata-kv-file-store-direct-test.bin";
+        std::remove(direct_path.c_str());
+        ::setenv("STRATA_KV_STORE_DIRECT", "1", 1);
+        KvFileStore store;
+        std::string error;
+        const bool opened = store.open(direct_path, identity(), runs(), error);
+        ::unsetenv("STRATA_KV_STORE_DIRECT");
+        if (!opened) {
+            std::printf("the direct open failed: %s\n", error.c_str());
+            return 60;
+        }
+        if (store.mode_note().empty()) {
+            std::printf("the store did not say which mode it is in\n");
+            return 61;
+        }
+#ifndef O_DIRECT
+        // This host has no O_DIRECT, so the store must have fallen back and said why.
+        if (store.direct()) {
+            std::printf("the store claims a direct path on a host without O_DIRECT\n");
+            return 62;
+        }
+        if (store.mode_note().find("buffered I/O (") != 0 ||
+            store.mode_note().find("O_DIRECT") == std::string::npos) {
+            std::printf("the fallback reason is not retrievable: %s\n", store.mode_note().c_str());
+            return 63;
+        }
+#endif
+        // Whatever the mode is, the store still serves a group.
+        std::vector<uint8_t> payload(256, 0x77);
+        KvBlockPut put;
+        put.key = key(0, 0);
+        put.src = payload.data();
+        put.bytes = payload.size();
+        put.checksum = checksum_of(payload);
+        if (!store.put(put, error)) {
+            std::printf("the direct put failed: %s\n", error.c_str());
+            return 64;
+        }
+        std::vector<uint8_t> out(256, 0);
+        KvBlockRequest request;
+        request.key = key(0, 0);
+        request.dst = out.data();
+        request.offset = 0;
+        request.bytes = out.size();
+        if (!store.get(request, error)) {
+            std::printf("the direct get failed: %s\n", error.c_str());
+            return 65;
+        }
+        if (out != payload) return 66;
+        store.close();
+        std::remove(direct_path.c_str());
+    }
+#endif
+
+    // 12. With the direct path off, the open flags are the expression they were before it existed.
+#if !defined(_WIN32)
+    {
+        KvFileStore store;
+        std::string error;
+        if (!store.open(path, identity(), runs(), error)) {
+            std::printf("the buffered open failed: %s\n", error.c_str());
+            return 70;
+        }
+        if (store.direct()) {
+            std::printf("the store took the direct path without being asked\n");
+            return 71;
+        }
+        if (store.buffered_open_flags() != (O_RDWR | O_CREAT | O_CLOEXEC)) {
+            std::printf("the open flags changed: %d\n", store.buffered_open_flags());
+            return 72;
+        }
+        store.close();
+    }
+#endif
 
     std::remove(path.c_str());
     std::puts("kv file store: OK");

@@ -58,6 +58,27 @@ public:
     /// The path.
     const std::string& path() const { return path_; }
 
+    /// The mode the store is in, and WHY when it is not the one that was asked for: "direct I/O", or
+    /// "buffered I/O (the reason)". One line, printed at open, so an operator sees which path the store took.
+    const std::string& mode_note() const { return mode_note_; }
+
+    /// Whether the group's payload is transferred with O_DIRECT right now. The direct path can fall back to
+    /// buffered I/O at run time, so this is the CURRENT state, not the requested one.
+    bool direct() const { return direct_; }
+
+    /// The flags the buffered descriptor was opened with. The direct path opens a SECOND descriptor, so this
+    /// is the same expression it was before the direct path existed.
+    int buffered_open_flags() const { return buffered_open_flags_; }
+
+    /// The store closes its file when it goes away. The exclusive writer lock lives on that file, so a store
+    /// that is not closed would keep the file locked against every other writer.
+    ~KvFileStore() { close(); }
+
+    /// A store owns its file, so it is not copied: a copy would close the same file twice.
+    KvFileStore() = default;
+    KvFileStore(const KvFileStore&) = delete;
+    KvFileStore& operator=(const KvFileStore&) = delete;
+
     /// The checksum over a group's payload, in layout order. It is public so a writer and a reader use the SAME
     /// function: two checksum implementations are two chances to disagree about what "the same bytes" means.
     static uint64_t payload_checksum(const void* data, size_t bytes);
@@ -76,6 +97,10 @@ private:
     uint64_t group_index(const KvBlockKey& key) const;
     bool read_exact(uint64_t offset, void* dst, size_t bytes, std::string& error) const;
     bool write_exact(uint64_t offset, const void* src, size_t bytes, std::string& error);
+    bool read_group_bytes(uint64_t offset, void* dst, size_t bytes, std::string& error);
+    bool write_group_bytes(uint64_t offset, const void* src, size_t bytes, std::string& error);
+    /// Give the direct descriptor up and record why: the store keeps working, on the buffered path.
+    void leave_direct(const std::string& reason);
     bool read_entry(uint64_t group, Entry& entry, std::string& error) const;
     bool write_entry(uint64_t group, const Entry& entry, std::string& error);
 
@@ -85,6 +110,10 @@ private:
     uint64_t block_bytes_ = 0;
     uint64_t group_bytes_ = 0;
     int fd_ = -1;
+    int fd_direct_ = -1;          ///< the O_DIRECT descriptor for the group's payload; -1 when buffered
+    bool direct_ = false;         ///< whether the payload is transferred with O_DIRECT right now
+    std::string mode_note_;       ///< the mode line, and the reason on a fallback
+    int buffered_open_flags_ = 0; ///< the flags the buffered descriptor was opened with
     uint64_t entries_offset_ = 0;
     uint64_t payload_offset_ = 0;
     uint64_t group_count_ = 0;
