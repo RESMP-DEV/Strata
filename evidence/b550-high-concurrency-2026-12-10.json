@@ -1,0 +1,82 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Measure concurrency 24, 48 and 96 properly for unbounded-concurrency tooling",
+  "recorded_at": "2026-12-10T06:40:00Z",
+  "scope": "High-concurrency closed-loop load on one B550 card with clocks pinned, inflight verified equal to concurrency, 128 output tokens per request, one round per worker, no warm-up.",
+  "source_revision": "22f1af376409d103288bc4610c351030e4c87b1b",
+  "cells": [
+    {
+      "arm": "baseline",
+      "c": 24,
+      "ttft_p50_s": 29.6,
+      "ttft_p95_s": 52.5,
+      "itl_p95_ms": 14.3,
+      "output_tok_s": 54.7,
+      "goodput": 0.042,
+      "errors": 0
+    },
+    {
+      "arm": "baseline",
+      "c": 48,
+      "ttft_p50_s": 51.4,
+      "ttft_p95_s": 96.2,
+      "itl_p95_ms": 16.9,
+      "output_tok_s": 59.6,
+      "goodput": 0.021,
+      "errors": 0
+    },
+    {
+      "arm": "baseline",
+      "c": 96,
+      "ttft_p50_s": 103.0,
+      "ttft_p95_s": 194.7,
+      "itl_p95_ms": 16.8,
+      "output_tok_s": 59.4,
+      "goodput": 0.01,
+      "errors": 0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 24,
+      "ttft_p50_s": 23.3,
+      "ttft_p95_s": 42.6,
+      "itl_p95_ms": 13.2,
+      "output_tok_s": 67.0,
+      "goodput": 0.042,
+      "errors": 0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 48,
+      "ttft_p50_s": 43.9,
+      "ttft_p95_s": 82.7,
+      "itl_p95_ms": 13.0,
+      "output_tok_s": 67.1,
+      "goodput": 0.021,
+      "errors": 0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 96,
+      "ttft_p50_s": 89.4,
+      "ttft_p95_s": 169.6,
+      "itl_p95_ms": 13.1,
+      "output_tok_s": 68.1,
+      "goodput": 0.01,
+      "errors": 0
+    }
+  ],
+  "findings": {
+    "nothing_fails": "zero errors at C=24, 48 and 96 for both arms; admission control never rejected and nothing timed out",
+    "throughput_falls_not_rises": "baseline 54.7 to 59.6 tok/s across C=24 to 96 against a concurrency-1 rate of 74.7, and kv-grow 67.0 to 68.1 against 85.2, both about 20 percent below their own single-stream rate",
+    "queueing_is_the_cost": "ITL p95 stays 13 to 17 ms to C=96, so started requests stream smoothly, while TTFT p50 grows 29.6 to 51.4 to 103.0 s baseline and 23.3 to 43.9 to 89.4 s for kv-grow, with p95 roughly double the median",
+    "kv_worth_13_to_22_percent": "throughput 54.7 to 67.0 at C=24 (+22), 59.6 to 67.1 at C=48 (+13), 59.4 to 68.1 at C=96 (+15), with TTFT 21, 15 and 13 percent lower",
+    "no_backpressure": "the server accepts unbounded concurrency without erroring, so a caller can stack hundreds of requests and every one waits minutes; there is no admission rejection at these levels and no conversion of concurrency into throughput"
+  },
+  "non_claims": [
+    "One round per worker per cell, so this measures steady queueing and not a long soak.",
+    "128 output tokens per request rather than 256, which shortens each request and makes the cell more prefill-weighted.",
+    "Goodput uses a 2000 ms TTFT SLO, which no request meets at C=24 or above, so the goodput column is a bound rather than a finding.",
+    "Clocks were pinned at 1905 MHz for the run and released afterwards."
+  ]
+}

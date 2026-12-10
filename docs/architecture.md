@@ -5247,3 +5247,42 @@ maximum concurrency that meets a 2 s TTFT is C=1 for short prompts and C=0 for l
 concurrency axis is not a dimension to optimize: it is the load you measure the single-stream rate under. That is why
 the earlier nine-knob sweep could not find anything; it was searching a space whose only live axis is the single-stream
 rate, and it was measuring it with one request at C=1 in a way that hid the prefill and queue effects that dominate.
+
+## 2026-12-10 — Concurrency 24, 48 and 96: the server accepts it, throughput falls, and queueing is the whole story
+
+The question was what happens at concurrency 24 and above, because tooling wants effectively unbounded concurrency.
+Measured on one B550 card with clocks pinned at 1905 MHz, `inflight_max` verified equal to the requested
+concurrency, 128 output tokens per request, one round per worker, no warm-up, and a 1,500 s per-request timeout:
+
+| Arm | C | TTFT p50 s | TTFT p95 s | ITL p95 ms | output tok/s | goodput | errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline | 24 | 29.6 | 52.5 | 14.3 | 54.7 | 0.042 | 0 |
+| baseline | 48 | 51.4 | 96.2 | 16.9 | 59.6 | 0.021 | 0 |
+| baseline | 96 | 103.0 | 194.7 | 16.8 | 59.4 | 0.010 | 0 |
+| `--kv-grow` | 24 | 23.3 | 42.6 | 13.2 | 67.0 | 0.042 | 0 |
+| `--kv-grow` | 48 | 43.9 | 82.7 | 13.0 | 67.1 | 0.021 | 0 |
+| `--kv-grow` | 96 | 89.4 | 169.6 | 13.1 | 68.1 | 0.010 | 0 |
+
+**Nothing fails.** Every request at every concurrency completed with zero errors, so admission control never
+rejected and nothing timed out. The server accepts the load; it just queues it.
+
+**Throughput does not rise, it falls.** Baseline holds 54.7 to 59.6 tok/s across C=24 to 96, which is about 20%
+below its own concurrency-1 rate of 74.7, and `--kv-grow` holds 67.0 to 68.1 against a concurrency-1 rate of 85.2,
+also about 20% below. High concurrency is not free: the extra work of queueing, admission and prefill interference
+costs roughly a fifth of the aggregate rate.
+
+**Queueing is the entire user-visible cost.** ITL p95 stays at 13 to 17 ms all the way to C=96, so a request that has
+started streaming is smooth. TTFT p50 grows linearly, 29.6 to 51.4 to 103.0 s for baseline and 23.3 to 43.9 to 89.4 s
+for `--kv-grow`, and p95 roughly doubles the median. At C=96 the median request waits a minute and a half before its
+first token.
+
+**KV residency is worth 13 to 22 percent at these levels**, on both axes: throughput 54.7 to 67.0 at C=24 (+22%),
+59.6 to 67.1 at C=48 (+13%), 59.4 to 68.1 at C=96 (+15%), and TTFT 21%, 15% and 13% lower respectively. The
+absolute numbers are still far from interactive, but the direction is consistent and it is the only lever measured
+that moves them.
+
+**What this means for unbounded-concurrency tooling.** The engine will take as many requests as you throw at it
+without erroring, which is dangerous rather than reassuring: nothing pushes back, so a caller can stack hundreds of
+requests and every one of them will wait minutes. There is no admission backpressure at these levels and no
+conversion of concurrency into throughput. If tooling needs many concurrent requests, the useful work is a
+concurrency limit plus a queue on the client side, or a batching path in the engine, not more concurrency.
