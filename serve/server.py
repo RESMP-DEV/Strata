@@ -285,6 +285,20 @@ QUEUE_REFUSAL_LOG_INTERVAL_S = 10.0
 # (ENGINE_STALL_S = 90 s): a client that read nothing for two minutes is not reading.
 WRITE_IDLE_S = _timeout_env("STRATA_WRITE_IDLE_S", 120.0)
 
+# The read side of the same bound: a client that opens a connection and then says nothing holds a request thread
+# for good.  The socket's read timeout ends it: the handler sees the timeout, closes the connection and the thread
+# is free.  STRATA_HTTP_TIMEOUT_S overrides it (0 = off, the old behaviour).  The default is 30 s: a real client
+# sends its request line and headers at once, so half a minute of silence is not a slow client, it is a client that
+# is gone or is not talking to us.
+HTTP_TIMEOUT_S = _timeout_env("STRATA_HTTP_TIMEOUT_S", 30.0) or 0.0
+# How many connections the server serves at once.  Unbounded (0) is the old behaviour and stays the default, so the
+# default runtime path is unchanged; set STRATA_HTTP_MAX_CONNECTIONS to refuse a connection above the cap instead of
+# starting another request thread.  A refused connection is closed at once, not queued.
+try:
+    HTTP_MAX_CONNECTIONS = max(0, int(os.environ.get("STRATA_HTTP_MAX_CONNECTIONS") or 0))
+except ValueError:
+    HTTP_MAX_CONNECTIONS = 0
+
 # The engine's turn (the FIFO) and its control lines: a request that waits longer than either ends with a loud
 # error instead of waiting for good.  STRATA_FIFO_WAIT_S and STRATA_CONTROL_WAIT_S override them (0 = off).  The
 # default is the repo's longest engine step (ENGINE_READY_S = 900 s).
@@ -5478,6 +5492,11 @@ def make_handler(svc: Service):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"                       # SSE ends by closing the connection
 
+        # The socket's read timeout: a client that connects and says nothing is disconnected instead of holding the
+        # request thread for good (StreamRequestHandler.setup applies it to the connection).  0 means off, the old
+        # behaviour; the default is HTTP_TIMEOUT_S (30 s).
+        timeout = HTTP_TIMEOUT_S if HTTP_TIMEOUT_S > 0 else None
+
         record = None                                       # #332: this request's monitor record, if kept
         watch_done = None                                   # #430 #431: stops this request's disconnect watcher
         body_read = False                                   # whether a handler took this request's body
@@ -6671,6 +6690,43 @@ class Server(ThreadingHTTPServer):
     # first ones (measured on 4 x R9700, also with one request at a time); the requests wait in the server, not the kernel
     # (STRATA_HTTP_BACKLOG overrides it)
     request_queue_size = max(5, int(os.environ.get("STRATA_HTTP_BACKLOG") or 256))
+
+    def __init__(self, server_address, RequestHandlerClass, bind_and_activate=True):
+        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+        # The connection cap.  Unbounded (HTTP_MAX_CONNECTIONS = 0) is the old behaviour and stays the default, so
+        # the default runtime path is unchanged.  The semaphore counts the connections being served right now.
+        self._conn_sem = threading.BoundedSemaphore(HTTP_MAX_CONNECTIONS) if HTTP_MAX_CONNECTIONS else None
+
+    def process_request(self, request, client_address):
+        """Serve the connection, or refuse it when the cap is reached.
+
+        A refused connection is closed at once: the client sees a closed connection, not a request that waits for a
+        free slot.  The slot is given back when the request thread ends, so the cap counts the connections being
+        served and not the connections ever opened.
+        """
+        if self._conn_sem is not None and not self._conn_sem.acquire(blocking=False):
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            if self._conn_sem is not None:       # the request thread never started: the slot is free again
+                self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if self._conn_sem is not None:
+                self._conn_sem.release()
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):   # a client that hangs up needs no stack trace
