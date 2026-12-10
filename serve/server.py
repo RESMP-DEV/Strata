@@ -3476,6 +3476,23 @@ class Service:
                 raise why
             self.status["queued"] = depth + 1
 
+    def _queue_release(self, state) -> None:
+        """Give back the queue slot a request reserved.
+
+        `state` is the reservation the caller holds ({"queued": True} while the request is counted).  It is given
+        back exactly once, so the streaming routes (which take the slot before the first SSE byte, so a full queue
+        is still refused with a 429 instead of a stream that cannot start) and the run path (which takes it when the
+        request starts) never count the same request twice, and never leave the depth stuck."""
+        if not state:
+            return
+        with self.status_lock:
+            if not state.get("queued"):
+                return
+            state["queued"] = False
+            depth = int(self.status.get("queued", 0) or 0)
+            if depth > 0:
+                self.status["queued"] = depth - 1
+
     def slot_action(self, slot: str, action: str, filename) -> tuple[int, dict]:
         """llama-server's POST /slots/{id}?action=save|restore {"filename": ...}: the conversation the engine holds,
         to or from a file in slot_save_path.  -> (HTTP status, body)."""
@@ -4451,18 +4468,23 @@ class Service:
                   f"{el:.0f} s", flush=True)
         return now
 
-    def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
-        """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits."""
+    def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
+             queue_state=None) -> Iterator[tuple[str, object]]:
+        """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits.
+
+        `queue_state`: the queue slot the caller already took (the streaming routes take it before the first SSE
+        byte, so a full queue is refused with a 429 instead of a stream that cannot start).  None: take it here."""
         ka = self.keep_awake
         if ka is not None:
             ka.acquire()
         try:
-            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force)
+            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, queue_state=queue_state)
         finally:
             if ka is not None:
                 ka.release()
 
-    def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
+    def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
+             queue_state=None) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
         # the model card's sampling for this thinking state, then the config's block, then the Chat settings shared with
@@ -4541,7 +4563,9 @@ class Service:
         par = bool(getattr(self.engine, "batch", 0))
         st = {} if par else self.status
         rate = collections.deque(maxlen=32) if par else self.rate
-        self._queue_admit()
+        if queue_state is None:                # the caller took the slot already (a stream: before the first SSE byte)
+            self._queue_admit()
+            queue_state = {"queued": True}
         try:
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
@@ -4560,12 +4584,10 @@ class Service:
                         else:
                             yield "ping", None
                 except BaseException:                    # the consumer closed us at a ping: no longer queued
-                    with self.status_lock:
-                        self.status["queued"] -= 1
+                    self._queue_release(queue_state)
                     raise
                 if not got:                              # cancelled while queued
-                    with self.status_lock:
-                        self.status["queued"] -= 1
+                    self._queue_release(queue_state)
                     yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
                                    "reasoning_tokens": 0, "reasoning_recoveries": 0}
                     return
@@ -4575,8 +4597,8 @@ class Service:
                         if trace is not None:
                             trace["queue_s"] += round(time.perf_counter() - waiting, 3)
                             trace["state"] = "generating"
-                        if not par:
-                            self.status["queued"] -= 1
+                    if not par:
+                        self._queue_release(queue_state)  # it has the turn now: it is not waiting any more
                     # issue #27: it died in an earlier request (or was unloaded) - start it again instead of failing
                     # (parallel requests do not hold the fifo: one of them starts it, the others wait for that).
                     # #1603: a parallel request stays counted as queued until it is registered as running below -
@@ -4590,12 +4612,11 @@ class Service:
                                 self.ensure_loaded()
                     except BaseException:
                         if par:
-                            with self.status_lock:
-                                self.status["queued"] -= 1
+                            self._queue_release(queue_state)
                         raise
+                    if par:
+                        self._queue_release(queue_state)  # #1603: a parallel request is registered as running below
                     with self.status_lock:
-                        if par:
-                            self.status["queued"] -= 1
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
                                   generated=0, started=time.time(), first_token=None, tool=None, tail="",
                                   max_tokens=max_new, reasoning_recoveries=0, thinking_budget=budget)
@@ -5014,7 +5035,7 @@ def _debug_req(api, req, messages, tools, max_new, thinking, prompt_tokens):
 
 # ------------------------------------------------------------------------------------------------ MCP tool loop
 def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new, max_req, sampling, cancel,
-                 mcp_names):
+                 mcp_names, queue_state=None):
     """Service.run with the MCP tools executed here: the model writes a call to an MCP tool, the server runs it, adds
     the call and its result to the conversation and lets the model continue - up to `max_rounds` times.  Yields what
     Service.run yields (text, thinking, the request's own tool calls) plus ("mcp", {...}) for the tool activity, and
@@ -5022,13 +5043,19 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
 
     `mcp_names`: the MCP tools this request offered; any other call is one of the request's own tools and ends the
     turn as always (the client answers it).  MCP calls written in the same answer are then not run (their results
-    could not reach the model before the client's)."""
+    could not reach the model before the client's).
+
+    `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run).  The first round
+    uses it; every later round is a new turn on the engine and takes its own slot."""
     max_rounds = int(hub.settings["max_rounds"])
     total, rounds, done = 0, 0, None
     messages = list(messages)
+    first = True
     while True:
         text, reasoning, calls, own_calls = [], [], [], 0
-        for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel):
+        for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel,
+                               queue_state=queue_state if first else None):
+            first = False
             if kind == "done":
                 done = x
                 continue
@@ -5132,9 +5159,11 @@ def prompt_progress(svc: Service):
             "time_ms": int(getattr(engine, "progress_ms", 0) or 0)}
 
 
-def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None):
+def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None,
+                  queue_state=None):
     """`run`: the events to send instead of Service.run's (run_with_mcp); its ("mcp", {...}) items become chunks with
-    an empty delta and a `strata_mcp` field, which only the web app reads.  `force`: see Service.run."""
+    an empty delta and a `strata_mcp` field, which only the web app reads.  `force`: see Service.run.
+    `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run)."""
     cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
     model = svc.model_for(req)
     # llama.cpp's flag, and its default: a client that wants prompt progress asks for it, and nothing changes for one
@@ -5149,7 +5178,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     calls = 0
     streamed = {}                                  # tool call id -> index, for calls sent piece by piece
     finished = set()                               # ... and the ones whose final tool_call came (#211)
-    for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force):
+    for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force,
+                                                       queue_state=queue_state):
         if kind == "ping":
             # a PP line: the prompt is being read and there is nothing to say yet.  It used to be only the SSE comment;
             # now it carries the progress when the client asked, and stays the comment when there is nothing to report.
@@ -5264,7 +5294,8 @@ def structured_chunks(chunks, validator):
 
 
 # ------------------------------------------------------------------------------------------------ Anthropic
-def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, force=None):
+def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, force=None, queue_state=None):
+    """`queue_state`: the queue slot the caller took before the first SSE byte (see Service.run)."""
     mid = "msg_" + uuid.uuid4().hex[:24]
     yield "message_start", {"type": "message_start", "message": {
         "id": mid, "type": "message", "role": "assistant", "model": svc.model_for(req), "content": [],
@@ -5275,7 +5306,7 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
         return ("content_block_stop", {"type": "content_block_stop", "index": index})
 
     streamed, finished = set(), set()              # calls sent piece by piece; those whose final tool_call came (#211)
-    for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force):
+    for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force, queue_state=queue_state):
         if kind == "ping":
             yield None
             continue
@@ -5943,6 +5974,7 @@ def make_handler(svc: Service):
                     self._responses(req)
                 elif path.startswith("/slots/"):
                     query = parse_qs(self.path.partition("?")[2])
+                    headers = None
                     try:
                         code, body = svc.slot_action(path[len("/slots/"):], (query.get("action") or [""])[0],
                                                      req.get("filename"))
@@ -5950,9 +5982,11 @@ def make_handler(svc: Service):
                         code, body = 500, {"error": {"code": 500, "message": str(e) + "; the next request starts "
                                                      "the engine again", "type": "server_error"}}
                     except QueueFull as e:
+                        ra = getattr(e, "retry_after", None)
                         code, body = 429, {"error": {"code": 429, "type": "queue_full", "message": str(e),
-                                                     "retry_after_s": getattr(e, "retry_after", None)}}
-                    self._json(code, body)
+                                                     "retry_after_s": ra}}
+                        headers = {"Retry-After": str(int(ra))} if ra else None
+                    self._json(code, body, headers=headers)
                 elif path == "/v1/chat/completions":
                     self._openai(req)
                 elif path == "/v1/messages":
@@ -6278,16 +6312,32 @@ def make_handler(svc: Service):
             self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
+            if not req.get("stream"):
+                run = run_with_mcp(svc, svc.mcp, messages, tools, kw, ids, thinking, max_new, max_req, req, cancel,
+                                   {t["name"] for t in extra}) if use_mcp else None
+                chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force)
+                if validator is not None:
+                    chunks = structured_chunks(chunks, validator)
+                chunks = self._capture(chunks, "openai")
+                return self._json(200, openai_collect(chunks))
+            # a stream takes its queue slot before the first SSE byte: a full queue is then refused with a 429 and a
+            # Retry-After, not with a 200 whose body carries a second HTTP status line
+            queue_state = {"queued": True}
+            try:
+                svc._queue_admit()
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
             run = run_with_mcp(svc, svc.mcp, messages, tools, kw, ids, thinking, max_new, max_req, req, cancel,
-                               {t["name"] for t in extra}) if use_mcp else None
-            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force)
+                               {t["name"] for t in extra}, queue_state=queue_state) if use_mcp else None
+            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force,
+                                   queue_state=queue_state)
             if validator is not None:
                 chunks = structured_chunks(chunks, validator)
             chunks = self._capture(chunks, "openai")
-            if not req.get("stream"):
-                return self._json(200, openai_collect(chunks))
-            self._sse()
             try:
+                self._sse()
                 for c in chunks:
                     if c is None:
                         self.wfile.write(b": keep-alive\n\n")      # an SSE comment: clients ignore it
@@ -6315,6 +6365,12 @@ def make_handler(svc: Service):
                 err = {"error": {"type": "server_error", "message": str(e)}}   # headers are sent, so no 400 now
                 self._note(error=err["error"])
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+            except QueueFull as e:                          # backstop: the queue filled up inside the stream
+                err = {"error": {"type": "queue_full", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+            finally:
+                svc._queue_release(queue_state)              # the slot is given back if the stream never took it
 
         def _responses_ready(self, req, events):
             """Send a finished Responses result that did not run on the engine."""
@@ -6360,10 +6416,10 @@ def make_handler(svc: Service):
             def check(text, finish):
                 return validated_json(text, validator, finish)
 
-            def events():
+            def events(queue_state=None):
                 yield from asm.start()
                 done = None
-                for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel):
+                for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, queue_state=queue_state):
                     if kind == "ping":
                         yield None
                     elif kind == "event":
@@ -6372,8 +6428,8 @@ def make_handler(svc: Service):
                         done = x
                 if done is not None and done["finish"] != "cancel" and not cancel.is_set():
                     yield from asm.finish(done, check)
-            items = self._capture(events(), "responses")
             if not req.get("stream"):
+                items = self._capture(events(), "responses")
                 try:
                     result = responses_api.collect(items)
                 except StructuredOutputError as e:
@@ -6387,7 +6443,16 @@ def make_handler(svc: Service):
                 except ValueError as e:                      # the engine's ERR line
                     return self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
                 return self._json(200, result)
-            self._sse()
+            # a stream takes its queue slot before the first SSE byte: a full queue is then refused with a 429 and a
+            # Retry-After, not with a 200 whose body carries a second HTTP status line
+            queue_state = {"queued": True}
+            try:
+                svc._queue_admit()
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, responses_error_body(str(e), "server_error", code="queue_full"),
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
+            items = self._capture(events(queue_state), "responses")
             last = time.monotonic()
 
             def send(e):
@@ -6395,6 +6460,7 @@ def make_handler(svc: Service):
                                  json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
 
             try:
+                self._sse()
                 for e in items:
                     if e is None:
                         # Codex's idle timeout (5 minutes by default) counts events, not SSE comments: while a long
@@ -6420,6 +6486,10 @@ def make_handler(svc: Service):
                 self._responses_failed(asm, str(e), "structured_output_failed", send)
             except ValueError as e:                          # the engine's ERR after the stream started
                 self._responses_failed(asm, str(e), "server_error", send)
+            except QueueFull as e:                          # backstop: the queue filled up inside the stream
+                self._responses_failed(asm, str(e), "queue_full", send)
+            finally:
+                svc._queue_release(queue_state)              # the slot is given back if the stream never took it
 
         def _responses_failed(self, asm, message, code, send):
             e = asm.failed(message, code)
@@ -6515,12 +6585,24 @@ def make_handler(svc: Service):
             self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
-            events = anthropic_events(svc, req, ids, thinking, tools, max_new, cancel, force=force)
-            events = self._capture(events, "anthropic")
             if not req.get("stream"):
+                events = anthropic_events(svc, req, ids, thinking, tools, max_new, cancel, force=force)
+                events = self._capture(events, "anthropic")
                 return self._json(200, anthropic_collect(events))
-            self._sse()
+            # a stream takes its queue slot before the first SSE byte: a full queue is then refused with a 429 and a
+            # Retry-After, not with a 200 whose body carries a second HTTP status line
+            queue_state = {"queued": True}
             try:
+                svc._queue_admit()
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
+            events = anthropic_events(svc, req, ids, thinking, tools, max_new, cancel, force=force,
+                                      queue_state=queue_state)
+            events = self._capture(events, "anthropic")
+            try:
+                self._sse()
                 for item in events:
                     if item is None:
                         self.wfile.write(b": keep-alive\n\n")
@@ -6545,6 +6627,12 @@ def make_handler(svc: Service):
                 err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            except QueueFull as e:                          # backstop: the queue filled up inside the stream
+                err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            finally:
+                svc._queue_release(queue_state)              # the slot is given back if the stream never took it
 
     return Handler
 
