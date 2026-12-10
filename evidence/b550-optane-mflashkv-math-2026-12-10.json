@@ -1,0 +1,343 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the mFlashKV-versus-Optane math, the live 2026-12-10 B550 Optane/NAND queue-depth measurements, and the parked-item re-evaluation in docs/architecture.md and evidence/b550-optane-mflashkv-math-2026-12-10.json.",
+  "recorded_at": "2026-12-10T09:08:46Z",
+  "agent": "CCR evidence worker",
+  "scope": "Appended one dated work-log entry in docs/architecture.md and wrote this receipt. No C++ code, Python serving code, configuration, or live service was altered or restarted.",
+  "source_revision": "a1c3df950",
+  "source_dirty": true,
+  "source_dirty_note": "Only the two owned paths (docs/architecture.md and evidence/b550-optane-mflashkv-math-2026-12-10.json) were added or modified against clean HEAD a1c3df95040e33e0d8ce37ea015565506513f83c.",
+  "epistemic_status_of_this_receipt": {
+    "hardware_probe_2026_12_10": "reported from parent session's live 2026-12-10 B550 SSH and fio measurements recorded in build/reports/production-serving-2026-12-10/optane-mflashkv-synthesis.md; not re-probed directly from this documentation worker.",
+    "cold_kv_and_prior_baselines": "observed directly in this worker from evidence/b550-optane-cold-kv-2026-10-20.json, evidence/b550-p4800x-optane-live-verification-2026-12-08.json, evidence/qwen-b550-optane-session-store.json, evidence/b550-optuna-and-kv-correction-2026-12-10.json, and scripts/storage_device_manifest.json.",
+    "source_and_paper_anchors": "observed directly in this worker against src/core/kv_file_store.cpp, src/core/kv_tier_hooks.cpp, include/strata/kernels/kv_*.hpp, include/strata/core/kv_coordinator.hpp, src/core/kv_coordinator.cpp, src/program/generate.cpp, docs/KV_DISAGGREGATION.md, docs/OPTANE_KV_TIER.md, docs/architecture.md, evidence/claims-vision-quantization-2026-12-10.json, and /Users/kearm/Archives/upstream/MFlashKV/target/mflashkv_target.c (with MFlashKV paper claims anchored to build/reports/production-serving-2026-12-10/w-mflashkv-facts.txt).",
+    "counterfactual_and_overlap_math": "verified arithmetically by Python calculation in this session from the 2026-10-20 cold-KV counters and 2026-12-10 fio curves; not an executed XFS --kv-tier engine run."
+  },
+  "hardware_probe_2026_12_10": {
+    "host": "b550 (b550-zt)",
+    "ram_gib_total": 91,
+    "ram_gib_available": 45,
+    "gpus": {
+      "model": "2 x NVIDIA GeForce RTX 3090 Ti (24,564 MiB total each, sm_86)",
+      "vram_used_mib": [23584, 23620]
+    },
+    "optane_p4800x": {
+      "device_key": "b550-p4800x-750g",
+      "model": "ET000750KWJTF",
+      "serial": "PHKS826300DP750BGN",
+      "pci_bdf": "0000:05:00.0",
+      "pci_vendor_device": "8086:2701",
+      "pci_subsystem": "1590:025c",
+      "pcie_lnksta": "Speed 8GT/s, Width x4",
+      "mount": "/mnt/optane",
+      "filesystem": "xfs",
+      "free_gib": 468,
+      "smart": {
+        "percentage_used": 1,
+        "data_written": "1.50 PB",
+        "power_on_hours": 52385,
+        "media_and_data_integrity_errors": 0
+      }
+    },
+    "live_fio_2026_12_10": {
+      "parameters": "fio --direct=1 --ioengine=libaio; Optane on XFS /mnt/optane (3.8 GB shard file); Root NVMe CT4000P3PSSD8 on 84%-full ext4 / (545 MiB arrow file)",
+      "optane_xfs": {
+        "4k_randread": {
+          "qd1": {"iops": "58.8k-59.2k", "bw_mib_s": "230-231", "mean_us": 13.37, "p50_us": 12.99, "p99_us": 18.56, "p99_9_us": 40.70, "max_us": 73.9},
+          "qd4": {"iops": "166k", "bw_mib_s": 648},
+          "qd8": {"iops": "169k", "bw_mib_s": 659},
+          "qd16": {"iops": "169k", "bw_mib_s": 658},
+          "qd32": {"iops": "166k", "bw_mib_s": 649}
+        },
+        "128k_randread": {
+          "qd1": {"iops": "13.9k", "bw_mib_s": 1737},
+          "qd16": {"iops": "20.1k", "bw_mib_s": 2518},
+          "qd32": {"iops": "20.1k", "bw_mib_s": 2518}
+        },
+        "132k_randread": {
+          "block_bytes": 135168,
+          "qd1": {"iops": "13.5k", "bw_mib_s": 1737, "bw_mb_s": 1822, "mean_us": 63.64, "p99_us": 92.0, "max_us": 130.0},
+          "qd4": {"iops": "19.5k", "bw_mib_s": 2519, "bw_mb_s": 2642, "mean_us": 194.11, "p99_us": 229.0, "max_us": 305.0},
+          "qd8_qd16_qd32": {"iops": "19.5k", "bw_mib_s": "2518-2519"}
+        },
+        "1m_seq_read_qd16": {"iops": 2547, "bw_mib_s": 2547, "bw_mb_s": 2671}
+      },
+      "root_nvme_84pct_full_ext4": {
+        "device_key": "b550-root-nvme-4tb",
+        "model": "CT4000P3PSSD8",
+        "4k_randread": {
+          "qd1_latency_sampled": {"iops": 483, "mean_us": 2061.89, "p99_us": 6259.0, "max_us": 8143.0},
+          "qd1_clean_sweep": {"iops": 7415, "bw_mib_s": 29.0},
+          "qd4": {"iops": "27.4k", "bw_mib_s": 107},
+          "qd8": {"iops": "48.9k", "bw_mib_s": 191},
+          "qd16": {"iops": "79.0k", "bw_mib_s": 309},
+          "qd32": {"iops": "115k", "bw_mib_s": 450},
+          "prior_clean_region_baseline_2026_12_08": {"iops": "16204-16463", "mean_us": "56.85-57.73", "p99_us": "59.65-60.16", "max_us_up_to": 4480.74}
+        },
+        "132k_randread": {
+          "qd1": {"iops": "790-1536", "bw_mib_s": "102-198", "mean_us": 1255.33, "p99_us": 5669.0, "max_us": 84907.0},
+          "qd4": {"iops": "983-5760", "bw_mib_s": "127-743", "mean_us": 4056.44, "p99_us": 6456.0, "max_us": 13974.0},
+          "qd16": {"iops": "10.8k", "bw_mib_s": 1391}
+        },
+        "1m_seq_read_qd16": {"iops": 2870, "bw_mib_s": 2871, "bw_mb_s": 3010}
+      },
+      "mflashkv_table1_ssd_reference": {
+        "source": "MFlashKV-MiniMax.pdf Table 1 p. 7",
+        "4k_local_fio_qd1": {"p50_us": 32.3, "p99_us": 37.1},
+        "4k_remote_single": {"p50_us": 65.6, "p99_us": 82.4},
+        "4k_remote_64_batch": {"p50_us": 137.0, "p99_us": 155.7, "us_per_block": 2.14},
+        "optane_4k_qd1_p50_speedup_vs_mflashkv_local": 2.49,
+        "optane_4k_qd1_p50_speedup_vs_mflashkv_remote_single": 5.05
+      }
+    }
+  },
+  "arithmetic_comparison": {
+    "kv_geometry": {
+      "minimax_m4_mflashkv": {
+        "offloaded_layers": 66,
+        "attention": "Shared-KV MQA, 128 Q heads, 1 shared 256-dim vector",
+        "bytes_per_token_per_layer_fp8": 256,
+        "tokens_per_block": 16,
+        "bytes_per_block": 4096,
+        "top_k_blocks": 128,
+        "top_k_tokens": 2048,
+        "touched_per_step_before_dedup_mib": 33.0,
+        "active_miss_traffic_bs10_to_128_mb_per_step": "5.9-205.9 across 32 SSDs"
+      },
+      "qwen4_35b_a3b_strata": {
+        "total_layers": 40,
+        "gdn_linear_layers": 30,
+        "qsa_sparse_layers": 10,
+        "full_attention_interval": 4,
+        "n_head_kv": 2,
+        "head_dim": 256,
+        "page_size_tokens": 4,
+        "idx_top_k_tokens": 2048,
+        "idx_top_k_blocks": 512,
+        "formats": {
+          "fp16": {"bytes_per_tok": 2048, "bytes_per_4tok_block": 8192, "bytes_per_32blk_group": 262144, "mod_4096": 0, "top2048_10_layers_mib": 40.00},
+          "int8_and_fp8": {"bytes_per_tok": 1056, "bytes_per_4tok_block": 4224, "bytes_per_32blk_group": 135168, "mod_4096": 0, "top2048_10_layers_mib": 20.62, "per_1m_ctx_slot_gib": 10.3125},
+          "k8v4": {"bytes_per_tok_header_sum": 816, "bytes_per_4tok_block": 3264, "bytes_per_32blk_group": 104448, "mod_4096_at_32blk": 2048, "blocks_for_4k_align": 64, "bytes_per_64blk_group": 208896, "optane_kv_tier_doc_table_bytes_per_tok_discrepancy": 1104},
+          "q4_0": {"bytes_per_tok": 576, "bytes_per_4tok_block": 2304, "bytes_per_32blk_group": 73728, "bytes_per_16blk_group": 36864, "mod_4096": 0, "top2048_10_layers_mib": 11.25, "per_1m_ctx_slot_gib": 5.625}
+        }
+      }
+    },
+    "cold_kv_2026_10_20_decomposition": {
+      "source": "evidence/b550-optane-cold-kv-2026-10-20.json",
+      "filesystem": "exfat (pre-2026-12-08 XFS reformat)",
+      "l1_groups_per_layer": 8,
+      "l2_write_bytes": 103809024,
+      "published_groups": 768,
+      "groups_per_layer_flash_next_12_qsa": 64,
+      "group_bytes_int8": 135168,
+      "qwen4_35b_l1_64_groups_10_layers_mib": 82.50,
+      "l2_reads": 756560,
+      "l2_read_bytes": 102262702080,
+      "l1_hits": 38313,
+      "engine_host_restores": 794873,
+      "l1_hit_rate": 0.0482,
+      "l1_miss_rate": 0.9518,
+      "read_amplification": 985.104,
+      "exposed_prompt_s": 1013.2901,
+      "exposed_decode_s": 6.8059,
+      "exposed_total_s": 1020.0960,
+      "amortized_us_per_l2_read": 1348.33,
+      "effective_read_rate_total_on_mb_s": 93.51,
+      "effective_read_rate_prompt_on_mb_s": 94.12,
+      "optane_132k_qd1_device_us": 63.64,
+      "optane_device_share_pct": 4.72,
+      "software_exfat_overhead_us": 1284.69,
+      "software_exfat_share_pct": 95.28
+    },
+    "counterfactual_xfs_and_hit_rate": {
+      "at_95_18_pct_miss_756560_reads": {
+        "optane_xfs_qd1_s": 48.15,
+        "optane_xfs_qd4_s": 38.80,
+        "speedup_vs_1020_10s": "21.2x-26.3x",
+        "root_nvme_84pct_full_qd4_to_qd1_s": "769.64-949.73"
+      },
+      "at_mflashkv_93_8_pct_l1_hit_49282_misses": {
+        "optane_xfs_qd1_s": 3.14,
+        "optane_xfs_qd4_s": 2.53,
+        "root_nvme_84pct_full_qd4_to_qd1_s": "50.13-61.87"
+      }
+    },
+    "inter_qsa_hide_window": {
+      "single_stream_decode_ms_per_tok": {
+        "layer_split_short": 9.17,
+        "kv_grow_short": 11.74,
+        "kv_grow_14k": 28.82
+      },
+      "four_layer_window_ms": "0.92-2.88",
+      "optane_qd4_132k_groups_delivered": "17.9-56.2 (2.3K-7.2K tokens)",
+      "optane_qd4_4k_blocks_delivered": "152-478",
+      "root_nvme_84pct_full_qd4_132k_groups_delivered": "0.9-2.8 (2.8 at 14K)"
+    },
+    "concurrency_24_plus_capacity_and_restore": {
+      "b550_free_ram_gib": 45,
+      "optane_free_gib": 468,
+      "full_112k_session_file_gb": 1.956,
+      "optane_capacity_in_full_112k_sessions": 239,
+      "paused_128k_int8_kv_only_gb": {"c24": 33.2, "c48": 66.4},
+      "paused_full_session_files_gb": {"c24": 47.0, "c48": 93.9},
+      "qsa_kv_restore_ms_at_2642_mb_s": {"14k_q4_to_int8": "31-57", "128k_q4_to_int8": "286-524"},
+      "prefill_recompute_s_at_2000_to_4000_tok_s": {"14k": "3.6-7.2", "128k": "32.8-65.5"},
+      "restore_speedup_vs_recompute": "63x-125x",
+      "measured_2026_10_20_exfat_112626_tok_restore_s": 2.232,
+      "measured_2026_10_20_112626_tok_prefill_s": 41.233,
+      "measured_exfat_restore_speedup": "18.5x"
+    }
+  },
+  "parked_and_mflashkv_reevaluation": {
+    "revived_or_far_more_viable_on_optane": [
+      {
+        "items": ["P3", "C31", "C32", "Gap 2", "Gap 3"],
+        "topic": "--kv-tier cold KV tier with exact-LRU and submit_read prefetch",
+        "anchors": ["docs/KV_DISAGGREGATION.md:670-700", "src/core/kv_file_store.cpp:134", "src/core/kv_tier_hooks.cpp:249,262-269", "evidence/claims-vision-quantization-2026-12-10.json:374-394"],
+        "reason": "95.28% of the 2026-10-20 slowdown was software/exFAT/l1=8 thrash (985.104x read amp), not Optane (63.64 us at 132K QD1, 2,519 MiB/s QD4). Needs O_DIRECT+flock, zero-copy into paged slots without QsaState::host mirror to save host RAM, larger L1, and submit_read across the 0.92-2.88 ms window."
+      },
+      {
+        "items": ["C01", "P29", "Gap 4"],
+        "topic": "Shared content-addressed prefix and multi-session checkpoint pool at C=24+",
+        "anchors": ["docs/architecture.md:5402-5413", "docs/KV_DISAGGREGATION.md:701-712", "evidence/claims-vision-quantization-2026-12-10.json:44-53"],
+        "reason": "B550's 45 GiB free RAM overflows at C=24..48 long sessions (33.2-66.4 GB INT8 KV alone, 47-94 GB session files); 468 GiB free Optane holds 239 full 112K sessions and restores 14K-128K KV in 31-524 ms (63-125x faster than recomputing prefill)."
+      },
+      {
+        "items": ["C33", "C34", "mFlashKV Ideas 2-5"],
+        "topic": "Small-block 4 KiB KV, global exact-LRU, prefill-tail warm-up, selection prefetch",
+        "anchors": ["docs/architecture.md:5835-5841", "evidence/claims-vision-quantization-2026-12-10.json:396-417", "include/strata/kernels/qsa.hpp:117-119"],
+        "reason": "Optane's 12.99 us p50 / 18.56 us p99 4K QD1 read beats mFlashKV's local SSD (32.3/37.1 us) by 2.49x and eliminates NAND GC tails (6,259 us p99 on root NVMe), making 4K/small-block reads and 21-40 MiB prefill-tail warm-up (8-16 ms at 2.52 GiB/s) viable."
+      },
+      {
+        "items": ["C23"],
+        "topic": "Preemption via pause/evict-to-Optane",
+        "anchors": ["evidence/claims-vision-quantization-2026-12-10.json:286-294", "docs/architecture.md:5371,5398-5400"],
+        "reason": "Once serving preemption is wired, evicting KV to Optane and restoring in 31-524 ms beats 3.6-65.5 s drop-and-reprefill."
+      },
+      {
+        "items": ["C42", "C39"],
+        "topic": "PLE --ple-io direct and expert disk-offload below pinned RAM",
+        "anchors": ["docs/architecture.md:3939-3960,5839", "evidence/claims-vision-quantization-2026-12-10.json:462-470,495-505"],
+        "reason": "C42 already flipped on Optane (707x row-probe improvement to 331,705-348,489 rows/s). For C39 at 99.1-99.5% expert hit rate (0.4-0.7 missed 1.32 MiB slots/tok), Optane costs ~0.26 ms/tok vs ~1.2-1.7 ms/tok on NAND, viable for models exceeding 91 GiB RAM even though Qwen4-35B-A3B already fits."
+      }
+    ],
+    "conditional_on_software_fixes": [
+      {
+        "items": ["P6", "P28"],
+        "topic": "--kv-tier with --batch and --layer-split",
+        "anchors": ["docs/KV_DISAGGREGATION.md:418,541-542", "docs/OPTANE_KV_TIER.md:352", "src/program/generate.cpp:3132", "evidence/b550-dual-3090ti-direct-card-tests-2026-12-09.json:21-22", "docs/architecture.md:147"],
+        "reason": "Needs stage/slot coordinator keys and keeping L2 DMA on CPU-root GPU1 (26.2 GB/s H2D) instead of chipset GPU0 (2.9 GB/s H2D)."
+      },
+      {
+        "items": ["Gap 1", "C35"],
+        "topic": "Cross-process store sharing with O_DIRECT and flock",
+        "anchors": ["docs/KV_DISAGGREGATION.md:653-668,775-786", "include/strata/core/kv_coordinator.hpp:70-88", "src/core/kv_file_store.cpp:134", "evidence/claims-vision-quantization-2026-12-10.json:420-427"],
+        "reason": "Include model_id and system_prompt_hash in kv_tier_session_id and add O_DIRECT + flock in kv_file_store.cpp."
+      }
+    ],
+    "still_parked_regardless_of_optane": [
+      {
+        "items": ["mFlashKV Idea 7", "P17"],
+        "topic": "mflashkv_target.ko GPU-driven NVMe",
+        "anchors": ["docs/architecture.md:5843", "/Users/kearm/Archives/upstream/MFlashKV/target/mflashkv_target.c:238"],
+        "reason": "Requires sm_90+ or Ascend 950 (B550 GPUs are sm_86), RoCEv2, and non-Intel PCI vendor IDs (0x1e3b, 0x144d, 0x19e5; excludes Intel 0x8086)."
+      },
+      {
+        "items": ["B1/P15", "B2/P16", "mFlashKV Idea 6/P18"],
+        "topic": "MLA, CSA2, and trained KV representation co-design",
+        "anchors": ["docs/architecture.md:5842,5850-5858", "evidence/claims-vision-quantization-2026-12-10.json:508-524"],
+        "reason": "Model-weight-gated; Qwen4-35B-A3B is GQA 16Q:2KV."
+      },
+      {
+        "items": ["P14", "P13/C37", "P11", "P19", "bulk sequential"],
+        "topic": "DP attention, multi-node P/D disaggregation, multi-host Mooncake, cluster queues, bulk sequential storage",
+        "anchors": ["docs/architecture.md:4187-4189,5736-5747,5808-5811"],
+        "reason": "Multi-machine/multi-engine topology gates; on bulk sequential 1 MiB QD16, root NAND (2,871 MiB/s) beats Optane (2,547 MiB/s)."
+      }
+    ]
+  },
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "storage_measurements": [
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-p4800x-750g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+        "role": "live 2026-12-10 B550 Optane P4800X QD/block-size measurement for mFlashKV comparison"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-root-nvme-4tb",
+        "media_class": "flash-3d-nand",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 132k QD1/4/16, 1M seq QD16 on 84-percent-full ext4 /",
+        "role": "live 2026-12-10 B550 root NAND NVMe control against Optane P4800X"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "evidence_json_valid",
+      "command": "python3 -m json.tool evidence/b550-optane-mflashkv-math-2026-12-10.json >/dev/null",
+      "exit_code": 0,
+      "result": "valid JSON"
+    },
+    {
+      "name": "docs_check",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "result": "PASS readme-reference-split, docs-authorities, docs-index-coverage, docs-links"
+    },
+    {
+      "name": "resident_budget_check",
+      "command": "python3 scripts/check_resident_budget.py",
+      "exit_code": 0,
+      "result": "PASS resident-budget"
+    },
+    {
+      "name": "storage_device_check",
+      "command": "python3 scripts/check_storage_device.py",
+      "exit_code": 0,
+      "result": "PASS storage-device"
+    },
+    {
+      "name": "structure_check",
+      "command": "python3 scripts/check_structure.py",
+      "exit_code": 0,
+      "result": "PASS required-authorities, claude-symlink, agent-contract, architecture-contract, local-state-ignored, github-actions-disabled, durable-evidence"
+    },
+    {
+      "name": "diff_whitespace_check",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "result": "no whitespace errors"
+    },
+    {
+      "name": "owned_paths_only",
+      "command": "git status --short",
+      "exit_code": 0,
+      "result": "only M docs/architecture.md and ?? evidence/b550-optane-mflashkv-math-2026-12-10.json"
+    }
+  ],
+  "non_claims": [
+    "No Strata C++ code was changed or compiled, no production service was touched or restarted, and no --kv-tier engine benchmark ran on XFS in this pass.",
+    "The counterfactual XFS timings (48.15 s / 38.80 s at 95.18% miss and 3.14 s / 2.53 s at 93.8% L1 hit) are arithmetic combining 2026-10-20 cold-KV counters with live 2026-12-10 fio curves and primary source inspection of src/core/kv_file_store.cpp and src/core/kv_tier_hooks.cpp.",
+    "The live B550 hardware and fio numbers on 2026-12-10 were collected by the parent session (build/reports/production-serving-2026-12-10/optane-mflashkv-synthesis.md) and were not re-probed directly from this documentation worker.",
+    "The root NVMe probe (545 MiB arrow file) ran on an 84%-full ext4 filesystem with live fragmentation/GC variance (790-1,536 IOPS at 132 KiB QD1, 483-7,415 IOPS at 4 KiB QD1), so both the clean-region 2026-12-08 baseline and the 84%-full 2026-12-10 probe are reported side by side."
+  ]
+}

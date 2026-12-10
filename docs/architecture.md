@@ -6173,3 +6173,151 @@ proposals, and no tool in the repository enforces them.
 
 The commands behind this entry, their exit codes and the non-claims are in
 [claims, vision, and quantization evidence](../evidence/claims-vision-quantization-2026-12-10.json).
+
+## 2026-12-10 — mFlashKV versus Optane math: why the 14.8x slowdown was 95 percent software and what Optane revives
+
+No Optane-versus-mFlashKV queue-depth, latency, or read-amplification math existed in Strata before this pass. Strata
+had only run one 2026-10-20 exFAT `--kv-tier` cold control (`evidence/b550-optane-cold-kv-2026-10-20.json`) that
+moved `102.26 GB` (`102,262,702,080` bytes) across `756,560` L2 reads (`1,348.3 us` amortized per read, `93.51 MB/s`
+over total tier-on time or `94.12 MB/s` over prompt-on time) and recorded a `14.84x` prompt and `28.97x` decode
+slowdown (`1,020.10 s` combined exposed delta). Live `fio --direct=1 --ioengine=libaio` probes on B550's XFS
+`/mnt/optane` (`ET000750KWJTF`, `8086:2701`, PCI `0000:05:00.0`, `LnkSta 8GT/s x4`, 1% wear, `1.50 PB` written,
+`52,385` power-on hours, `0` integrity errors) confirm that only **4.7%** (`63.64 us` / `1,348.3 us`, exact `4.72%`)
+of that cold-KV stall was Optane device latency, while **95.3%** (`1,284.7 us` per read, exact `95.28%`) was exFAT,
+buffered `KvFileStore::open` without `O_DIRECT` (`src/core/kv_file_store.cpp:134`), per-read `std::vector`
+allocation, byte-by-byte CRC32, 32-iteration `read_block`/`scatter_block` copying into `QsaState::host`
+(`src/core/kv_tier_hooks.cpp:262-269`), synchronous `read_group` blocking (`src/core/kv_tier_hooks.cpp:249`), and
+`--kv-tier-l1 8` thrashing a `99.00 MiB` working set (`l2_write_bytes = 103,809,024 B`, `768` groups) into
+**985.1x** (`985.104x`) read amplification (`95.18%` L1 miss rate). On 4 KiB QD1 random reads, B550's Optane measures
+`12.99 us` p50 / `18.56 us` p99 (`58.8k-59.4k` IOPS), which is **2.49x faster p50** than mFlashKV's own local SSD
+(`32.3 us` p50 / `37.1 us` p99, Table 1 of `MFlashKV-MiniMax.pdf`) and **5.05x faster p50** than mFlashKV's single
+remote read (`65.6 us` p50 / `82.4 us` p99), while eliminating NAND garbage-collection tails (`18.56 us` p99 vs
+`6,259 us` p99 on B550's 84%-full root NVMe).
+
+**Live B550 Optane versus Root NVMe and mFlashKV SSD measurements (`2026-12-10`).** Host B550 holds `91 GiB` RAM
+(`45 GiB MemAvailable`) and dual RTX 3090 Ti cards (`23,584/23,620 MiB` VRAM used at probe time out of `24,564 MiB`
+per card). Optane `ET000750KWJTF` (`b550-p4800x-750g`) was probed on XFS `/mnt/optane` (3.8 GB shard file, `468 GiB`
+free), and Root NVMe `CT4000P3PSSD8` (`b550-root-nvme-4tb`) on 84%-full ext4 `/` (545 MiB arrow file), with
+`fio --direct=1 --ioengine=libaio` alongside mFlashKV paper Table 1 (`MFlashKV-MiniMax.pdf`, p. 7).
+
+| Workload (`direct=1`) | Optane XFS (`ET000750KWJTF`) | Root NVMe 84%-full ext4 (`CT4000P3PSSD8`) | mFlashKV Table 1 SSD |
+| --- | --- | --- | --- |
+| 4 KiB `randread` QD1 | `58.8k-59.2k` IOPS, `230-231 MiB/s`, `13.37 us` mean (`12.99 us` p50, `18.56 us` p99, `40.70 us` p99.9, `73.9 us` max) | Latency pass: `483` IOPS (`2,061.89 us` mean, `6,259 us` p99, `8,143 us` max); clean sweep: `7,415` IOPS (`29.0 MiB/s`); clean-area 2026-12-08 baseline: `16.2k-16.5k` IOPS (`56.85-57.73 us` mean, `59.65-60.16 us` p99, `4,480.7 us` max) | Local `fio` QD1: `32.3 us` p50 / `37.1 us` p99; remote single: `65.6 us` p50 / `82.4 us` p99 |
+| 4 KiB `randread` QD4 / QD8 | QD4 `166k` IOPS (`648 MiB/s`); QD8 `169k` IOPS (`659 MiB/s`) | QD4 `27.4k` IOPS (`107 MiB/s`); QD8 `48.9k` IOPS (`191 MiB/s`) | Not reported per QD |
+| 4 KiB `randread` QD16 / QD32 | QD16 `169k` IOPS (`658 MiB/s`); QD32 `166k` IOPS (`649 MiB/s`) | QD16 `79.0k` IOPS (`309 MiB/s`); QD32 `115k` IOPS (`450 MiB/s`) | Remote 64-block batch: `137.0 us` p50 / `155.7 us` p99 (`2.14 us/block`); 8 SSDs QD128: `20.6 MIOPS` `fio` / `28.2 MIOPS` GPU |
+| 128 KiB `randread` | QD1 `13.9k` IOPS (`1,737 MiB/s`); QD16 `20.1k` IOPS (`2,518 MiB/s`); QD32 `20.1k` IOPS (`2,518 MiB/s`) | Not re-run at 128 KiB | Not reported |
+| 132 KiB `randread` (exact `135,168 B` INT8 group) | QD1 `13.5k` IOPS, `1,737 MiB/s` (`1,822 MB/s`), `63.64 us` mean, `92 us` p99, `130 us` max; QD4 `19.5k` IOPS, `2,519 MiB/s` (`2,642 MB/s`), `194.11 us` mean, `229 us` p99, `305 us` max; QD8/16/32 saturated at `19.5k` IOPS (`2,518-2,519 MiB/s`) | QD1 `790-1,536` IOPS (`102-198 MiB/s`), `1,255.33 us` mean, `5,669 us` p99, `84,907 us` max; QD4 `983-5,760` IOPS (`127-743 MiB/s`), `4,056.44 us` mean, `6,456 us` p99, `13,974 us` max; QD16 `10.8k` IOPS (`1,391 MiB/s`) | N/A (`4 KiB` blocks) |
+| 1 MiB sequential `read` QD16 | `2,547` IOPS, `2,547 MiB/s` (`2,671 MB/s`) | `2,870` IOPS, `2,871 MiB/s` (`3,010 MB/s`), faster than Optane on bulk sequential | Host SSD `1/4` PCIe lane count vs GPU host interfaces |
+
+**KV geometry, cold-KV decomposition, counterfactuals, and C=24+ restore math.** MiniMax-M4 in `MFlashKV-MiniMax.pdf`
+has `66` offloaded layers with Shared-KV MQA (`256 B/tok/layer` FP8, `16` tokens/block = `4,096 B` / `4 KiB`),
+touching `512 KiB/layer` (`33.0 MiB/step` before dedup) and moving `5.9-205.9 MB/step` across `32` SSDs at
+`BS=10..128`. By contrast, Strata's served `Qwen4-35B-A3B` has `40` layers (`30` GDN linear layers with `0` KV
+growth plus `10` QSA sparse attention layers at `full_attention_interval=4`), `2` KV heads, `head_dim=256`,
+`page_size=4` tokens/block, and `idx_top_k=2,048` tokens (`512` blocks). From `src/core/kv_tier_hooks.cpp:25-49`
+and `include/strata/kernels/kv_*.hpp`: FP16 is `2,048 B/tok`, `8,192 B` per 4-token block (`2.00 x 4K`),
+`262,144 B` per 32-block group (`256 KiB`, `0 mod 4096`), `40.00 MiB` top-2048 across 10 layers; INT8 and FP8 are
+`1,056 B/tok`, `4,224 B` per block (`1.031 x 4K`, unaligned), `135,168 B` per 32-block group (`132 KiB` =
+`33 x 4,096 B`, `0 mod 4096`), `20.62 MiB` top-2048 across 10 layers (`10.31 GiB` per 1M-ctx slot); K8V4 is
+`816 B/tok` (`512+16+288` from `kv_tier_hooks.cpp:30-33`, whereas `docs/OPTANE_KV_TIER.md:160` lists `1,104`),
+`3,264 B` per block, `104,448 B` per 32-block group (`2048 mod 4096`, needing `64` blocks = `208,896 B` for 4K
+alignment); and Q4_0 is `576 B/tok`, `2,304 B` per block, `73,728 B` per 32-block group (`72 KiB` = `18 x 4,096 B`,
+or `36,864 B` for `16` blocks), `11.25 MiB` top-2048 across 10 layers (`5.625 GiB` per 1M-ctx slot, matching
+`evidence/b550-optuna-and-kv-correction-2026-12-10.json`).
+
+In the 2026-10-20 cold-KV control (`evidence/b550-optane-cold-kv-2026-10-20.json`), `l2_write_bytes = 103,809,024 B`
+(`99.00 MiB` across `768` groups = `64` groups/layer across `12` Flash-Next QSA layers at `135,168 B/group`), while
+L2 served `756,560` reads (`102,262,702,080 B` = `95.24 GiB`), with `l1_hits = 38,313` and
+`engine_host_restores = 794,873`: a `4.82%` L1 hit rate, `95.18%` miss rate, and `985.104x` read amplification
+caused by `--kv-tier-l1 8` against a 64-group/layer working set (sizing L1 to 64 groups across Qwen4-35B's 10 QSA
+layers takes `82.50 MiB` total). Dividing the exposed delta `1,020.10 s` (`1,013.29 s` prompt + `6.81 s` decode) by
+`756,560` reads yields `1,348.33 us/read`, of which Optane 132 KiB QD1 is `63.64 us` (`4.72%`) and software/exFAT is
+`1,284.69 us` (`95.28%`). Holding the exact `756,560` reads fixed and fixing only `O_DIRECT`/zero-copy on XFS cuts
+device read time to **48.15 s** at Optane QD1 / **38.80 s** at Optane QD4 (21x to 26x faster than `1,020.10 s`), vs
+**769.64 to 949.73 s** on B550's root NAND. At mFlashKV's `93.8%` L1 hit rate (`49,282` misses across `794,873`
+restores), device read time drops to **3.14 s** at Optane QD1 / **2.53 s** at Optane QD4 versus **50.13 to 61.87 s**
+on root NAND. Inside Qwen4-35B's 4-layer inter-QSA decode window (`0.92 ms` at `9.17 ms/tok` layer-split short,
+`1.17 ms` at `11.74 ms/tok` kv-grow short, `2.88 ms` at `28.82 ms/tok` kv-grow 14K), Optane QD4 (`19.5k` IOPS at
+132 KiB, `166k` IOPS at 4 KiB) delivers **17.9 to 56.2 groups of 132 KiB** (`2.3K to 7.2K` tokens) or
+**152 to 478 blocks of 4 KiB**, against **0.9 to 2.8 groups** (`2.8` at 14K) on live root NAND.
+
+At `C=24+` paused sessions, `--kv-resident` pins `5.625 GiB` (Q4_0) or `10.31 GiB` (INT8/FP8) per lane per 1M slot;
+even at `128K` context, 24 paused sessions require `33.2 GB` INT8 KV alone (48 sessions = `66.4 GB`, or `47 to 94 GB`
+as `1.956 GB` full 112K session files), exceeding B550's `45 GiB` free RAM. `/mnt/optane` has `468 GiB` free (`239`
+full 112K session files). Restoring `14K` (`82.6 to 151.4 MB`) or `128K` (`0.755 to 1.384 GB`) QSA KV at Optane's
+`2,642 MB/s` takes **31 to 57 ms** (`14K`) and **286 to 524 ms** (`128K`), compared with **3.6 to 7.2 s** (`14K`)
+and **32.8 to 65.5 s** (`128K`) to recompute prefill at `2,000 to 4,000 tok/s` (63x to 125x faster; even the
+unoptimized 2026-10-20 exFAT restore of `112,626` tokens in `evidence/qwen-b550-optane-session-store.json:52-57`
+took `2.232 s` vs `41.233 s` prefill, `18.5x` faster).
+
+**Parked items and mFlashKV ideas re-evaluated on Optane.**
+
+Bucket A, revived or far more viable on Optane:
+
+- `--kv-tier` cold KV tier (`P3`, `C31`, `C32`; `docs/KV_DISAGGREGATION.md:670-700` Gap 2 exact-LRU and Gap 3 `submit_read` prefetch; `evidence/claims-vision-quantization-2026-12-10.json:374-394`): the 2026-10-20 slowdown was `95.28%` software, exFAT, and `--kv-tier-l1 8` `985.1x` thrashing, not Optane (`13.37 us` 4K, `63.64 us` 132K, `2,519 MiB/s` at QD4+). Closing this requires `O_DIRECT` + `flock` in `src/core/kv_file_store.cpp:134`, zero-copy reads directly into paged slots without the `QsaState::host` scatter copy (`src/core/kv_tier_hooks.cpp:262-269`) so host RAM is actually saved, an L1 budget sized above the active working set, and `submit_read` prefetch across the `0.92-2.88 ms` 4-layer window.
+- Shared content-addressed prefix and multi-session checkpoint pool at `C=24+` (`C01`, `P29`, `Gap 4`; `docs/architecture.md:5402-5413`, `docs/KV_DISAGGREGATION.md:701-712`, `evidence/claims-vision-quantization-2026-12-10.json:44-53`): B550's `45 GiB` free RAM overflows at `C=24..48` long sessions (`33.2 to 66.4 GB` INT8 KV alone, `47 to 94 GB` full session files), whereas `468 GiB` free Optane holds `239` full 112K sessions and restores `14K` to `128K` KV `63x to 125x` faster than recomputing prefill.
+- Small-block 4 KiB / page-aligned KV and mFlashKV Ideas 2, 3, 4, 5 (`C33`, `C34`, `docs/architecture.md:5835-5841`, `evidence/claims-vision-quantization-2026-12-10.json:396-417`): Optane's `12.99 us` p50 / `18.56 us` p99 4 KiB QD1 read beats mFlashKV's local SSD (`32.3 / 37.1 us`) and eliminates NAND GC tails (`6,259 us` p99 on B550 root NVMe), making single-block reads and `21 to 40 MiB` prefill-tail warm-up (`8 to 16 ms` at `2.52 GiB/s`) viable without large-group read amplification (`Gap 2`, `Gap 3`).
+- Preemption via pause/evict-to-Optane (`C23`, `evidence/claims-vision-quantization-2026-12-10.json:286-294`, `docs/architecture.md:5371,5398-5400`): once serving preemption is wired, evicting paused KV to Optane and restoring in `31 to 524 ms` avoids the `3.6 to 65.5 s` drop-and-reprefill penalty.
+- PLE `--ple-io direct` (`C42`, `docs/architecture.md:3939-3960`, `evidence/claims-vision-quantization-2026-12-10.json:495-505`, already rescued by Optane's `707x` row-probe gain over the HDD to `331,705-348,489 rows/s`) and expert disk-offload below pinned RAM (`C39`, `docs/architecture.md:5839`, `evidence/claims-vision-quantization-2026-12-10.json:462-470`): at `99.1% to 99.5%` expert hit rate (`0.4 to 0.7` missed `1.32 MiB` slots/token), Optane adds `~0.26 ms/tok` vs `~1.2 to 1.7 ms/tok` on NAND, viable for future models exceeding `91 GiB` RAM even though current Qwen4-35B-A3B experts already fit in VRAM/RAM.
+
+Bucket B, conditional on software fixes (not blocked by Optane):
+
+- `--kv-tier` with `--batch` and `--layer-split` (`P6`, `P28`; `docs/KV_DISAGGREGATION.md:418,541-542`, `docs/OPTANE_KV_TIER.md:352`, `src/program/generate.cpp:3132`), requiring stage/slot-scoped coordinator wiring and keeping L2 DMA on CPU-root GPU1 (`26.2 GB/s` H2D, `evidence/b550-dual-3090ti-direct-card-tests-2026-12-09.json:21-22`) rather than chipset-attached GPU0 (`2.9 GB/s` H2D, `docs/architecture.md:147`).
+- Cross-process store sharing (`Gap 1`, `C35`; `docs/KV_DISAGGREGATION.md:653-668,775-786`, `include/strata/core/kv_coordinator.hpp:70-88`, `evidence/claims-vision-quantization-2026-12-10.json:420-427`), requiring `model_id` and `system_prompt_hash` in `kv_tier_session_id` alongside `flock` and `O_DIRECT` in `src/core/kv_file_store.cpp:134`.
+
+Bucket C, still parked regardless of Optane (hardware, model, or topology gated):
+
+- mFlashKV Idea 7 (`mflashkv_target.ko`, `P17`, `docs/architecture.md:5843`, `/Users/kearm/Archives/upstream/MFlashKV/target/mflashkv_target.c:238`): requires `sm_90+` or Ascend 950 (B550 GPUs are `sm_86`), RoCEv2, and non-Intel PCI vendor IDs (`0x1e3b`, `0x144d`, `0x19e5`, excluding Intel `0x8086`).
+- MLA (`B1`/`P15`), CSA2 (`B2`/`P16`), and mFlashKV Idea 6 KV co-design (`P18`; `docs/architecture.md:5842,5850-5858`, `evidence/claims-vision-quantization-2026-12-10.json:508-524`): gated by trained model weights (`Qwen4-35B-A3B` is GQA 16Q:2KV).
+- DP attention (`P14`), multi-node P/D disaggregation (`P13`/`C37`), multi-host Mooncake (`P11`), cluster queue mechanisms (`P19`; `docs/architecture.md:5736-5747,5808-5811`), and bulk sequential storage on Optane (`1 MiB` QD16 root NAND `2,871 MiB/s` beats Optane `2,547 MiB/s`, `docs/architecture.md:4187-4189`).
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "storage_measurements": [
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-p4800x-750g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+        "role": "live 2026-12-10 B550 Optane P4800X QD/block-size measurement for mFlashKV comparison"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-root-nvme-4tb",
+        "media_class": "flash-3d-nand",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 132k QD1/4/16, 1M seq QD16 on 84-percent-full ext4 /",
+        "role": "live 2026-12-10 B550 root NAND NVMe control against Optane P4800X"
+      }
+    }
+  ]
+}
+```
+
+**Non-claims.** No Strata C++ code was changed or compiled, no production service was touched or restarted, and no
+`--kv-tier` engine benchmark was executed on XFS in this pass. The live B550 hardware and `fio` numbers above were
+collected by the parent session on 2026-12-10 (`build/reports/production-serving-2026-12-10/optane-mflashkv-synthesis.md`)
+and combined arithmetically with the 2026-10-20 cold-KV control counters (`evidence/b550-optane-cold-kv-2026-10-20.json`)
+and primary source/paper inspection (`src/core/kv_file_store.cpp`, `src/core/kv_tier_hooks.cpp`,
+`MFlashKV-MiniMax.pdf`). The root NVMe 545 MiB arrow probe ran on an 84%-full ext4 filesystem experiencing live
+fragmentation and GC variance (`790-1,536` IOPS at 132 KiB QD1, `483-7,415` IOPS at 4 KiB QD1), so both the
+2026-12-08 clean-area baseline and today's 84%-full measurement are reported side by side.
+
+The structured measurements, derivations, re-evaluation buckets, verification checks, and non-claims are recorded in
+[b550 Optane versus mFlashKV math evidence](../evidence/b550-optane-mflashkv-math-2026-12-10.json).
