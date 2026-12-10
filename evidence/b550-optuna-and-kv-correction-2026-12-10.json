@@ -87,5 +87,29 @@
     "The KV arms were measured on one card with lane B serving but idle, 3 reps after 2 warm-ups, so they are same-day controls rather than long-run averages.",
     "kv-resident and kv-grow are mutually exclusive in the engine; the combined arm ran but behaves like kv-resident alone.",
     "No lane configuration was changed in production; the KV arms ran on a temporary port with lane A stopped and were restored afterwards."
+  ],
+  "corrections": [
+    {
+      "id": "P0-OPTUNA-VERDICT",
+      "subject": "the no-configuration-beats-the-noise-floor verdict is a threshold artifact",
+      "original_claim": "no configuration in this knob set beats the incumbent beyond measurement noise, which is what a 4 percent noise band over 3-rep medians can resolve",
+      "corrected_claim": "0 of 12 trials beat the recorded range threshold 8.2956 = baseline_median 9.0416 minus the full range 0.746. That is an 8.25 percent range (SD 3.547 percent), not a 4 percent band, and the applied bar sat 2.85 to 4.03 standard errors below the median. Under a 1 percent CV floor the threshold is 8.9512, which both the best model trial 8.3775 and the kv-grow arm 8.791 clear. trials_beating_noise_floor 0 is therefore a statement about the threshold, not a result about the knobs.",
+      "why": "the full range was used as a one-sided noise band and mislabeled as 4 percent",
+      "still_open": "a re-run with noise_floor_reps >= 5 under a CV-based floor on a rig that passes the H1 gate",
+      "probe": "tools/b550_optuna_sweep.py re-run with --noise-floor-reps 5 and a CV floor, on pinned clocks",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    },
+    {
+      "id": "P0-KV-DECODE-CLAIM",
+      "subject": "the 2.9 percent decode win is not resolvable at 3 reps",
+      "original_claim": "Decode improves 2.9 percent (9.057 to 8.791 ms/token)",
+      "corrected_claim": "The mechanism is established: residency 0.615 to 0.909, slots 6,300 to 9,305 measured (9,311 predicted), KV pool 11.54 to 17.05 GiB. The decode delta 0.266 ms/token is 0.83 SD and 71.8 percent of the paired 2-SE bar at 3 reps, and the null cross-session baseline drift is 0.200 ms/token (2.26 percent), 75 percent of the claimed effect. Report the mechanism and the slot count; do not report the percentage as a performance result.",
+      "why": "the effect is inside the recorded dispersion and the baseline itself is not unique (8.857, 9.0416, 9.057 across files)",
+      "still_open": "6 paired or 12 unpaired reps per arm with identical binary digest, clock state and per-rep values",
+      "probe": "a paired B550 run under the measurement-receipt protocol",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    }
   ]
 }

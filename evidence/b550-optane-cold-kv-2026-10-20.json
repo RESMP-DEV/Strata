@@ -166,5 +166,18 @@
     "metric": "qd1_4k_randread_latency_us",
     "pattern": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
     "role": "live 3D XPoint versus NAND media-class discriminator on B550"
-  }
+  },
+  "corrections": [
+    {
+      "id": "P0-COLD-KV-RATIOS",
+      "subject": "the 14.84x and 28.97x cold-KV ratios are a single pair with no interval",
+      "original_claim": "the cold tier is about 14.8x slower on the prompt read and about 29x slower on the decode",
+      "corrected_claim": "Single paired run (n=1), no confidence interval computable; an imported-CV 95 percent interval is +/-9.8 percent on the ratio. The arms are not exchangeable (host restore versus NVMe device read through exFAT), the order is not randomized, and the configuration is deliberately adversarial (L1 forced to 8 groups per layer). Keep the correctness result (identical token ids, mean NLL delta exactly 0.0 over 8,191 scored positions); report the ratios as configuration-specific with no interval.",
+      "why": "a single pair was published as a factor to two decimals",
+      "still_open": "alternating paired runs with randomized order, same binary and clocks, 4 pairs for +/-5 percent",
+      "probe": "a paired cold-KV run under the receipt protocol on XFS",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    }
+  ]
 }

@@ -101,7 +101,7 @@ Calibration-source identities, exact-token handling, and resume behavior are in
 | Flash-Next pruning prototype | Use the current vendor Coder GGUF only as a measured as-is control while designing a Strata-owned 256/288/384-expert higher-capacity artifact; the first full-model runtime sweep and 48-layer decode routing trace are recorded in [pruning](PRUNING.md) | Promote only with current shard hashes, representative prompt+decode traces, held-out quality, exact pack inversion, and same-day full-model controls |
 | Flash-Next auxiliary prefiller | Target is a Qwen3.8-Flash-Next prompt-state model trained against the frozen served low-bit decoder; MXFP4 is acceptable and the dense 27B NVFP4 artifact is reference-only. The metadata planner and architecture are implemented host-side, and opt-in literal batched `Prefill::run` STRP v2 capture is implemented and exercised on B550; training, artifact generation, and runtime swapping remain unbuilt | Start with dense/shared adapters plus measured prompt-and-decode hot experts; require phase-masked QADD, GDN/QSA/PLE handoff parity, default-path byte identity when disabled, and many-agent mixed-hit controls before any runtime or quality claim |
 | Disaggregated KV tier | Target design is [KV disaggregation](KV_DISAGGREGATION.md): a coordinator owns L0 VRAM, L1 pinned host slots, L2 local fast NVMe groups (B550's HPE P4800X), and optional L3 shared storage through one `KvBlockStore` ABI. The current `--kv-disk` prototype is quarantined experimental code, not serving-path acceptance | Phase A must move append/read hooks into the actual verify path and support all KV formats; live acceptance requires zero argmax mismatches, mean NLL within `1e-4`, nonzero forced cold reads/evictions, then 600K and 800K matched controls |
-| Performance defaults | Preserve upstream defaults byte-identically | Same-day matched control and exact-output/failure-path evidence |
+| Performance defaults | Preserve upstream defaults byte-identically; two default changes are open and both stay gated: the health endpoint keeps answering 200 until the liveness versus readiness contract is decided, and the single `--layer-split` deployment default is promoted on its own paired proof, decoupled from the multi-GPU KV-tier and elastic-KV rewrite | Same-day matched control and exact-output/failure-path evidence |
 | Public artifact policy | Private RESMP-DEV mirror; no GitHub Actions or upstream push | Explicit current-task authorization for anything outward-facing |
 
 ## Contracts to preserve
@@ -6908,3 +6908,140 @@ than by rewriting history.
 
 The full table, the verdict list, the withdrawal list and the protocol are recorded in
 [the measurement-validity receipt](../evidence/measurement-validity-2026-12-10.json).
+
+## 2026-12-10 - Fix stratification: three items removed, the gates named, one candidate recovered
+
+**The direct answer.** The proposed fix list was stratified into realistic increments and then cross-checked by
+a frontier judgment model, and the cross-check changed the plan. Three items are wrong against source and leave
+the plan: the SYCL peer predicate, the reserve auto-shrink guard, and GPU-DMA expert residency out of the
+page-locked arena. Seven Track-1 items move behind explicit design gates: the health endpoint (`T1-03`), the KV-tier
+host mirror (`T1-07`), the prefetch hook (`T1-08`), the session identity (`T1-09`), the converter class (`T1-12`),
+the per-stage KV pool (`T1-13`, with `T2-03` merged into it), and the KV VRAM claim (`T1-14`). `P4`, `P5`, `T2-02`,
+`T2-04`, `T2-06`, `T2-07` and `T2-08` are design-gated as well. One item moves ahead of a rewrite it was wrongly gated on: the
+single `--layer-split` deployment default no longer waits for the multi-GPU KV-tier and elastic-KV rewrite. One
+candidate was missing entirely and is now recorded: the batch-slot release ordering in the serving path. The
+labels were re-read against source for the three refutations, the `T1-06` alignment anchor and the `R3` admit
+sites; everything else stays a judgment-tier read of the repository.
+
+**The labels.** One closed label set, every row with a primary anchor.
+
+| Label | Items | Count |
+| --- | --- | --- |
+| `verified-in-source` | T1-01, T1-02, T1-04, T1-05, T1-06, T1-10, P1, P2, P3 | 9 |
+| `blocked-on-design` | T1-03, T1-07, T1-08, T1-09, T1-12, T1-13, T1-14, T1-16, P4, P5, T2-02, T2-03, T2-04, T2-06, T2-07, T2-08 | 16 |
+| `blocked-on-host` | T2-01, T2-09, T1-18 | 3 |
+| `needs-probe` | T1-17 | 1 |
+| `wrong` | T1-11, T1-15, T2-05 | 3 |
+
+A 33rd row, `T1-19`, is labeled `needs-probe` by the parent: its anchors are read from source.
+
+**The increments.** **A**, host-side with no GPU and no design decision: `T1-01`, `T1-02`, `T1-04`, `T1-05`,
+`T1-06`, `T1-16a`, touching `serve/server.py`, `serve/images.py`, `src/core/kv_file_store.cpp` and
+`scripts/check_docs.py`, checked by `just serve-tests`, `python3 scripts/check_kv_coordinator.py` as pure host
+C++, and `python3 scripts/check_docs.py`. **B**, host-side but needs a decision: `T1-03`, `T1-14`, `T1-16b`,
+where the decisions are the health liveness versus readiness contract, the KV VRAM claim source, and contract
+ownership including `docs/semantics.md`. **C**, needs an accelerator build: `T1-10`, `T1-18b` with its paired
+re-measurement, `T1-17` as a read-only probe, and the KV-tier C++ cluster `T1-07`, `T1-08` and `T1-09` once
+their design gates clear. **D**, a format bump or a new mechanism: `T1-13` merged with `T2-03`, and `T1-12`
+once a converter class is chosen.
+
+**The reorder, and the moves that change what ships first.**
+
+1. `T1-01`, `T1-02`, `T1-04` and `T1-05` move up, ahead of the B550 rig. The earlier plan blocked
+   host-side Python serving fixes on B550 clock-pinning proof; they are checked by `just serve-tests` with no
+   GPU time.
+2. `T1-06` moves up and is uncoupled from `T1-09`. `payload_offset_` is already aligned up to 4096
+   at `src/core/kv_file_store.cpp:185`, so `O_DIRECT` needs no format bump. It is still not a two-line change:
+   the 156 byte header, the 40 byte group entry, the heap vector buffer and the K8V4 group size are unaligned,
+   so Linux `O_DIRECT` needs buffered metadata and a fallback, and macOS cannot catch the `EINVAL` because it
+   has no `O_DIRECT`.
+3. `T1-16` splits: the dangling-reference scanner in `scripts/check_docs.py` needs no owner decision
+   and moves to stage A, while authoring the four normative contracts stays in stage B.
+4. `T1-18b` is uncoupled from `T1-13` and `T2-03` and moves into stage C, with an explicit
+   non-claims note that the KV pool stays in VRAM until `T2-03` and `T1-13` land. This is the one item that
+   moved ahead of a rewrite it was wrongly gated on.
+5. `T1-17` becomes a read-only probe, because the mechanism already exists.
+6. `P4` and `P5` move after `P1` to `P3`, and the `T1-18a` to `P1` edge is dropped, because `P1` is a
+   standalone JSON validator and does not depend on the deploy manifest.
+7. The withdrawals move after the `P5` schema decision, so appending corrections does not produce a
+   fourth schema variant. This turn settled that by adopting one canonical nine-key schema.
+
+**The corrections applied this turn.** Four withdrawals were specified and never applied to the original
+receipts; they are now applied with one canonical schema.
+
+| File | Correction id | What it withdraws |
+| --- | --- | --- |
+| `evidence/b550-optuna-and-kv-correction-2026-12-10.json` | `P0-OPTUNA-VERDICT` | the sweep verdict was a threshold artifact, not a result about the knobs |
+| `evidence/b550-optuna-and-kv-correction-2026-12-10.json` | `P0-KV-DECODE-CLAIM` | the decode delta is inside the recorded dispersion, so the percentage is not a performance result |
+| `evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json` | `P0-TWO-LANE-ORDERING` | the two-lane ordering is not resolvable at the recorded reps; the layer-split comparison is resolvable and stands |
+| `evidence/b550-optane-cold-kv-2026-10-20.json` | `P0-COLD-KV-RATIOS` | the ratios are one pair with no interval; the correctness result is kept |
+| `evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json` | `P0-KV-BUDGET-FIELD` | the per-1K-context budget figure was a stale field, not a measurement |
+
+One more annotation was added to `evidence/b550-optane-mflashkv-math-2026-12-10.json`. The `HIDE-WINDOW-INPUT`
+correction had already withdrawn the hide window, but three derived fields and one idea reason still stated the
+withdrawn values with no pointer. The fields are now marked WITHDRAWN in place with the original strings kept,
+and a `HIDE-WINDOW-RESIDUAL` correction entry records the change. The sourced windows are 0.760 to 0.879 ms,
+which is 14.8 to 17.1 groups or 126 to 146 blocks per window.
+
+**The runbooks, and why `R3` must be fixed before anything is executed.** Eight runbooks were drafted and the
+judgment model found a defect in each. `R3` is the mandatory one: moving `_queue_admit()` before `prepare()`
+while keeping the old call double-counts the queue depth at `serve/server.py:3501`, self-rejects with 429 at
+`depth == MAX_QUEUE_DEPTH - 1` at `serve/server.py:3493`, and leaks a slot because `_queue_release` decrements
+once at `serve/server.py:3513-3528`. `R3` must enumerate all six admit sites, not only the three route handlers:
+`serve/server.py:3556` (`Service.slot_action`), `:3864` (`Service.load`), `:4601` (`Service._run`, only when
+`queue_state` is None), `:6372`, `:6495` and `:6641`, and also the four direct decrements of
+`self.status["queued"]` at `:3561`, `:3590`, `:3869` and `:3886`, which bypass `_queue_release`. It must release
+in a `finally` block, pass `queue_state` into both the stream and the non-stream branch, and use
+`STRATA_MAX_QUEUE_DEPTH` from `serve/server.py:272` rather than the internal `STRATA_ENGINE_QUEUE_MAX` from
+`serve/server.py:313`. The other seven runbooks (`R1` receipt and gate, `R2` paired run and dispersion, `R4` health and drain, `R5`
+`O_DIRECT` and zero-copy, `R6` prefetch and L1 sizing, `R7` deployment cutover, `R8` correction process) each
+need edits: `R4` must gate on the liveness versus readiness decision, `R5` must handle the unaligned header,
+group entry, vector buffer and K8V4 group, `R6` must use `submit_read` with `wait_read` at a real pre-attention
+boundary and add the coordinator wait test to the host check script, and `R8` is settled on one canonical
+corrections schema.
+
+**The first PR set, as commands to run.** Every command below is a command to run, not a result.
+
+1. PR 1, `P1` plus `P2` plus `P3`: `python3 -m unittest tools.test_measurement_receipt -v`, then
+   `validate`, `verify-pair` and `verdict` on a complete receipt, a valid pair and a mismatched pair,
+   then the repository gate `just quality`.
+2. PR 2, `T1-01` plus `T1-02`: `.venv/bin/python -m unittest serve.test_queue_bound
+   serve.test_images serve.test_responses -v`, then `just serve-tests`, then `just quality`.
+3. PR 3, `T1-04` plus `T1-05`: `.venv/bin/python -m unittest serve.test_lifecycle
+   serve.test_http_limits serve.test_lockup_bounds serve.test_server -v`, then `just serve-tests`, then `just
+   quality`.
+4. PR 4, `T1-06` plus the KV-check hygiene: `python3 scripts/check_kv_coordinator.py` as pure host
+   C++, then `python3 scripts/check_kv_tier_config.py --self-test`, then `just quality`.
+5. PR 5, `T1-16a`: `python3 scripts/check_docs.py`, then `python3 -m unittest discover -s
+   scripts/tests -v`, then `just quality`.
+
+One owner sign-off on the canonical corrections schema and the optimizer gate stage name then unlocks PR 6, `P4`
+plus `P5` plus `T1-18a`, which also needs no host time.
+
+**The one thing to stop doing.** Stop gating the single-engine `--layer-split` deployment default (`T1-18b`) on
+the multi-GPU KV-tier and elastic-KV rewrite (`T1-13` plus `T2-03`). Single `--layer-split` already runs today
+without `--kv-grow`, so tying its promotion to the `T1-06`, `T1-07`, `T1-08`, `T2-03` and `T1-13` chain holds
+the fastest measured serving configuration behind a multi-subsystem C++ and CUDA redesign whose host-mirror,
+prefetch-hook and per-stage pool boundaries are not designed. Ship `T1-18b` on its own 6 to 7 rep paired proof,
+with a non-claims note that the KV pool release waits on `T2-03` and `T1-13`, and defer `T1-13` and `T2-01`
+through `T2-09` until `P1` through `P5`, the rig and `T1-18b` have landed.
+
+The full label table, the refutations with their verification commands, the reorder, the increments, the
+corrections, the runbook fixes and the PR set are recorded in the
+[fix-stratification receipt](../evidence/fix-stratification-2026-12-10.json).
+
+**Non-claims.** No Strata C++ or Python source was changed or compiled, no build was run, no test suite was run,
+no SSH was used, and no service was started, stopped or restarted. The state changes in this unit of work are this entry, the
+fix-stratification receipt, the four corrections arrays in the Optuna and KV, two-tier, cold-KV and quant landscape
+receipts, the withdrawal annotation plus one correction entry in the Optane math receipt, and the resident-budget
+declaration in the quant landscape receipt (23.66 GB trunk resident, 11.52 GB engram streamed, 35.18 GB total,
+transcribed from that file's own figures).
+Every label except the rows the parent verified is a judgment-tier read of the repository, not a verified fact,
+and the four worker reports are untrusted input used for item titles and detail only. The eight runbooks are
+proposed processes, not executed ones, and every acceptance command quoted from them is a command to run.
+`T1-19` is labeled `needs-probe`: its anchors are read from source and its effect at concurrency 24 and above is
+unmeasured. The build synthesis table carried `T1-18` under `verified-in-source`, which was a transcription error
+taken from the earlier triage table; the receipt follows the judgment report, which labels it `blocked-on-host`
+because the default cutover needs a B550 re-measurement. The earlier triage table in this file labels the anchor
+verified-in-source. `just quality` was deliberately not run in this pass because it writes
+outside the owned paths; the parent runs it.

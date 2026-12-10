@@ -320,9 +320,9 @@
         ],
         "correction": "the earlier 9.17/11.74/28.82 ms/token inputs were 1000/total-throughput and 1000/client-side-output_tok_s, not engine decode_ms_tok; the two sourced windows are 0.760 and 0.879 ms, not 0.92/1.17/2.88"
       },
-      "four_layer_window_ms": "0.92-2.88",
-      "optane_qd4_132k_groups_delivered": "17.9-56.2 (2.3K-7.2K tokens)",
-      "optane_qd4_4k_blocks_delivered": "152-478",
+      "four_layer_window_ms": "0.92-2.88 (WITHDRAWN by corrections.HIDE-WINDOW-INPUT: the sourced windows are 0.760-0.879 ms)",
+      "optane_qd4_132k_groups_delivered": "17.9-56.2 (2.3K-7.2K tokens) (WITHDRAWN with the 0.92-2.88 ms window; corrected 14.8-17.1 groups, see corrections.HIDE-WINDOW-INPUT)",
+      "optane_qd4_4k_blocks_delivered": "152-478 (WITHDRAWN with the 0.92-2.88 ms window; corrected 126-146, see corrections.HIDE-WINDOW-INPUT)",
       "root_nvme_84pct_full_qd4_132k_groups_delivered": "0.9-2.8 (2.8 at 14K)"
     },
     "concurrency_24_plus_capacity_and_restore": {
@@ -369,7 +369,7 @@
           "src/core/kv_tier_hooks.cpp:249,262-269",
           "evidence/claims-vision-quantization-2026-12-10.json:374-394"
         ],
-        "reason": "95.28% of the 2026-10-20 slowdown was software/exFAT/l1=8 thrash (985.104x read amp), not Optane (63.64 us at 132K QD1, 2,519 MiB/s QD4). Needs O_DIRECT+flock, zero-copy into paged slots without QsaState::host mirror to save host RAM, larger L1, and submit_read across the 0.92-2.88 ms window."
+        "reason": "95.28% of the 2026-10-20 slowdown was software/exFAT/l1=8 thrash (985.104x read amp), not Optane (63.64 us at 132K QD1, 2,519 MiB/s QD4). Needs O_DIRECT+flock, zero-copy into paged slots without QsaState::host mirror to save host RAM, larger L1, and submit_read across the 0.92-2.88 ms window (WITHDRAWN, see corrections.HIDE-WINDOW-INPUT: 0.760-0.879 ms)."
       },
       {
         "items": [
@@ -595,6 +595,12 @@
       "subject": "the inter-QSA hide-window arithmetic used throughput-derived step times instead of engine decode times",
       "correction": "The window is the engine decode_ms_tok divided by the 10 QSA layers. The measured layer-split decode is 7.6043 ms/token and the kv-grow decode is 8.791 ms/token, giving 0.760 and 0.879 ms windows, not 0.92, 1.17 and 2.88 ms. At Optane QD4 that is 14.8-17.1 groups of 132 KiB or 126-146 blocks of 4 KiB per window, against 0.9-2.8 groups on live root NAND. The 14K leg of the earlier claim is withdrawn because no engine decode_ms_tok is recorded at 14K.",
       "still_open": "the qualitative conclusion stands (Optane can hide roughly an order of magnitude more groups per window than live root NAND); the absolute group counts are lower than previously recorded"
+    },
+    {
+      "id": "HIDE-WINDOW-RESIDUAL",
+      "subject": "the withdrawn hide-window figures still lived in three derived fields and one idea reason",
+      "correction": "those fields are now marked WITHDRAWN in place with the original strings kept; the corrected values are 0.760-0.879 ms, 14.8-17.1 groups and 126-146 blocks per window",
+      "still_open": "none"
     }
   ]
 }
