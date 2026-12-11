@@ -283,7 +283,7 @@ def read_api_key(path: str) -> tuple[str, str]:
     if not isinstance(config, dict):
         raise ValueError(f"{path} does not hold a JSON object")
     key = config.get("api_key")
-    if isinstance(key, list):                       # a lane may carry several valid keys
+    if isinstance(key, list):  # a lane may carry several valid keys
         key = key[0] if key else None
     if not isinstance(key, str) or not key:
         raise ValueError(f'{path} has no "api_key" string')
@@ -331,8 +331,15 @@ def summarize(samples: Sequence[float]) -> dict[str, float | int | None]:
     """The distribution of one sample series: the count, the mean, the extremes and the
     p50, p95 and p99."""
     if not samples:
-        return {"count": 0, "mean": None, "min": None, "max": None, "p50": None, "p95": None,
-                "p99": None}
+        return {
+            "count": 0,
+            "mean": None,
+            "min": None,
+            "max": None,
+            "p50": None,
+            "p95": None,
+            "p99": None,
+        }
     ordered = sorted(samples)
     return {
         "count": len(ordered),
@@ -411,7 +418,7 @@ def measure_request(
             _read_stream(response, sample, arrivals)
             if sample.error_kind is None:
                 sample.ok = True
-    except urllib.error.HTTPError as exc:            # an HTTPError is an URLError: catch it first
+    except urllib.error.HTTPError as exc:  # an HTTPError is an URLError: catch it first
         sample.http_status = exc.code
         sample.error_kind = "unauthorized" if exc.code == 401 else "http_error"
         sample.error = f"HTTP {exc.code}: {_read_error_body(exc)}"
@@ -449,8 +456,8 @@ def _read_stream(response: Any, sample: RequestSample, arrivals: list[float]) ->
         arrived = time.perf_counter()
         line = raw.decode("utf-8", "replace").strip()
         if not line.startswith("data:"):
-            continue                           # an SSE comment (a keep-alive) or a blank line
-        data = line[len("data:"):].strip()
+            continue  # an SSE comment (a keep-alive) or a blank line
+        data = line[len("data:") :].strip()
         if data == "[DONE]":
             break
         try:
@@ -475,7 +482,7 @@ def _read_stream(response: Any, sample: RequestSample, arrivals: list[float]) ->
                 continue
             piece = (delta.get("content") or "") + (delta.get("reasoning_content") or "")
             if not piece:
-                continue                       # the role chunk carries no content yet
+                continue  # the role chunk carries no content yet
             arrivals.append(arrived)
         usage = chunk.get("usage")
         if isinstance(usage, dict):
@@ -705,7 +712,7 @@ def _mean_of_new_rows(after: dict[str, Any], before: dict[str, Any], key: str) -
         return None
     old_rows = before.get("rows")
     old_rows = old_rows if isinstance(old_rows, list) else []
-    new_rows = rows[:max(0, len(rows) - len(old_rows))]
+    new_rows = rows[: max(0, len(rows) - len(old_rows))]
     values = _numeric_column(new_rows, key)
     return statistics.fmean(values) if values else None
 
@@ -815,10 +822,12 @@ def aggregate_cell(
     errors = [sample for sample in samples if not sample.ok]
     passes = [sample for sample in samples if slo_pass(sample, slo_ttft_ms, slo_itl_p99_ms)]
     output_tokens = sum(sample.completion_tokens or 0 for sample in samples)
-    prompt_token_values = [sample.prompt_tokens for sample in samples
-                           if sample.prompt_tokens is not None]
-    sources = {sample.completion_token_source for sample in samples
-               if sample.completion_token_source}
+    prompt_token_values = [
+        sample.prompt_tokens for sample in samples if sample.prompt_tokens is not None
+    ]
+    sources = {
+        sample.completion_token_source for sample in samples if sample.completion_token_source
+    }
     prompts = [sample.prompt_sha_prefix for sample in warmup_samples]
     prompts += [sample.prompt_sha_prefix for sample in samples]
     prompts = [value for value in prompts if value is not None]
@@ -826,8 +835,9 @@ def aggregate_cell(
         "label": label,
         "concurrency": concurrency,
         "prompt_repeat": prompt_repeat,
-        "prompt_tokens": (int(round(statistics.median(prompt_token_values)))
-                           if prompt_token_values else None),
+        "prompt_tokens": (
+            int(round(statistics.median(prompt_token_values))) if prompt_token_values else None
+        ),
         "prompt_tokens_source": "engine_usage" if prompt_token_values else "unavailable",
         "prompt_chars": len(build_prompt(prompt_repeat, nonce, 0)),
         "timestamp": "",
@@ -919,31 +929,58 @@ def build_parser() -> argparse.ArgumentParser:
         "and SLO goodput across concurrency levels and prompt lengths.",
     )
     parser.add_argument("--port", type=int, help="the lane's TCP port")
-    parser.add_argument("--key-file", help="the lane's server config JSON; its api_key is read "
-                        "from there")
-    parser.add_argument("--concurrency", default="1,2,4",
-                        help="comma-separated concurrency levels (default: 1,2,4)")
-    parser.add_argument("--prompt-repeat", default="12,100,400",
-                        help="comma-separated prompt repeat counts (default: 12,100,400)")
-    parser.add_argument("--reps", type=int, default=DEFAULT_REPS,
-                        help="timed requests per cell (default: 8)")
-    parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP,
-                        help="untimed requests before each cell (default: 2)")
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
-                        help="the socket timeout of one request in seconds (default: 300)")
-    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS,
-                        help="max_tokens per request (default: 256)")
+    parser.add_argument(
+        "--key-file", help="the lane's server config JSON; its api_key is read from there"
+    )
+    parser.add_argument(
+        "--concurrency", default="1,2,4", help="comma-separated concurrency levels (default: 1,2,4)"
+    )
+    parser.add_argument(
+        "--prompt-repeat",
+        default="12,100,400",
+        help="comma-separated prompt repeat counts (default: 12,100,400)",
+    )
+    parser.add_argument(
+        "--reps", type=int, default=DEFAULT_REPS, help="timed requests per cell (default: 8)"
+    )
+    parser.add_argument(
+        "--warmup",
+        type=int,
+        default=DEFAULT_WARMUP,
+        help="untimed requests before each cell (default: 2)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_S,
+        help="the socket timeout of one request in seconds (default: 300)",
+    )
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=DEFAULT_MAX_TOKENS,
+        help="max_tokens per request (default: 256)",
+    )
     parser.add_argument("--label", default="", help="a label for the run, copied into every cell")
-    parser.add_argument("--nonce", default=None,
-                        help="the prompt nonce; a unique one is made when it is absent")
-    parser.add_argument("--slo-ttft-ms", type=float, default=DEFAULT_SLO_TTFT_MS,
-                        help="the TTFT threshold of the SLO in milliseconds (default: 2000)")
-    parser.add_argument("--slo-itl-p99-ms", type=float, default=DEFAULT_SLO_ITL_P99_MS,
-                        help="the per-request ITL p99 threshold of the SLO in milliseconds "
-                        "(default: 50)")
+    parser.add_argument(
+        "--nonce", default=None, help="the prompt nonce; a unique one is made when it is absent"
+    )
+    parser.add_argument(
+        "--slo-ttft-ms",
+        type=float,
+        default=DEFAULT_SLO_TTFT_MS,
+        help="the TTFT threshold of the SLO in milliseconds (default: 2000)",
+    )
+    parser.add_argument(
+        "--slo-itl-p99-ms",
+        type=float,
+        default=DEFAULT_SLO_ITL_P99_MS,
+        help="the per-request ITL p99 threshold of the SLO in milliseconds (default: 50)",
+    )
     parser.add_argument("--json-out", help="write the JSON report to this path")
-    parser.add_argument("--selftest", action="store_true",
-                        help="run the self test against a fake loopback server")
+    parser.add_argument(
+        "--selftest", action="store_true", help="run the self test against a fake loopback server"
+    )
     return parser
 
 
@@ -1084,13 +1121,21 @@ class _FakeLane:
 
         add(0.0, {"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]})
         for index in range(self.tokens):
-            add(self.pre_delay if index == 0 else self.token_gap,
-                {"choices": [{"index": 0, "delta": {"content": f" tok{index}"}}]})
-        add(self.token_gap, {
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 100, "completion_tokens": self.tokens,
-                      "total_tokens": 100 + self.tokens},
-        })
+            add(
+                self.pre_delay if index == 0 else self.token_gap,
+                {"choices": [{"index": 0, "delta": {"content": f" tok{index}"}}]},
+            )
+        add(
+            self.token_gap,
+            {
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": self.tokens,
+                    "total_tokens": 100 + self.tokens,
+                },
+            },
+        )
         lines.append((0.0, b"data: [DONE]\n"))
         lines.append((0.0, b"\n"))
         return lines
@@ -1117,8 +1162,14 @@ class _FakeLane:
         """Count one request as closed and add its history row."""
         with self.lock:
             self.in_flight -= 1
-            self.rows.append({"time": time.time(), "hit_rate": 0.9, "pcie_share": 0.1,
-                              "output_tokens": self.tokens})
+            self.rows.append(
+                {
+                    "time": time.time(),
+                    "hit_rate": 0.9,
+                    "pcie_share": 0.1,
+                    "output_tokens": self.tokens,
+                }
+            )
             self.totals["requests"] += 1
             self.totals["output_tokens"] += self.tokens
             self.totals["prompt_tokens"] += 100
@@ -1129,8 +1180,7 @@ class _FakeLane:
         try:
             server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.handler())
         except OSError as exc:
-            print(f"note: this host forbids listening sockets ({exc}); the in-process path "
-                  "is used")
+            print(f"note: this host forbids listening sockets ({exc}); the in-process path is used")
             return None
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -1152,7 +1202,7 @@ class _FakeLane:
             protocol_version = "HTTP/1.1"
 
             def log_message(self, *args: Any) -> None:
-                pass                     # the self test keeps its output clean
+                pass  # the self test keeps its output clean
 
             def do_POST(self) -> None:  # noqa: N802 - the name http.server uses
                 length = int(self.headers.get("Content-Length") or 0)
@@ -1280,8 +1330,10 @@ def selftest() -> int:
     check(
         "the ITL samples are the gaps between successive content arrivals",
         len(intervals) == 4
-        and all(_close(actual, expected, 1e-6)
-                for actual, expected in zip(intervals, [0.010, 0.020, 0.030, 0.040], strict=False))
+        and all(
+            _close(actual, expected, 1e-6)
+            for actual, expected in zip(intervals, [0.010, 0.020, 0.030, 0.040], strict=False)
+        )
         and inter_token_intervals([0.0]) == [],
         repr(intervals),
     )
@@ -1322,18 +1374,20 @@ def selftest() -> int:
         port = lane.start_server()
         if port is not None:
             try:
-                with urllib.request.urlopen(f"http://{HOST}:{port}{METRICS_PATH}",
-                                             timeout=5) as probe:
+                with urllib.request.urlopen(
+                    f"http://{HOST}:{port}{METRICS_PATH}", timeout=5
+                ) as probe:
                     probe.read()
                 print(f"note: the loopback server is on 127.0.0.1:{port}")
             except OSError as exc:
-                print(f"note: the loopback server is not reachable ({exc}); the in-process "
-                      "path is used")
+                print(
+                    f"note: the loopback server is not reachable ({exc}); the in-process "
+                    "path is used"
+                )
                 lane.close()
                 port = None
         if port is None:
-            transport = unittest.mock.patch("urllib.request.urlopen",
-                                             side_effect=lane.fake_urlopen)
+            transport = unittest.mock.patch("urllib.request.urlopen", side_effect=lane.fake_urlopen)
             transport.start()
             port = 18081
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1387,28 +1441,50 @@ def selftest() -> int:
             )
             check(
                 "the request JSON shape is stable",
-                all(set(detail) == set(REQUEST_KEYS)
-                    for cell in report["cells"] for detail in cell["request_detail"]),
-                repr([sorted(set(detail) ^ set(REQUEST_KEYS))
-                      for cell in report["cells"] for detail in cell["request_detail"]]),
+                all(
+                    set(detail) == set(REQUEST_KEYS)
+                    for cell in report["cells"]
+                    for detail in cell["request_detail"]
+                ),
+                repr(
+                    [
+                        sorted(set(detail) ^ set(REQUEST_KEYS))
+                        for cell in report["cells"]
+                        for detail in cell["request_detail"]
+                    ]
+                ),
             )
             check(
                 "every timed request succeeded and carried its own timings",
-                all(cell["requests"] == 4 and cell["errors"] == 0 and cell["requests_ok"] == 4
-                    for cell in report["cells"])
-                and all(detail["ttft_ms"] is not None and detail["wall_ms"] is not None
-                        and detail["itl_ms"]
-                        for cell in report["cells"] for detail in cell["request_detail"]),
+                all(
+                    cell["requests"] == 4 and cell["errors"] == 0 and cell["requests_ok"] == 4
+                    for cell in report["cells"]
+                )
+                and all(
+                    detail["ttft_ms"] is not None
+                    and detail["wall_ms"] is not None
+                    and detail["itl_ms"]
+                    for cell in report["cells"]
+                    for detail in cell["request_detail"]
+                ),
                 repr([(cell["requests"], cell["errors"]) for cell in report["cells"]]),
             )
             check(
                 "the completion token count comes from the engine's usage chunk",
-                all(detail["completion_tokens"] == 6
+                all(
+                    detail["completion_tokens"] == 6
                     and detail["completion_token_source"] == "engine_usage"
                     and detail["prompt_tokens"] == 100
-                    for cell in report["cells"] for detail in cell["request_detail"]),
-                repr([detail["completion_tokens"] for cell in report["cells"]
-                      for detail in cell["request_detail"]][:8]),
+                    for cell in report["cells"]
+                    for detail in cell["request_detail"]
+                ),
+                repr(
+                    [
+                        detail["completion_tokens"]
+                        for cell in report["cells"]
+                        for detail in cell["request_detail"]
+                    ][:8]
+                ),
             )
             check(
                 "the closed loop keeps the concurrency level in flight",
@@ -1422,32 +1498,41 @@ def selftest() -> int:
             )
             check(
                 "every request carried its own prompt",
-                len(lane.prompts) == len(set(lane.prompts))
-                and len(lane.prompts) == 3 * (4 + 1),
+                len(lane.prompts) == len(set(lane.prompts)) and len(lane.prompts) == 3 * (4 + 1),
                 f"{len(lane.prompts)} prompts, {len(set(lane.prompts))} distinct",
             )
             check(
                 "every cell records one distinct prompt per request",
-                all(cell["prompts_sent"] == 5 and cell["unique_prompts"] == 5
-                    for cell in report["cells"]),
+                all(
+                    cell["prompts_sent"] == 5 and cell["unique_prompts"] == 5
+                    for cell in report["cells"]
+                ),
                 repr([(cell["prompts_sent"], cell["unique_prompts"]) for cell in report["cells"]]),
             )
             check(
                 "the /metrics capture holds the replica count and the expert-cache columns",
-                all(cell["metrics_delta"].get("available") is True
+                all(
+                    cell["metrics_delta"].get("available") is True
                     and cell["metrics_delta"].get("replicas") == 0
                     and _close(cell["metrics_delta"].get("hit_rate_mean_new_rows"), 0.9)
                     and _close(cell["metrics_delta"].get("pcie_share_mean_new_rows"), 0.1)
                     and cell["metrics_delta"]["totals"]["requests"] == 5
-                    for cell in report["cells"]),
+                    for cell in report["cells"]
+                ),
                 repr([cell["metrics_delta"] for cell in report["cells"]][:1]),
             )
             check(
                 "the goodput of the cells matches their SLO pass counts",
-                all(_close(cell["goodput"], cell["slo_pass"] / cell["requests"])
-                    for cell in report["cells"]),
-                repr([(cell["goodput"], cell["slo_pass"], cell["requests"])
-                      for cell in report["cells"]]),
+                all(
+                    _close(cell["goodput"], cell["slo_pass"] / cell["requests"])
+                    for cell in report["cells"]
+                ),
+                repr(
+                    [
+                        (cell["goodput"], cell["slo_pass"], cell["requests"])
+                        for cell in report["cells"]
+                    ]
+                ),
             )
             stdout2 = io.StringIO()
             with contextlib.redirect_stdout(stdout2), contextlib.redirect_stderr(io.StringIO()):
