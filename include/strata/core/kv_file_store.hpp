@@ -70,6 +70,10 @@ public:
     /// is the same expression it was before the direct path existed.
     int buffered_open_flags() const { return buffered_open_flags_; }
 
+    /// The live descriptors, exposed so tests can inspect kernel flags directly via fcntl().
+    int buffered_fd() const { return fd_; }
+    int direct_fd() const { return fd_direct_; }
+
     /// The store closes its file when it goes away. The exclusive writer lock lives on that file, so a store
     /// that is not closed would keep the file locked against every other writer.
     ~KvFileStore() { close(); }

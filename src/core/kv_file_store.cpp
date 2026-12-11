@@ -5,12 +5,14 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <vector>
 
 #ifdef _WIN32
 #include <io.h>
+#include <malloc.h>
 #else
 #include <fcntl.h>
 #include <sys/file.h>
@@ -27,10 +29,12 @@
 // The L2 file store uses POSIX file calls (pread, pwrite, ftruncate). The Windows equivalents are not provided
 // yet, so on Windows the store REFUSES every operation rather than compiling calls it cannot make. The tier is
 // opt-in and off on Windows until this changes; the refusal is explicit so a caller knows why.
+#ifndef STRATA_KV_FILE_STORE_POSIX
 #if defined(_WIN32)
 #define STRATA_KV_FILE_STORE_POSIX 0
 #else
 #define STRATA_KV_FILE_STORE_POSIX 1
+#endif
 #endif
 
 namespace strata::core {
@@ -66,12 +70,26 @@ bool direct_requested() {
 class AlignedBuffer {
 public:
     explicit AlignedBuffer(size_t bytes) {
+#if STRATA_KV_FILE_STORE_POSIX
         // std::aligned_alloc needs the size to be a multiple of the alignment. The direct path only runs when
         // the group's size is a multiple of 4096, so the group's size is always such a multiple here.
         void* memory = std::aligned_alloc((size_t) kDirectAlign, bytes);
         data_ = static_cast<uint8_t*>(memory);
+#elif defined(_WIN32)
+        // Windows/MSVC omits std::aligned_alloc from <cstdlib>; match src/core/conversation_file.cpp.
+        void* memory = _aligned_malloc(bytes, (size_t) kDirectAlign);
+        data_ = static_cast<uint8_t*>(memory);
+#else
+        (void) bytes;
+#endif
     }
-    ~AlignedBuffer() { std::free(data_); }
+    ~AlignedBuffer() {
+#if STRATA_KV_FILE_STORE_POSIX
+        std::free(data_);
+#elif defined(_WIN32)
+        _aligned_free(data_);
+#endif
+    }
     AlignedBuffer(const AlignedBuffer&) = delete;
     AlignedBuffer& operator=(const AlignedBuffer&) = delete;
 
@@ -338,8 +356,13 @@ bool KvFileStore::read_exact(uint64_t offset, void* dst, size_t bytes, std::stri
     auto* out = static_cast<uint8_t*>(dst);
     while (done < bytes) {
         const ssize_t got = ::pread(fd_, out + done, bytes - done, (off_t) (offset + done));
-        if (got <= 0) {
+        if (got < 0) {
+            if (errno == EINTR) continue;
             error = std::string("kv file store: the read failed: ") + std::strerror(errno);
+            return false;
+        }
+        if (got == 0) {
+            error = "kv file store: the read failed: short read";
             return false;
         }
         done += (size_t) got;
@@ -360,8 +383,13 @@ bool KvFileStore::write_exact(uint64_t offset, const void* src, size_t bytes, st
     const auto* in = static_cast<const uint8_t*>(src);
     while (done < bytes) {
         const ssize_t put = ::pwrite(fd_, in + done, bytes - done, (off_t) (offset + done));
-        if (put <= 0) {
+        if (put < 0) {
+            if (errno == EINTR) continue;
             error = std::string("kv file store: the write failed: ") + std::strerror(errno);
+            return false;
+        }
+        if (put == 0) {
+            error = "kv file store: the write failed: short write";
             return false;
         }
         done += (size_t) put;
@@ -386,12 +414,17 @@ bool KvFileStore::read_group_bytes(uint64_t offset, void* dst, size_t bytes, std
         auto* out = static_cast<uint8_t*>(dst);
         while (done < bytes) {
             const ssize_t got = ::pread(fd_direct_, out + done, bytes - done, (off_t) (offset + done));
-            if (got <= 0) {
+            if (got < 0) {
+                if (errno == EINTR) continue;
                 if (errno == EINVAL) {
                     leave_direct("the filesystem refused the direct transfer");
                     break;
                 }
                 error = std::string("kv file store: the read failed: ") + std::strerror(errno);
+                return false;
+            }
+            if (got == 0) {
+                error = "kv file store: the read failed: short read";
                 return false;
             }
             done += (size_t) got;
@@ -415,12 +448,17 @@ bool KvFileStore::write_group_bytes(uint64_t offset, const void* src, size_t byt
         const auto* in = static_cast<const uint8_t*>(src);
         while (done < bytes) {
             const ssize_t put = ::pwrite(fd_direct_, in + done, bytes - done, (off_t) (offset + done));
-            if (put <= 0) {
+            if (put < 0) {
+                if (errno == EINTR) continue;
                 if (errno == EINVAL) {
                     leave_direct("the filesystem refused the direct transfer");
                     break;
                 }
                 error = std::string("kv file store: the write failed: ") + std::strerror(errno);
+                return false;
+            }
+            if (put == 0) {
+                error = "kv file store: the write failed: short write";
                 return false;
             }
             done += (size_t) put;
@@ -532,7 +570,9 @@ bool KvFileStore::put(const KvBlockPut& put_request, std::string& error) {
     }
     if (group + 1 > group_count_) {
         // The store grows: the group directory and the payload area follow.
+#if STRATA_KV_FILE_STORE_POSIX
         const uint64_t old_groups = group_count_;
+#endif
         group_count_ = group + 1;
 #if STRATA_KV_FILE_STORE_POSIX
         if (::ftruncate(fd_, (off_t) (payload_offset_ + group_count_ * group_bytes_)) != 0) {
