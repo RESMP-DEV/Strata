@@ -7045,3 +7045,75 @@ taken from the earlier triage table; the receipt follows the judgment report, wh
 because the default cutover needs a B550 re-measurement. The earlier triage table in this file labels the anchor
 verified-in-source. `just quality` was deliberately not run in this pass because it writes
 outside the owned paths; the parent runs it.
+
+## 2026-12-10 - PR set 1: host-side docs scanner, measurement receipt, KV store, admission, deadline and drain
+
+**The direct answer.** Six host-side items from PR set 1 landed on `main` across thirteen commits from
+`b4fb46022` to `e4718c0a7`: the `docs-references` scanner, the `strata-measurement-receipt-v1` tooling and gate,
+the KV file store writer lock and opt-in direct I/O, single-slot queue admission before `load()` and
+`prepare()` across text and image routes, the opt-in whole-request deadline, and the opt-in bounded SIGTERM
+drain, followed by five repair commits addressing 16 findings (12 defect, 3 risk, 1 nit) from a read-only
+adversarial frontier review. All new runtime behaviors are opt-in and off by default, and `just quality` is
+green on a clean tree at `e4718c0a7`. Each item is implemented and exercised by host tests, none is measured
+on real hardware.
+
+| Item | Commits | What changed | Default |
+| --- | --- | --- | --- |
+| Docs scanner (`T1-16a`) | `33f34ccc6`, `b559c28fa` | `scripts/check_docs.py` scans source and markdown for boundary-delimited `docs/<path>.md` citations, checks case-sensitive paths and heading anchors, and allowlists 12 cited absent documents (75 citing-file entries, 0 violations); tests in `scripts/tests/test_check_docs.py` (14 then 24 tests) | Always on in `check_docs.py` and `just quality` |
+| Measurement receipt (`P1`-`P3`) | `f74b22090`, `6862e5cff`, `aa2b9f932` | `tools/measurement_receipt.py` implements `validate`, `verify-pair` and `verdict` (2-SE bar, Welch unpaired, `d2(3)=1.693`, `d2(5)=2.326`, no range noise bands); `scripts/check_measurement_receipt.py` sweeps `evidence/` for v1 receipts without judging legacy files; tests in `tools/test_measurement_receipt.py` (24 then 38) and `scripts/tests/test_check_measurement_receipt.py` (7 then 10) | Self-test wired into `just quality`; 0 tracked v1 receipts |
+| KV file store (`T1-06`) | `28a26cddc`, `45ff3d9bc`, `db851713b` | Fixed 3 stale cites in `scripts/check_kv_tier_config.py` (24 tests) and added `kv_coordinator_wait_test` to `scripts/check_kv_coordinator.py`; `src/core/kv_file_store.cpp` takes a non-blocking exclusive `flock` at open, closes in destructor, is non-copyable, adds opt-in `STRATA_KV_STORE_DIRECT` for 4096-aligned payloads with buffered fallback, and guards `AlignedBuffer` and `EINTR`/short-transfer loops; tests in `src/core/kv_file_store_test.cpp` | `flock` on by default; `STRATA_KV_STORE_DIRECT` off by default |
+| Queue admission (`T1-01`, `T1-02`) | `633a6c992`, `e4718c0a7` | OpenAI chat, `/v1/responses`, Anthropic and image jobs (`serve/images.py`) take 1 queue slot before `svc.load()` and `svc.prepare()` and release it once in `finally`; `Service.load(queue_state)` avoids double admit; full queue returns 429 + `Retry-After`; tests in `serve/test_admit_before_prepare.py` (10) and `serve/test_image_admission.py` (8) | Always on on text and image routes |
+| Request deadline (`T1-05`) | `11848bba0`, `e4718c0a7` | `STRATA_REQUEST_DEADLINE_S` bounds text and image requests (including load wait) inside the existing `_watch_client` thread with no added thread or timer, returning 503 before the first byte on expiry with outcome `deadline`; tests in `serve/test_request_deadline.py` (7 then 12) | Off by default (`0`) |
+| SIGTERM drain (`T1-04`) | `4e7624994`, `51f69fe0c`, `e4718c0a7` | `STRATA_DRAIN_S` refuses new inference/image/slot/load requests with 503, waits up to the bound for in-flight requests (allowing active-drain MCP round 2 to re-queue), guards started SSE streams, then runs `run_closers()`; a second signal exits at once with a 5 s reap bound; tests in `serve/test_sigterm_drain.py` (7 then 17) | Off by default (`0`) |
+
+**Verification.** At `e4718c0a7` on a clean tree (`source_dirty` false), `just quality` exited 0 with
+`aggregate_passed` true across 27 checks: `serve-tests` ran 945 tests, OK, 11 skipped, in 343.233 s;
+`script-tests` ran 243 tests, OK; `kv-coordinator` built and ran 10 ctest tests including
+`kv_file_store_test` and `kv_coordinator_wait_test`; `compression-tools` ran 199 tests, OK, 3 skipped
+(including 38 in `tools.test_measurement_receipt`); and `measurement-receipt`, `docs-index`,
+`resident-budget` and `storage-device` all exited 0. Earlier in the unit before the repairs, the whole serve
+suite passed at 902 tests after `633a6c992` and 926 inside the gate at `4e7624994`, and the targeted
+admission and image sets passed in 15 of 16 runs; the 1 unreproduced failure was traced to a test race that
+was removed in `e4718c0a7`, after which the targeted set passed 8 consecutive runs.
+
+**Decisions.** The parent enabled the KV store `flock` by default because it changes nothing for a single
+writer, while keeping `STRATA_KV_STORE_DIRECT`, `STRATA_REQUEST_DEADLINE_S` and `STRATA_DRAIN_S` opt-in and
+off by default so the default runtime path stays byte-identical. `/v1/responses` full-queue refusals keep
+`error.type` `server_error` with `code` `queue_full` to match the existing route body. Deliberate edge and
+error-case changes are recorded: taking the queue slot early counts a request in `status["queued"]` during
+`load()` and `prepare()`; buffered store transfer loops retry `EINTR` and report zero-length transfers as
+short read/write; started SSE streams block late second status lines; and a client disconnecting during load
+wait releases its place instead of loading the engine for an absent reader. No design-gated item was
+touched (`/health` status, optimizer gate stage, corrections schema, or `--layer-split` default). Because
+the first worker lane corrupted output three times with raw tool-call markers on the serving step, serving
+steps moved to the Google AI Ultra lane, and because sandboxed workers cannot write `.git`, every commit was
+created by the parent from each worker worktree and cherry-picked onto `main`.
+
+**What is not exercised.** The Linux `O_DIRECT` path in `src/core/kv_file_store.cpp` was compiled only as
+inactive code because this macOS host has no `O_DIRECT`; the store `flock` was tested between two open
+descriptors in one process rather than across two separate OS processes; no real engine binary, GPU, CUDA,
+HIP, SYCL or B550 run occurred; and neither `STRATA_REQUEST_DEADLINE_S` nor `STRATA_DRAIN_S` was enabled on
+a live production lane (nothing on the B550 lanes was changed or restarted).
+
+**Open items.**
+
+- Batch-slot release ordering (`T1-19`) remains unprobed.
+- Enabling `STRATA_DRAIN_S` or `STRATA_REQUEST_DEADLINE_S` on the B550 lane units is a live service change
+  that was not made, so both stay off in production until an operator sets them.
+- `StrataEngine.close()` can take up to its three existing 20 s stages after the `STRATA_DRAIN_S` bound has
+  passed.
+- A slot save sent after a SIGTERM drain began is refused like any other new work, so a session that lived
+  only in engine RAM and was not saved earlier is not saved.
+- The anchor check in `scripts/check_docs.py` follows the common heading-slug rule and may need adjusting for
+  an exotic heading.
+- The second MCP round of a multi-round request is refused at a full queue when no drain is running, as it
+  was before this unit.
+
+The full commit list, verification results, worker run records, decisions and open items are recorded in
+[the PR set 1 receipt](../evidence/pr-set-1-2026-12-10.json).
+
+**Non-claims.** Each item is implemented and exercised by host tests, none is measured on real hardware. No
+raw storage latency or throughput figure and no resident byte total is claimed here. `just quality` was not
+re-run in this documentation pass because it writes outside the two owned paths. Legacy receipts in
+`evidence/` were not migrated or re-judged by `scripts/check_measurement_receipt.py`. Pre-repair suite
+counts (902, 926 and 15 of 16) are cited from parent session records rather than retained gate logs.
