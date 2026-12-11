@@ -1,0 +1,868 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the live B550 relaunch of strata-qwen4.service (lane A) and strata-qwen4-b.service (lane B) onto main serving code at 70c1080ea, the four tooling commits (09de377f2..9d9ff0b7e), and the paired control-versus-treatment serving benchmark and telemetry on lane A.",
+  "recorded_at": "2026-12-11T03:30:16Z",
+  "agent": "Gemini 4 Hydrogen documentation worker",
+  "scope": "Documentation and durable evidence only in this pass. Records the live deploy and serving measurements executed by the parent session on B550 (ssh b550-zt) and the four tooling commits on main (09de377f2..9d9ff0b7e). Status: measured on real hardware on lane A only; descriptive comparison, not a protocol verdict.",
+  "source_revision": "70c1080ea579175d77c2e07b1f328b427bc3f419",
+  "final_revision": "9d9ff0b7e3f965e172a88339bf1ad49a87e6ca0e",
+  "source_dirty": false,
+  "source_dirty_note": "At 9d9ff0b7e before this documentation pass, /Users/kearm/Strata on branch main was clean. This pass edits only docs/architecture.md and creates evidence/b550-relaunch-2026-12-11.json, left uncommitted for the parent to commit because the shared .git directory is read-only in this sandbox.",
+  "epistemic_status_of_this_receipt": {
+    "tooling_commits": "verified directly from git log 70c1080ea..9d9ff0b7e on /Users/kearm/Strata.",
+    "rig_and_artifacts": "verified programmatically from build/reports/relaunch-20261211/out/old/snapshot.json and out/new/snapshot-idle.json.",
+    "results_and_gpu_telemetry": "verified programmatically from build/reports/relaunch-20261211/out/comparison.json.",
+    "measurement_receipts_and_verdicts": "verified locally by running tools/measurement_receipt.py validate on all 24 receipts (24/24 exit 0) and verdict on all 12 pairs (12/12 refused, exit 1), plus parent session protocol notes.",
+    "deploy_and_host_execution": "recorded from parent session execution on b550 (ssh b550-zt) and build/reports/relaunch-20261211/brief-docs.txt.",
+    "documentation_checks": "verified live in this pass by running the six acceptance checks on the final written files."
+  },
+  "inputs": {
+    "comparison": "build/reports/relaunch-20261211/out/comparison.json",
+    "old_snapshot": "build/reports/relaunch-20261211/out/old/snapshot.json",
+    "new_snapshot_idle": "build/reports/relaunch-20261211/out/new/snapshot-idle.json",
+    "non_claims": "build/reports/relaunch-20261211/out/non_claims.json",
+    "lane_b_arm_result": "build/reports/relaunch-20261211/out/laneB/arms/laneB-new-c8-c8-r12.json",
+    "old_receipts_dir": "build/reports/relaunch-20261211/out/old/receipts",
+    "new_receipts_dir": "build/reports/relaunch-20261211/out/new/receipts"
+  },
+  "deploy": {
+    "before": {
+      "lanes": [
+        {
+          "unit": "strata-qwen4.service",
+          "lane": "A",
+          "port": 18081,
+          "health": 200,
+          "state": "idle"
+        },
+        {
+          "unit": "strata-qwen4-b.service",
+          "lane": "B",
+          "port": 18082,
+          "health": 200,
+          "state": "idle"
+        }
+      ],
+      "working_directory": "/home/kearm/strata-deploy-20261210",
+      "command": "python -m serve.server",
+      "strata_max_queue_depth": 8,
+      "running_since": "2026-12-09 23:12 PST",
+      "serve_server_py_sha256_prefix": "04a760a0",
+      "matches_main": false
+    },
+    "after": {
+      "archive_source_revision": "70c1080ea",
+      "archive_paths": [
+        "chat.py",
+        "setup.py",
+        "serve",
+        "tools"
+      ],
+      "archive_file_count": 286,
+      "working_directory": "/home/kearm/strata-deploy-20261211",
+      "serve_server_py_sha256_prefix": "4377c270",
+      "serve_images_py_sha256_prefix": "b6afeb9f",
+      "matches_main": true
+    },
+    "drop_ins": {
+      "drop_in_file": "20-deploy-20261211.conf",
+      "units": [
+        "strata-qwen4.service",
+        "strata-qwen4-b.service"
+      ],
+      "setting": "WorkingDirectory=/home/kearm/strata-deploy-20261211",
+      "systemd_action": "daemon-reload"
+    },
+    "tests_on_host": {
+      "interpreter": "lane's own Python interpreter on B550",
+      "modules": [
+        "test_admit_before_prepare",
+        "test_image_admission",
+        "test_request_deadline",
+        "test_sigterm_drain",
+        "test_queue_bound"
+      ],
+      "tests_ran": 59,
+      "result": "OK"
+    },
+    "restart_timings": {
+      "lane_a": {
+        "unit": "strata-qwen4.service",
+        "port": 18081,
+        "restarted_when": "idle",
+        "loaded_after_s": 23.0,
+        "journal_summary": "experts loaded 18.77 GiB at 1.81 GiB/s, expert cache 6300 experts, 11.54 GiB",
+        "process_cwd": "/home/kearm/strata-deploy-20261211",
+        "n_restarts": 0
+      },
+      "lane_b": {
+        "unit": "strata-qwen4-b.service",
+        "port": 18082,
+        "restarted_when": "later (after lane A)",
+        "loaded_after_s": 13.0,
+        "process_cwd": "/home/kearm/strata-deploy-20261211",
+        "serve_server_py_sha256_prefix": "4377c270",
+        "post_restart_smoke": {
+          "ok": 8,
+          "timed": 8,
+          "output_tok_s": 84.2,
+          "max_tokens": 128,
+          "note": "Smoke check only; lane B was not part of the paired measurement."
+        }
+      }
+    }
+  },
+  "rig": {
+    "hostname": "b550",
+    "ssh_alias": "b550-zt",
+    "kernel_release": "7.0.0-44-generic",
+    "host_machine_id_sha256": "1ea10d96153c065295848b9fea43a3a26619fa5269d5064ca971dc4444b4ae91",
+    "lane_a_gpu": {
+      "index": 0,
+      "model": "NVIDIA GeForce RTX 3090 Ti",
+      "pci_bus_id": "00000000:04:00.0",
+      "pcie_link_description": "PCIe Gen3 x4 slot, idling at Gen1 x4",
+      "pcie_gen_current_idle": 1,
+      "pcie_width_current_idle": 4,
+      "pcie_gen_max": 3,
+      "pcie_width_max": 16,
+      "driver_version": "595.58.03"
+    },
+    "artifacts": [
+      {
+        "role": "engine",
+        "path": "/home/kearm/strata-build-lockup/build/strata",
+        "sha256": "03e55b1d1b16fee98c0c681422f2fd8ebf595a7ba05abec1fb5f5ae7c89d18ac",
+        "bytes": 85067616
+      },
+      {
+        "role": "model",
+        "path": "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76",
+        "bytes": 23664328800
+      },
+      {
+        "role": "model",
+        "path": "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+        "bytes": 11520258240
+      },
+      {
+        "role": "model",
+        "path": "/home/kearm/strata-scratch/qwen4-35b/pack-iq/dense.bin",
+        "sha256": "b13f9f4ee5983bd82b0f71b4aab111e70af6b9f4b0aab6beafa05a0ecde1f06c",
+        "bytes": 2340326912
+      },
+      {
+        "role": "model",
+        "path": "/home/kearm/strata-scratch/qwen4-35b/pack-iq/expert-profile-40x256.bin",
+        "sha256": "2d2b771dcf90d3a9d56b0ebb4180717eade94adbf4392308dfe90782040a292c",
+        "bytes": 81944
+      },
+      {
+        "role": "model",
+        "path": "/home/kearm/strata-scratch/qwen4-35b/pack-iq/index.txt",
+        "sha256": "b9faad0af9ee03e2a7728140ad8be66996800c45bba955cb4da0881b20bdc4eb",
+        "bytes": 80740
+      }
+    ],
+    "artifacts_identical_across_snapshots": true,
+    "resolved_flags": {
+      "args": [
+        "--pack",
+        "/home/kearm/strata-scratch/qwen4-35b/pack-iq",
+        "--native",
+        "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "--ple-gguf",
+        "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "--expert-profile",
+        "/home/kearm/strata-scratch/qwen4-35b/pack-iq/expert-profile-40x256.bin",
+        "--expert-cache",
+        "auto",
+        "--prefill",
+        "auto",
+        "--spec",
+        "4",
+        "--spec-min-p",
+        "0.5",
+        "--max-context",
+        "1048576",
+        "--kv",
+        "q4_0",
+        "--ple-io",
+        "direct",
+        "--stats",
+        "--vram-reserve-mib",
+        "896"
+      ],
+      "gpu": [
+        0
+      ],
+      "layer_split": "auto",
+      "model_name": "qwen4-35b-a3b-strata",
+      "strata_max_queue_depth": 8
+    },
+    "resolved_flags_identical_across_snapshots": true,
+    "snapshots": {
+      "old": {
+        "label": "old-code-predeploy",
+        "recorded_at": "2026-12-11T02:57:20Z",
+        "clock_pstate": "P8",
+        "clock_sm_mhz": 210,
+        "clock_mem_mhz": 405,
+        "host_pcie_gen": 1,
+        "host_pcie_width": 4,
+        "thermal_gpu_c": 46
+      },
+      "new_idle": {
+        "label": "new-code-postdeploy-idle",
+        "recorded_at": "2026-12-11T03:24:49Z",
+        "clock_pstate": "P8",
+        "clock_sm_mhz": 210,
+        "clock_mem_mhz": 405,
+        "host_pcie_gen": 1,
+        "host_pcie_width": 4,
+        "thermal_gpu_c": 43
+      }
+    },
+    "lane_b_engine_note": "Lane B runs a different, older engine binary (sha256 prefix 7bcaa452, built 2026-12-07) and was not part of the paired measurement."
+  },
+  "design": {
+    "lane": "A only",
+    "target": "127.0.0.1:18081 over loopback on B550",
+    "benchmark": "tools/b550_serving_bench.py (closed-loop fixed concurrency, no retry on 429)",
+    "warmup_requests": 2,
+    "max_output_tokens": 256,
+    "cells": [
+      {
+        "cell": "c8",
+        "concurrency": 8,
+        "timed_requests": 24,
+        "prompt_repeat": 12,
+        "approx_prompt_tokens": 516
+      },
+      {
+        "cell": "c24",
+        "concurrency": 24,
+        "timed_requests": 48,
+        "prompt_repeat": 12,
+        "approx_prompt_tokens": 516
+      },
+      {
+        "cell": "c48",
+        "concurrency": 48,
+        "timed_requests": 48,
+        "prompt_repeat": 12,
+        "approx_prompt_tokens": 516
+      },
+      {
+        "cell": "c8r100",
+        "concurrency": 8,
+        "timed_requests": 24,
+        "prompt_repeat": 100,
+        "approx_prompt_tokens": 3687
+      }
+    ],
+    "arms": {
+      "control": "old code (/home/kearm/strata-deploy-20261210, serve/server.py sha256 04a760a0)",
+      "treatment": "new code (/home/kearm/strata-deploy-20261211, main at 70c1080ea, serve/server.py sha256 4377c270)",
+      "prompt_isolation": "different prompt nonce per arm"
+    },
+    "telemetry": "tools/b550_telemetry.py sampled 1 row/s (queue depth, running count, refusal and success counters, per-GPU state) and collected server-side per-finished-request records for each cell."
+  },
+  "results": {
+    "epistemic_status": "measured on real hardware on lane A only; descriptive comparison, not a protocol verdict",
+    "note": "descriptive only; the pair check refuses these arms, so no protocol verdict exists",
+    "cells": {
+      "c8": {
+        "old": {
+          "timed": 24,
+          "ok": 24,
+          "refused_429": 0,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 80.57,
+          "output_tok_s": 76.25,
+          "ttft_ms": {
+            "n": 24,
+            "mean": 20688.732,
+            "sd": 18351.327,
+            "min": 1135.621,
+            "p50": 7895.237,
+            "max": 58286.339
+          },
+          "decode_ms_tok": {
+            "n": 24,
+            "mean": 8.931,
+            "sd": 0.078,
+            "min": 8.69,
+            "p50": 8.942,
+            "max": 9.047
+          },
+          "total_ms": {
+            "n": 24,
+            "mean": 22975.184,
+            "sd": 18346.83,
+            "min": 3451.554,
+            "p50": 10184.319,
+            "max": 60573.087
+          },
+          "refused_429_ms": null,
+          "retry_after_s": [],
+          "prompt_tokens_mean": 517.6666666666666,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 70,
+            "peak_queued": 7,
+            "peak_running": 1,
+            "refused_total_end": 0,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 66.0,
+            "power_w_max": 338.3
+          }
+        },
+        "new": {
+          "timed": 24,
+          "ok": 24,
+          "refused_429": 0,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 80.08,
+          "output_tok_s": 74.6,
+          "ttft_ms": {
+            "n": 24,
+            "mean": 20565.65,
+            "sd": 15084.669,
+            "min": 1274.492,
+            "p50": 17950.963,
+            "max": 51045.241
+          },
+          "decode_ms_tok": {
+            "n": 24,
+            "mean": 8.988,
+            "sd": 0.163,
+            "min": 8.772,
+            "p50": 8.964,
+            "max": 9.518
+          },
+          "total_ms": {
+            "n": 24,
+            "mean": 22799.042,
+            "sd": 15133.325,
+            "min": 3615.245,
+            "p50": 20227.178,
+            "max": 53324.793
+          },
+          "refused_429_ms": null,
+          "retry_after_s": [],
+          "prompt_tokens_mean": 514.6666666666666,
+          "completion_tokens_mean": 248.91666666666666,
+          "telemetry": {
+            "samples": 70,
+            "peak_queued": 7,
+            "peak_running": 1,
+            "refused_total_end": 0,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 60.0,
+            "power_w_max": 330.46
+          }
+        }
+      },
+      "c24": {
+        "old": {
+          "timed": 48,
+          "ok": 9,
+          "refused_429": 39,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 29.81,
+          "output_tok_s": 77.3,
+          "ttft_ms": {
+            "n": 9,
+            "mean": 14338.209,
+            "sd": 9047.83,
+            "min": 1121.114,
+            "p50": 14346.881,
+            "max": 27565.874
+          },
+          "decode_ms_tok": {
+            "n": 9,
+            "mean": 8.737,
+            "sd": 0.064,
+            "min": 8.59,
+            "p50": 8.744,
+            "max": 8.827
+          },
+          "total_ms": {
+            "n": 9,
+            "mean": 16574.8,
+            "sd": 9045.732,
+            "min": 3361.997,
+            "p50": 16588.027,
+            "max": 29804.346
+          },
+          "refused_429_ms": {
+            "n": 39,
+            "mean": 72.6,
+            "sd": 18.773,
+            "min": 36.329,
+            "p50": 74.023,
+            "max": 99.668
+          },
+          "retry_after_s": [
+            1.0
+          ],
+          "prompt_tokens_mean": 518.4444444444445,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 230,
+            "peak_queued": 8,
+            "peak_running": 1,
+            "refused_total_end": 39,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 65.0,
+            "power_w_max": 339.29
+          }
+        },
+        "new": {
+          "timed": 48,
+          "ok": 8,
+          "refused_429": 40,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 26.35,
+          "output_tok_s": 77.71,
+          "ttft_ms": {
+            "n": 8,
+            "mean": 12554.56,
+            "sd": 8053.655,
+            "min": 1061.82,
+            "p50": 14221.179,
+            "max": 24046.11
+          },
+          "decode_ms_tok": {
+            "n": 8,
+            "mean": 8.803,
+            "sd": 0.137,
+            "min": 8.668,
+            "p50": 8.76,
+            "max": 9.018
+          },
+          "total_ms": {
+            "n": 8,
+            "mean": 14808.004,
+            "sd": 8066.15,
+            "min": 3280.777,
+            "p50": 16473.058,
+            "max": 26353.085
+          },
+          "refused_429_ms": {
+            "n": 40,
+            "mean": 7.742,
+            "sd": 1.049,
+            "min": 5.209,
+            "p50": 7.958,
+            "max": 9.632
+          },
+          "retry_after_s": [
+            1.0
+          ],
+          "prompt_tokens_mean": 515.0,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 80,
+            "peak_queued": 7,
+            "peak_running": 1,
+            "refused_total_end": 40,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 64.0,
+            "power_w_max": 340.92
+          }
+        }
+      },
+      "c48": {
+        "old": {
+          "timed": 48,
+          "ok": 9,
+          "refused_429": 39,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 29.95,
+          "output_tok_s": 76.92,
+          "ttft_ms": {
+            "n": 9,
+            "mean": 14483.971,
+            "sd": 9075.366,
+            "min": 1224.497,
+            "p50": 14475.386,
+            "max": 27728.055
+          },
+          "decode_ms_tok": {
+            "n": 9,
+            "mean": 8.736,
+            "sd": 0.073,
+            "min": 8.653,
+            "p50": 8.722,
+            "max": 8.898
+          },
+          "total_ms": {
+            "n": 9,
+            "mean": 16720.277,
+            "sd": 9067.198,
+            "min": 3462.965,
+            "p50": 16721.096,
+            "max": 29951.936
+          },
+          "refused_429_ms": {
+            "n": 39,
+            "mean": 172.147,
+            "sd": 5.659,
+            "min": 160.177,
+            "p50": 173.882,
+            "max": 180.294
+          },
+          "retry_after_s": [
+            1.0
+          ],
+          "prompt_tokens_mean": 515.4444444444445,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 80,
+            "peak_queued": 8,
+            "peak_running": 1,
+            "refused_total_end": 78,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 55.0,
+            "power_w_max": 326.57
+          }
+        },
+        "new": {
+          "timed": 48,
+          "ok": 8,
+          "refused_429": 40,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 26.46,
+          "output_tok_s": 77.39,
+          "ttft_ms": {
+            "n": 8,
+            "mean": 12615.295,
+            "sd": 8085.936,
+            "min": 1069.557,
+            "p50": 14301.34,
+            "max": 24150.024
+          },
+          "decode_ms_tok": {
+            "n": 8,
+            "mean": 8.845,
+            "sd": 0.131,
+            "min": 8.716,
+            "p50": 8.802,
+            "max": 9.032
+          },
+          "total_ms": {
+            "n": 8,
+            "mean": 14879.645,
+            "sd": 8096.382,
+            "min": 3300.811,
+            "p50": 16547.913,
+            "max": 26459.464
+          },
+          "refused_429_ms": {
+            "n": 40,
+            "mean": 12.122,
+            "sd": 2.736,
+            "min": 6.241,
+            "p50": 12.822,
+            "max": 16.655
+          },
+          "retry_after_s": [
+            1.0
+          ],
+          "prompt_tokens_mean": 515.0,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 80,
+            "peak_queued": 7,
+            "peak_running": 1,
+            "refused_total_end": 80,
+            "sm_mhz_max": 2055,
+            "temp_c_max": 62.0,
+            "power_w_max": 334.54
+          }
+        }
+      },
+      "c8r100": {
+        "old": {
+          "timed": 24,
+          "ok": 24,
+          "refused_429": 0,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 159.47,
+          "output_tok_s": 38.53,
+          "ttft_ms": {
+            "n": 24,
+            "mean": 43079.548,
+            "sd": 48190.62,
+            "min": 4495.095,
+            "p50": 24305.78,
+            "max": 157132.012
+          },
+          "decode_ms_tok": {
+            "n": 24,
+            "mean": 8.958,
+            "sd": 0.225,
+            "min": 8.444,
+            "p50": 9.06,
+            "max": 9.281
+          },
+          "total_ms": {
+            "n": 24,
+            "mean": 45372.723,
+            "sd": 48209.988,
+            "min": 6791.768,
+            "p50": 26591.075,
+            "max": 159474.125
+          },
+          "refused_429_ms": null,
+          "retry_after_s": [],
+          "prompt_tokens_mean": 3686.6666666666665,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 220,
+            "peak_queued": 7,
+            "peak_running": 1,
+            "refused_total_end": 78,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 65.0,
+            "power_w_max": 338.37
+          }
+        },
+        "new": {
+          "timed": 24,
+          "ok": 24,
+          "refused_429": 0,
+          "transport_error": 0,
+          "other_status": {},
+          "cell_seconds": 160.37,
+          "output_tok_s": 38.31,
+          "ttft_ms": {
+            "n": 24,
+            "mean": 43371.606,
+            "sd": 41267.34,
+            "min": 4524.499,
+            "p50": 24361.858,
+            "max": 131431.943
+          },
+          "decode_ms_tok": {
+            "n": 24,
+            "mean": 9.023,
+            "sd": 0.144,
+            "min": 8.727,
+            "p50": 9.084,
+            "max": 9.219
+          },
+          "total_ms": {
+            "n": 24,
+            "mean": 45681.505,
+            "sd": 41260.61,
+            "min": 6854.861,
+            "p50": 26698.377,
+            "max": 133713.261
+          },
+          "refused_429_ms": null,
+          "retry_after_s": [],
+          "prompt_tokens_mean": 3686.6666666666665,
+          "completion_tokens_mean": 256.0,
+          "telemetry": {
+            "samples": 220,
+            "peak_queued": 7,
+            "peak_running": 1,
+            "refused_total_end": 80,
+            "sm_mhz_max": 2070,
+            "temp_c_max": 66.0,
+            "power_w_max": 335.74
+          }
+        }
+      }
+    },
+    "queue_behavior": {
+      "peak_queued_old": 8,
+      "peak_queued_new": 7,
+      "peak_running": 1,
+      "admitted_per_burst_old": 9,
+      "admitted_per_burst_new": 8,
+      "configured_max_queue_depth": 8,
+      "explanation": "With 1 request running, the old code admitted 9 requests per burst against a bound of 8 (8 queued + 1 running) because the running request was not counted; the new code admits exactly 8 (7 queued + 1 running).",
+      "retry_after_s_on_all_429_refusals": 1.0
+    }
+  },
+  "gpu_telemetry": {
+    "gpu_index": 0,
+    "sm_mhz_max": 2070,
+    "power_w_max": 340.92,
+    "temp_c_max": 66.0,
+    "peak_running_at_any_time": 1,
+    "per_cell": {
+      "c8": {
+        "old": {
+          "samples": 70,
+          "peak_queued": 7,
+          "peak_running": 1,
+          "refused_total_end": 0,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 66.0,
+          "power_w_max": 338.3
+        },
+        "new": {
+          "samples": 70,
+          "peak_queued": 7,
+          "peak_running": 1,
+          "refused_total_end": 0,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 60.0,
+          "power_w_max": 330.46
+        }
+      },
+      "c24": {
+        "old": {
+          "samples": 230,
+          "peak_queued": 8,
+          "peak_running": 1,
+          "refused_total_end": 39,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 65.0,
+          "power_w_max": 339.29
+        },
+        "new": {
+          "samples": 80,
+          "peak_queued": 7,
+          "peak_running": 1,
+          "refused_total_end": 40,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 64.0,
+          "power_w_max": 340.92
+        }
+      },
+      "c48": {
+        "old": {
+          "samples": 80,
+          "peak_queued": 8,
+          "peak_running": 1,
+          "refused_total_end": 78,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 55.0,
+          "power_w_max": 326.57
+        },
+        "new": {
+          "samples": 80,
+          "peak_queued": 7,
+          "peak_running": 1,
+          "refused_total_end": 80,
+          "sm_mhz_max": 2055,
+          "temp_c_max": 62.0,
+          "power_w_max": 334.54
+        }
+      },
+      "c8r100": {
+        "old": {
+          "samples": 220,
+          "peak_queued": 7,
+          "peak_running": 1,
+          "refused_total_end": 78,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 65.0,
+          "power_w_max": 338.37
+        },
+        "new": {
+          "samples": 220,
+          "peak_queued": 7,
+          "peak_running": 1,
+          "refused_total_end": 80,
+          "sm_mhz_max": 2070,
+          "temp_c_max": 66.0,
+          "power_w_max": 335.74
+        }
+      }
+    }
+  },
+  "protocol_outcome": {
+    "receipts_built": 24,
+    "receipts_breakdown": "4 cells x 3 metrics (ttft_ms, decode_ms_tok, total_ms) x 2 arms",
+    "receipts_validated_with_tool": 24,
+    "validator": "tools/measurement_receipt.py validate",
+    "verdicts_attempted": 12,
+    "verdicts_refused": 12,
+    "verdict": "none (descriptive comparison only; no protocol verdict exists for this run)",
+    "three_reasons": [
+      "Missing pairing fields: receipts built by tools/b550_telemetry.py carry no session_id or arm_order fields, which verify-pair requires (live verdict check exited 1 naming missing pairing field session_id and arm_order on both control and treatment).",
+      "Single repetition per arm: the schema's reps represents repetitions of a whole measurement, whereas one serving cell gives one repetition whose per-request samples form a within-cell distribution, leaving no cross-repetition dispersion to pair on.",
+      "Idle thermal mismatch with no clock pinning: both settled snapshots agree on rig, artifacts, resolved flags, clock (P8, 210 MHz SM, 405 MHz memory), and PCIe (Gen1 x4), but idle GPU 0 temperature was 46 C for control and 43 C for treatment, and the pair rule compares temperature exactly. No clock pinning exists on this host."
+    ]
+  },
+  "tooling_commits": [
+    {
+      "hash": "09de377f28d016f1ad0805ca3037d70d8b4b1eb1",
+      "short_hash": "09de377f2",
+      "subject": "style: apply ruff format to the serving benchmark, no behaviour change",
+      "files": [
+        "tools/b550_serving_bench.py"
+      ]
+    },
+    {
+      "hash": "2ff7a3e90d59fc5697bf3bfefc173f3725883571",
+      "short_hash": "2ff7a3e90",
+      "subject": "feat: emit a per-cell arm result from the serving benchmark, with refusals counted",
+      "files": [
+        "tools/b550_serving_bench.py",
+        "tools/test_b550_serving_bench.py"
+      ]
+    },
+    {
+      "hash": "d2bc4bb873169f1089c4af22ba6b7968853491b6",
+      "short_hash": "d2bc4bb87",
+      "subject": "fix: authenticate the serving benchmark's metrics read with the lane key",
+      "files": [
+        "tools/b550_serving_bench.py",
+        "tools/test_b550_serving_bench.py"
+      ]
+    },
+    {
+      "hash": "9d9ff0b7e3f965e172a88339bf1ad49a87e6ca0e",
+      "short_hash": "9d9ff0b7e",
+      "subject": "feat: capture B550 rig state and build measurement receipts from bench results",
+      "files": [
+        "tools/b550_telemetry.py",
+        "tools/fixtures/b550_telemetry/arm.json",
+        "tools/fixtures/b550_telemetry/metrics_prometheus.txt",
+        "tools/fixtures/b550_telemetry/nvidia_smi.csv",
+        "tools/fixtures/b550_telemetry/snapshot.json",
+        "tools/test_b550_telemetry.py"
+      ]
+    }
+  ],
+  "context": {
+    "baseline_note": "The old code was not the accept-everything behaviour recorded on 2026-12-09; it already had the queue bound from the 2026-12-10 deploy and refused on the stream path after prompt preparation. The large lockup fix was already live, so what this relaunch measures is the remaining difference: refusal before any prompt work, the queue bound made exact, and the non-stream and image paths covered by the 59 host tests rather than by this load."
+  },
+  "not_done": [
+    "STRATA_REQUEST_DEADLINE_S and STRATA_DRAIN_S remain unset on both lanes.",
+    "No clock pinning exists on the B550 host.",
+    "Lane B still runs its older engine binary (sha256 prefix 7bcaa452, built 2026-12-07).",
+    "Both lanes still bind 0.0.0.0 behind their API key as before (unchanged).",
+    "Nothing was measured on lane B under load beyond the 8-request post-restart smoke check.",
+    "The benchmark's hit-rate delta is empty in cells with more than 12 finished requests because the JSON endpoint keeps the newest 12 unless asked for all."
+  ],
+  "non_claims": [
+    "No clock pinning exists on this rig: clocks, pstate and temperature are recorded at snapshot time, not controlled, so the two arms' clock and thermal state can differ and the pair check may refuse them.",
+    "Timestamps are client-side over loopback on the host; the time to first byte of a queued request depends on its position in a queue that serves one request at a time.",
+    "The closed-loop benchmark offers a fixed concurrency; each refused request is counted once and is not retried.",
+    "The engine serves one request at a time on this lane; throughput and decode time describe that mode only.",
+    "Control and treatment ran in that order on the same lane, engine binary and model artifacts; the treatment ran on a card that was already warm.",
+    "The control ran with the bench build from before its metrics-read fix, so its /metrics delta is missing; the telemetry sampler and the server-side request records cover the same interval.",
+    "Measured on real hardware on lane A only; descriptive comparison, not a protocol verdict.",
+    "Non-stream and image admission paths, request deadlines, and SIGTERM drain were exercised by the 59 host tests before restart, not by this loopback stream benchmark.",
+    "No raw storage latency or throughput number for a storage device and no resident byte total is claimed by this receipt.",
+    "No API key value appears in this receipt or in docs/architecture.md."
+  ]
+}

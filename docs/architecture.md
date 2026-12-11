@@ -7117,3 +7117,76 @@ raw storage latency or throughput figure and no resident byte total is claimed h
 re-run in this documentation pass because it writes outside the two owned paths. Legacy receipts in
 `evidence/` were not migrated or re-judged by `scripts/check_measurement_receipt.py`. Pre-repair suite
 counts (902, 926 and 15 of 16) are cited from parent session records rather than retained gate logs.
+
+## 2026-12-10 - B550 relaunch on main's serving code: fast pre-prepare refusal and exact queue bound
+
+**The direct answer.** Both B550 lanes (`strata-qwen4.service` on port 18081 as lane A and `strata-qwen4-b.service`
+on port 18082 as lane B) relaunched from `/home/kearm/strata-deploy-20261211` on `main`'s serving code at
+`70c1080ea` (`serve/server.py` sha256 `4377c270`, `serve/images.py` `b6afeb9f`), gate-green before restart with
+59 tests passing (`OK`) across the five new serving test modules (`test_admit_before_prepare`,
+`test_image_admission`, `test_request_deadline`, `test_sigterm_drain`, `test_queue_bound`) under the lane's
+own host interpreter, and four new benchmark/telemetry commits (`09de377f2`..`9d9ff0b7e`) landed on `main`.
+Measured on real hardware on lane A only (descriptive comparison, not a protocol verdict): refusal before any
+prompt work is about nine to fourteen times faster to answer (`72.6` ms to `7.742` ms mean at `c24`; `172.147` ms
+to `12.122` ms mean at `c48`), the `STRATA_MAX_QUEUE_DEPTH=8` bound is now exact (peak queued depth `7` plus `1`
+running, admitting `8` per burst instead of `9`), and served throughput and decode time per token are unchanged
+within the per-request spread (`76.25` vs `74.6` tok/s at `c8`; `38.53` vs `38.31` tok/s at `c8r100`; decode
+`8.736`-`8.958` vs `8.803`-`9.023` ms/tok). No protocol verdict exists for this run because all 12
+control-versus-treatment verdicts were refused by `tools/measurement_receipt.py` for missing pairing fields,
+single-repetition cells, and a `46` C versus `43` C idle temperature difference.
+
+| Cell | Arm | Served / timed | 429 count & refusal ms mean (min-max) | Throughput (tok/s) | TTFT mean / max (ms) | Decode mean (ms/tok) | Peak queued / running |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `c8` | old | `24 / 24` | `0` (`-`) | `76.25` | `20688.732` / `58286.339` | `8.931` | `7 / 1` |
+| `c8` | new | `24 / 24` | `0` (`-`) | `74.6` | `20565.65` / `51045.241` | `8.988` | `7 / 1` |
+| `c24` | old | `9 / 48` | `39`: `72.6` (`36.329`-`99.668`) | `77.3` | `14338.209` / `27565.874` | `8.737` | `8 / 1` |
+| `c24` | new | `8 / 48` | `40`: `7.742` (`5.209`-`9.632`) | `77.71` | `12554.56` / `24046.11` | `8.803` | `7 / 1` |
+| `c48` | old | `9 / 48` | `39`: `172.147` (`160.177`-`180.294`) | `76.92` | `14483.971` / `27728.055` | `8.736` | `8 / 1` |
+| `c48` | new | `8 / 48` | `40`: `12.122` (`6.241`-`16.655`) | `77.39` | `12615.295` / `24150.024` | `8.845` | `7 / 1` |
+| `c8r100` | old | `24 / 24` | `0` (`-`) | `38.53` | `43079.548` / `157132.012` | `8.958` | `7 / 1` |
+| `c8r100` | new | `24 / 24` | `0` (`-`) | `38.31` | `43371.606` / `131431.943` | `9.023` | `7 / 1` |
+
+Closed-loop loopback runs on lane A (`127.0.0.1:18081`, 2 warm-ups, max 256 output tokens; `c8`/`c24`/`c48`
+about 516 prompt tokens, `c8r100` about 3687); every 429 refusal carried `Retry-After: 1.0` on both arms, and the
+old code admitted 9 per burst because the running request was not counted against `STRATA_MAX_QUEUE_DEPTH=8`.
+
+**GPU telemetry.** Across all cells on lane A, GPU 0 (`00000000:04:00.0`, PCIe Gen3 x4 idling at Gen1 x4,
+driver `595.58.03`, kernel `7.0.0-44-generic`, identical engine binary `03e55b1d` and model/flag digests in both
+snapshots) reached up to `2070` MHz SM clock, `340.92` W power, and `66` C, with at most `1` request running at
+any time; after restart via `20-deploy-20261211.conf`, lane A loaded in `23.0` s (`NRestarts=0`).
+
+**Protocol outcome.** `tools/b550_telemetry.py` built 24 `strata-measurement-receipt-v1` receipts (4 cells x 3
+metrics x 2 arms), and all 24 validate with `tools/measurement_receipt.py validate`, while all 12
+control-versus-treatment verdicts were refused for three reasons: (a) the generated receipts carry no pairing
+fields (`session_id`, `arm_order`), which `verify-pair` requires; (b) `reps` in the schema means repetitions of a
+whole measurement, whereas one serving cell gives 1 repetition whose per-request samples form a within-cell
+distribution, leaving no cross-repetition dispersion to pair on; and (c) while both settled snapshots agree on
+rig, artifacts, resolved flags, clock (`P8`, `210` MHz SM, `405` MHz memory) and PCIe (`Gen1 x4`), idle GPU 0
+temperature was `46` C for control and `43` C for treatment, and `verify-pair` compares temperature exactly on a
+host with no clock pinning.
+
+**What this shows and does not show.** The old code in `/home/kearm/strata-deploy-20261210` (`serve/server.py`
+sha256 `04a760a0`, running since 2026-12-09 23:12 PST) was not the accept-everything code from 2026-12-09; it
+already enforced the queue bound from the 2026-12-10 deploy on the stream path after prompt preparation. Because
+that lockup fix was already live, this relaunch measures only the remaining difference: refusing excess concurrency
+before any prompt work and making the bound exact (`8` admitted rather than `9`). The non-stream, image
+admission, request deadline, and SIGTERM drain paths are exercised by the 59 host tests before restart rather
+than by this loopback load. Lane B restarted later in `13.0` s on the same deploy directory and `70c1080ea` hash
+and served `8/8` smoke requests at `84.2` tok/s with `128` output tokens on its older 2026-12-07 engine binary
+(`7bcaa452`).
+
+**What was not done.** `STRATA_REQUEST_DEADLINE_S` and `STRATA_DRAIN_S` remain unset on both lanes; no clock
+pinning was configured; lane B still runs its older engine binary (`7bcaa452`); both lanes still bind `0.0.0.0`
+behind their API key unchanged; nothing was measured on lane B under load beyond the 8-request smoke; and the
+benchmark's hit-rate delta is empty in cells with more than 12 finished requests because the JSON endpoint keeps
+only the newest 12 unless asked for all.
+
+The full deploy record, snapshot-derived rig and artifact digests, cell tables, GPU telemetry, refused-verdict
+details, and tooling commit list are recorded in [the B550 relaunch receipt](../evidence/b550-relaunch-2026-12-11.json).
+
+**Non-claims.** Measured on real hardware on lane A only; descriptive comparison, not a protocol verdict.
+Control and treatment ran sequentially on the same lane, engine binary, and model artifacts with no clock
+pinning, so treatment ran on a card that was already warm. The control arm ran before `d2bc4bb87`, so its
+benchmark `/metrics` delta is unavailable (covered by the 1 Hz sampler and server request records). No raw
+storage latency or throughput number for a storage device and no resident byte total is claimed here, and no
+API key appears in this entry or the receipt.
