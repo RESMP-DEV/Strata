@@ -72,10 +72,12 @@ import contextlib
 import dataclasses
 import datetime
 import hashlib
+import http.client
 import http.server
 import io
 import json
 import math
+import re
 import secrets
 import statistics
 import sys
@@ -94,6 +96,7 @@ MODEL = "qwen4-35b-a3b-strata"
 ENDPOINT_PATH = "/v1/chat/completions"
 METRICS_PATH = "/metrics"
 SCHEMA = "strata-b550-serving-bench-v1"
+ARM_RESULT_SCHEMA = "strata-b550-arm-result-v1"
 
 DEFAULT_SLO_TTFT_MS = 2000.0
 DEFAULT_SLO_ITL_P99_MS = 50.0
@@ -191,6 +194,42 @@ REQUEST_KEYS = (
     "usage",
 )
 
+ARM_RESULT_KEYS = (
+    "schema",
+    "label",
+    "port",
+    "lane",
+    "concurrency",
+    "prompt_repeat",
+    "warmup",
+    "max_tokens",
+    "nonce",
+    "samples",
+    "ttft_ms",
+    "decode_ms_tok",
+    "total_ms",
+    "requests",
+    "refused_429_ms",
+    "retry_after_s",
+    "cell_seconds",
+    "output_tok_s",
+    "itl_p99_ms",
+    "metrics_before",
+    "metrics_after",
+    "metrics_delta",
+    "prompt_tokens_mean",
+    "completion_tokens_mean",
+)
+
+ARM_REQUEST_COUNT_KEYS = (
+    "ok",
+    "refused_429",
+    "other_status",
+    "transport_error",
+    "timed",
+    "warmup",
+)
+
 CONTROL_SENTENCE = (
     "The Strata serving lane is a local inference host that keeps a mixture-of-experts model "
     "resident on a consumer graphics card and answers chat completions over a loopback HTTP API. "
@@ -238,6 +277,7 @@ class RequestSample:
     served_model: str | None = None
     engine_timings: dict[str, Any] | None = None
     usage: dict[str, Any] | None = None
+    retry_after_s: float | None = None
 
 
 def build_prompt(repeat: int, nonce: str, index: int) -> str:
@@ -377,6 +417,23 @@ def _utc_now() -> str:
     return stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _parse_retry_after(headers: Any) -> float | None:
+    """Parse a numeric Retry-After header in seconds, or return None."""
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
 def measure_request(
     url: str,
     key: str,
@@ -391,9 +448,10 @@ def measure_request(
     count (the engine's usage figure when it sends one, otherwise the number of content
     deltas the client saw) and the usage chunk itself.
 
-    On failure `ok` is False and `error_kind` names the kind: unauthorized (HTTP 401),
-    http_error (any other status), timeout, connection_error, stream_error (an error object
-    inside the stream) or protocol_error (a malformed chunk).
+    On failure `ok` is False and `error_kind` names the kind: refused_429 (HTTP 429),
+    unauthorized (HTTP 401), http_error (any other non-200 status), timeout,
+    connection_error, stream_error (an error object inside the stream) or
+    protocol_error (a malformed chunk).
     """
     sample = RequestSample(index=index)
     prompt_text = _extract_prompt(body)
@@ -414,14 +472,39 @@ def measure_request(
     started = time.perf_counter()
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            sample.http_status = getattr(response, "status", None) or response.getcode()
-            _read_stream(response, sample, arrivals)
-            if sample.error_kind is None:
-                sample.ok = True
+            status = getattr(response, "status", None)
+            if status is None and hasattr(response, "getcode"):
+                status = response.getcode()
+            sample.http_status = status
+            if status != 200:
+                if status == 429:
+                    sample.error_kind = "refused_429"
+                    sample.retry_after_s = _parse_retry_after(getattr(response, "headers", None))
+                elif status == 401:
+                    sample.error_kind = "unauthorized"
+                else:
+                    sample.error_kind = "http_error"
+                body_text = ""
+                if hasattr(response, "read"):
+                    with contextlib.suppress(OSError, ValueError):
+                        body_text = response.read().decode("utf-8", "replace")[:ERROR_BODY_LIMIT]
+                sample.error = f"HTTP {status}: {body_text}"
+            else:
+                _read_stream(response, sample, arrivals)
+                if sample.error_kind is None:
+                    sample.ok = True
     except urllib.error.HTTPError as exc:  # an HTTPError is an URLError: catch it first
         sample.http_status = exc.code
-        sample.error_kind = "unauthorized" if exc.code == 401 else "http_error"
+        if exc.code == 429:
+            sample.error_kind = "refused_429"
+            sample.retry_after_s = _parse_retry_after(getattr(exc, "headers", None))
+        elif exc.code == 401:
+            sample.error_kind = "unauthorized"
+        else:
+            sample.error_kind = "http_error"
         sample.error = f"HTTP {exc.code}: {_read_error_body(exc)}"
+        with contextlib.suppress(Exception):
+            exc.close()
     except TimeoutError:
         sample.error_kind = "timeout"
         sample.error = f"the request did not finish within {timeout:g}s"
@@ -429,16 +512,18 @@ def measure_request(
         reason = exc.reason
         sample.error_kind = "timeout" if isinstance(reason, TimeoutError) else "connection_error"
         sample.error = str(reason)
-    except OSError as exc:
+    except (http.client.HTTPException, OSError) as exc:
         sample.error_kind = "connection_error"
-        sample.error = str(exc)
+        sample.error = str(exc) or type(exc).__name__
     ended = time.perf_counter()
     sample.wall_ms = (ended - started) * 1000.0
-    if arrivals:
-        sample.ttft_ms = (arrivals[0] - started) * 1000.0
-        sample.itl_ms = [value * 1000.0 for value in inter_token_intervals(arrivals)]
-    sample.content_chunks = len(arrivals)
-    _apply_usage(sample)
+    if sample.http_status == 200:
+        if arrivals:
+            sample.ttft_ms = (arrivals[0] - started) * 1000.0
+            sample.itl_ms = [value * 1000.0 for value in inter_token_intervals(arrivals)]
+        sample.content_chunks = len(arrivals)
+        if sample.ok or sample.content_chunks > 0 or sample.usage is not None:
+            _apply_usage(sample)
     return sample
 
 
@@ -717,6 +802,143 @@ def _mean_of_new_rows(after: dict[str, Any], before: dict[str, Any], key: str) -
     return statistics.fmean(values) if values else None
 
 
+def classify_request_outcome(sample: RequestSample) -> tuple[str, str | None]:
+    """Classify one timed request into exactly one outcome class.
+
+    Returns (outcome_class, status_code_key) where outcome_class is one of
+    'ok', 'refused_429', 'other_status', or 'transport_error'.
+    """
+    if sample.ok:
+        return "ok", None
+    if sample.http_status == 429:
+        return "refused_429", None
+    if sample.http_status is not None and sample.http_status != 200:
+        return "other_status", str(sample.http_status)
+    return "transport_error", None
+
+
+def _sample_decode_ms_tok(sample: RequestSample) -> float | None:
+    """Client-side decode ms per completion token for one completed request."""
+    if not (sample.ok and sample.ttft_ms is not None and sample.wall_ms is not None):
+        return None
+    tokens = sample.completion_tokens
+    if tokens is None:
+        if sample.content_chunks > 0:
+            tokens = sample.content_chunks
+        elif sample.itl_ms:
+            tokens = len(sample.itl_ms) + 1
+    if tokens is None or tokens <= 0:
+        return None
+    return max(0.0, sample.wall_ms - sample.ttft_ms) / tokens
+
+
+def arm_result_path(
+    arm_out: Path | str,
+    label: str,
+    concurrency: int,
+    prompt_repeat: int,
+) -> Path:
+    """The output path for one concurrency cell's arm-result JSON."""
+    return Path(arm_out) / f"{label}-c{concurrency}-r{prompt_repeat}.json"
+
+
+def build_arm_result(
+    samples: Sequence[RequestSample],
+    *,
+    elapsed: float,
+    warmup_count: int,
+    label: str,
+    port: int,
+    lane: str | None,
+    concurrency: int,
+    prompt_repeat: int,
+    max_tokens: int,
+    nonce: str,
+    metrics_before: dict[str, Any],
+    metrics_after: dict[str, Any],
+    metrics_delta_obj: dict[str, Any],
+) -> dict[str, Any]:
+    """Build one strata-b550-arm-result-v1 record for a concurrency cell."""
+    ok_count = 0
+    refused_429_count = 0
+    other_status: dict[str, int] = {}
+    transport_error_count = 0
+
+    ttft_list: list[float] = []
+    decode_list: list[float] = []
+    total_list: list[float] = []
+    refused_429_ms: list[float] = []
+    retry_after_s: list[float] = []
+    itl_pool: list[float] = []
+    prompt_tokens_list: list[int] = []
+    completion_tokens_list: list[int] = []
+    output_tokens = 0
+
+    for sample in samples:
+        outcome, code = classify_request_outcome(sample)
+        if outcome == "ok":
+            ok_count += 1
+            decode_val = _sample_decode_ms_tok(sample)
+            if sample.ttft_ms is not None and sample.wall_ms is not None and decode_val is not None:
+                ttft_list.append(sample.ttft_ms)
+                decode_list.append(decode_val)
+                total_list.append(sample.wall_ms)
+            itl_pool.extend(sample.itl_ms)
+            if sample.prompt_tokens is not None:
+                prompt_tokens_list.append(sample.prompt_tokens)
+            if sample.completion_tokens is not None:
+                completion_tokens_list.append(sample.completion_tokens)
+                output_tokens += sample.completion_tokens
+        elif outcome == "refused_429":
+            refused_429_count += 1
+            if sample.wall_ms is not None:
+                refused_429_ms.append(sample.wall_ms)
+            if sample.retry_after_s is not None:
+                retry_after_s.append(sample.retry_after_s)
+        elif outcome == "other_status" and code is not None:
+            other_status[code] = other_status.get(code, 0) + 1
+        else:
+            transport_error_count += 1
+
+    return {
+        "schema": ARM_RESULT_SCHEMA,
+        "label": label,
+        "port": port,
+        "lane": lane,
+        "concurrency": concurrency,
+        "prompt_repeat": prompt_repeat,
+        "warmup": warmup_count,
+        "max_tokens": max_tokens,
+        "nonce": nonce,
+        "samples": len(ttft_list),
+        "ttft_ms": ttft_list,
+        "decode_ms_tok": decode_list,
+        "total_ms": total_list,
+        "requests": {
+            "ok": ok_count,
+            "refused_429": refused_429_count,
+            "other_status": other_status,
+            "transport_error": transport_error_count,
+            "timed": len(samples),
+            "warmup": warmup_count,
+        },
+        "refused_429_ms": refused_429_ms,
+        "retry_after_s": retry_after_s,
+        "cell_seconds": elapsed,
+        "output_tok_s": output_tokens / elapsed if elapsed > 0 else 0.0,
+        "itl_p99_ms": percentile(itl_pool, 0.99),
+        "metrics_before": metrics_before,
+        "metrics_after": metrics_after,
+        "metrics_delta": metrics_delta_obj,
+        "prompt_tokens_mean": (
+            statistics.fmean(prompt_tokens_list) if prompt_tokens_list else None
+        ),
+        "completion_tokens_mean": (
+            statistics.fmean(completion_tokens_list) if completion_tokens_list else None
+        ),
+    }
+
+
 def run_cell(
     url: str,
     key: str,
@@ -733,6 +955,8 @@ def run_cell(
     nonce: str,
     slo_ttft_ms: float,
     slo_itl_p99_ms: float,
+    lane: str | None = None,
+    arm_out: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run one (concurrency, prompt_repeat) cell and aggregate it.
 
@@ -794,6 +1018,29 @@ def run_cell(
     cell["metrics_before"] = _public_capture(before)
     cell["metrics_after"] = _public_capture(after)
     cell["metrics_delta"] = metrics_delta(before, after)
+
+    if arm_out is not None:
+        arm_result = build_arm_result(
+            samples,
+            elapsed=elapsed,
+            warmup_count=len(warmup_samples),
+            label=label,
+            port=port,
+            lane=lane,
+            concurrency=concurrency,
+            prompt_repeat=prompt_repeat,
+            max_tokens=max_tokens,
+            nonce=nonce,
+            metrics_before=cell["metrics_before"],
+            metrics_after=cell["metrics_after"],
+            metrics_delta_obj=cell["metrics_delta"],
+        )
+        out_path = arm_result_path(arm_out, label, concurrency, prompt_repeat)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(
+            json.dumps(arm_result, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
     return cell
 
 
@@ -979,6 +1226,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--json-out", help="write the JSON report to this path")
     parser.add_argument(
+        "--arm-out",
+        metavar="DIR",
+        help="write one strata-b550-arm-result-v1 JSON file per cell into DIR",
+    )
+    parser.add_argument(
+        "--lane",
+        default=None,
+        help="optional lane name recorded in each arm-result file",
+    )
+    parser.add_argument(
         "--selftest", action="store_true", help="run the self test against a fake loopback server"
     )
     return parser
@@ -1015,28 +1272,48 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    arm_out: Path | None = None
+    if args.arm_out is not None:
+        arm_out = Path(args.arm_out)
+        try:
+            arm_out.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(
+                f"error: cannot create --arm-out directory {args.arm_out}: {exc}",
+                file=sys.stderr,
+            )
+            return 2
     nonce = args.nonce or f"sb-{secrets.token_hex(4)}"
     url = f"http://{HOST}:{args.port}{ENDPOINT_PATH}"
     cells: list[dict[str, Any]] = []
     next_index = 0
     for concurrency in concurrency_levels:
         for prompt_repeat in prompt_repeats:
-            cell = run_cell(
-                url,
-                key,
-                args.port,
-                label=args.label,
-                concurrency=concurrency,
-                prompt_repeat=prompt_repeat,
-                reps=args.reps,
-                warmup=args.warmup,
-                first_index=next_index,
-                timeout=args.timeout,
-                max_tokens=args.max_tokens,
-                nonce=nonce,
-                slo_ttft_ms=args.slo_ttft_ms,
-                slo_itl_p99_ms=args.slo_itl_p99_ms,
-            )
+            try:
+                cell = run_cell(
+                    url,
+                    key,
+                    args.port,
+                    label=args.label,
+                    concurrency=concurrency,
+                    prompt_repeat=prompt_repeat,
+                    reps=args.reps,
+                    warmup=args.warmup,
+                    first_index=next_index,
+                    timeout=args.timeout,
+                    max_tokens=args.max_tokens,
+                    nonce=nonce,
+                    slo_ttft_ms=args.slo_ttft_ms,
+                    slo_itl_p99_ms=args.slo_itl_p99_ms,
+                    lane=args.lane,
+                    arm_out=arm_out,
+                )
+            except OSError as exc:
+                print(
+                    f"error: cannot write arm result under {args.arm_out}: {exc}",
+                    file=sys.stderr,
+                )
+                return 2
             cells.append(cell)
             next_index += args.warmup + args.reps
             print(format_cell_line(cell), file=sys.stderr, flush=True)
@@ -1090,10 +1367,18 @@ class _FakeLane:
         tokens: int = 6,
         token_gap: float = 0.005,
         pre_delay: float = 0.02,
+        max_in_flight: int | None = None,
+        retry_after: str | None = "1",
+        scripted_outcomes: Sequence[tuple[int, str | None]] | None = None,
+        scripted_by_index: dict[int, tuple[int, str | None]] | None = None,
     ) -> None:
         self.tokens = tokens
         self.token_gap = token_gap
         self.pre_delay = pre_delay
+        self.max_in_flight = max_in_flight
+        self.retry_after = retry_after
+        self._scripted_outcomes = list(scripted_outcomes) if scripted_outcomes is not None else None
+        self._scripted_by_index = dict(scripted_by_index) if scripted_by_index is not None else None
         self.lock = threading.Lock()
         self.prompts: list[str] = []
         self.in_flight = 0
@@ -1151,12 +1436,33 @@ class _FakeLane:
                 "time": time.time(),
             }
 
-    def begin_request(self, prompt: str) -> None:
-        """Count one request as open, the way the lane's handler does."""
+    def begin_request(self, prompt: str) -> tuple[int, str | None]:
+        """Classify and track one incoming request, returning (status, retry_after)."""
         with self.lock:
             self.prompts.append(prompt)
-            self.in_flight += 1
-            self.in_flight_max = max(self.in_flight_max, self.in_flight)
+            outcome: tuple[int, str | None] = (200, None)
+            if self._scripted_by_index is not None:
+                match = re.search(r"-i(\d+):", prompt)
+                if match:
+                    idx = int(match.group(1))
+                    if idx in self._scripted_by_index:
+                        outcome = self._scripted_by_index[idx]
+            elif self._scripted_outcomes:
+                outcome = self._scripted_outcomes.pop(0)
+            elif self.max_in_flight is not None and self.in_flight >= self.max_in_flight:
+                outcome = (429, self.retry_after)
+            if outcome[0] == 200:
+                self.in_flight += 1
+                self.in_flight_max = max(self.in_flight_max, self.in_flight)
+            return outcome
+
+    def error_body(self, status: int) -> bytes:
+        """JSON error body for a non-200 response."""
+        if status == 429:
+            payload = {"error": {"type": "queue_full", "message": "the engine's queue is full"}}
+        else:
+            payload = {"error": {"type": "server_error", "message": f"HTTP {status}"}}
+        return json.dumps(payload).encode("utf-8")
 
     def finish_request(self) -> None:
         """Count one request as closed and add its history row."""
@@ -1210,7 +1516,19 @@ class _FakeLane:
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except ValueError:
                     body = {}
-                lane.begin_request(_extract_prompt(body) or "")
+                status, retry_after = lane.begin_request(_extract_prompt(body) or "")
+                if status != 200:
+                    raw = lane.error_body(status)
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    if retry_after is not None:
+                        self.send_header("Retry-After", retry_after)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    self.wfile.flush()
+                    return
                 try:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -1250,7 +1568,19 @@ class _FakeLane:
         if url.endswith(METRICS_PATH):
             return _FakeResponse([(0.0, json.dumps(self.metrics_payload()).encode("utf-8"))], None)
         body = json.loads((getattr(request, "data", None) or b"{}").decode("utf-8"))
-        self.begin_request(_extract_prompt(body) or "")
+        status, retry_after = self.begin_request(_extract_prompt(body) or "")
+        if status != 200:
+            headers = http.client.HTTPMessage()
+            headers["Content-Type"] = "application/json"
+            if retry_after is not None:
+                headers["Retry-After"] = retry_after
+            raise urllib.error.HTTPError(
+                url,
+                status,
+                "error",
+                headers,
+                io.BytesIO(self.error_body(status)),
+            )
         return _FakeResponse(self.stream_lines(), self)
 
 
@@ -1258,8 +1588,18 @@ class _FakeResponse:
     """The stand-in for the loopback server's response: it hands the client the same lines,
     with the same pauses, that the server writes."""
 
-    def __init__(self, lines: list[tuple[float, bytes]], lane: _FakeLane | None) -> None:
-        self.status = 200
+    def __init__(
+        self,
+        lines: list[tuple[float, bytes]],
+        lane: _FakeLane | None,
+        *,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status = status
+        self.headers = http.client.HTTPMessage()
+        for key, value in (headers or {}).items():
+            self.headers[key] = value
         self._lines = list(lines)
         self._lane = lane
         self._finished = False
@@ -1546,6 +1886,118 @@ def selftest() -> int:
         if transport is not None:
             transport.stop()
         lane.close()
+
+    lane_429 = _FakeLane(
+        scripted_by_index={
+            0: (200, None),
+            1: (200, None),
+            2: (429, "2"),
+            3: (200, None),
+            4: (429, "3"),
+        }
+    )
+    transport_429: Any = None
+    try:
+        port_429 = lane_429.start_server()
+        if port_429 is not None:
+            try:
+                with urllib.request.urlopen(
+                    f"http://{HOST}:{port_429}{METRICS_PATH}", timeout=5
+                ) as probe:
+                    probe.read()
+            except OSError:
+                lane_429.close()
+                port_429 = None
+        if port_429 is None:
+            transport_429 = unittest.mock.patch(
+                "urllib.request.urlopen", side_effect=lane_429.fake_urlopen
+            )
+            transport_429.start()
+            port_429 = 18082
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            key_path = tmp / "server.json"
+            key_path.write_text(json.dumps({"api_key": "selftest-key"}), encoding="utf-8")
+            arm_dir = tmp / "arms"
+            report_path = tmp / "report429.json"
+            argv_429 = [
+                "--port",
+                str(port_429),
+                "--key-file",
+                str(key_path),
+                "--concurrency",
+                "2",
+                "--prompt-repeat",
+                "2",
+                "--reps",
+                "4",
+                "--warmup",
+                "1",
+                "--timeout",
+                "30",
+                "--max-tokens",
+                "6",
+                "--label",
+                "selftest-429",
+                "--json-out",
+                str(report_path),
+                "--arm-out",
+                str(arm_dir),
+            ]
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                main(argv_429)
+            arm_file = arm_dir / "selftest-429-c2-r2.json"
+            check("the --arm-out file is written for the cell", arm_file.exists(), str(arm_file))
+            arm = json.loads(arm_file.read_text(encoding="utf-8"))
+            check(
+                "the arm result has the exact schema and keys",
+                arm.get("schema") == ARM_RESULT_SCHEMA
+                and set(arm) == set(ARM_RESULT_KEYS)
+                and set(arm["requests"]) == set(ARM_REQUEST_COUNT_KEYS),
+                repr(sorted(set(arm) ^ set(ARM_RESULT_KEYS))),
+            )
+            check(
+                "the arm result counts ok and 429 refusals accurately",
+                arm["requests"]
+                == {
+                    "ok": 2,
+                    "refused_429": 2,
+                    "other_status": {},
+                    "transport_error": 0,
+                    "timed": 4,
+                    "warmup": 1,
+                }
+                and arm["samples"] == 2
+                and len(arm["ttft_ms"]) == 2
+                and len(arm["decode_ms_tok"]) == 2
+                and len(arm["total_ms"]) == 2
+                and len(arm["refused_429_ms"]) == 2
+                and arm["retry_after_s"] == [2.0, 3.0],
+                repr((arm["requests"], arm["samples"], arm["retry_after_s"])),
+            )
+            check(
+                "the arm result computes token means and ITL p99 from ok samples",
+                _close(arm["prompt_tokens_mean"], 100.0)
+                and _close(arm["completion_tokens_mean"], 6.0)
+                and arm["itl_p99_ms"] is not None
+                and arm["cell_seconds"] > 0
+                and arm["output_tok_s"] > 0,
+                repr(
+                    (
+                        arm["prompt_tokens_mean"],
+                        arm["completion_tokens_mean"],
+                        arm["itl_p99_ms"],
+                        arm["output_tok_s"],
+                    )
+                ),
+            )
+    finally:
+        if transport_429 is not None:
+            transport_429.stop()
+        lane_429.close()
     if failures:
         print(f"\n{len(failures)} self test check(s) failed")
         return 1
