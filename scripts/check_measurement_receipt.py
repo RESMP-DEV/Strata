@@ -183,6 +183,90 @@ def _cases() -> list[tuple[str, bool, str]]:
         )
     )
 
+    neg_disp = dict(control, dispersion_value=-1.0)
+    found = validate_receipt(neg_disp)
+    results.append(
+        (
+            "negative-dispersion-is-refused",
+            any("dispersion_value" in problem for problem in found),
+            f"found {found}",
+        )
+    )
+
+    nan_metric = dict(control, metric_value=float("nan"))
+    found = validate_receipt(nan_metric)
+    results.append(
+        (
+            "non-finite-metric-is-refused",
+            any("metric_value" in problem for problem in found),
+            f"found {found}",
+        )
+    )
+
+    bad_range = dict(
+        control,
+        dispersion_statistic="range",
+        dispersion_value=0.746,
+        dispersion_n=5,
+        dispersion_sd=0.01,
+    )
+    found = validate_receipt(bad_range)
+    results.append(
+        (
+            "range-sd-mismatch-is-refused",
+            any("dispersion_sd" in problem for problem in found),
+            f"found {found}",
+        )
+    )
+
+    mismatched_workload = dict(treatment, concurrency=64, prompt_tokens=32768)
+    pair = verify_pair(control, mismatched_workload)
+    results.append(
+        (
+            "mismatched-workload-is-refused",
+            not pair["ok"]
+            and any("concurrency" in p for p in pair["problems"])
+            and any("prompt_tokens" in p for p in pair["problems"]),
+            f"{pair['problems']}",
+        )
+    )
+
+    self_pair = verify_pair(control, dict(control))
+    results.append(
+        (
+            "self-pair-is-refused",
+            not self_pair["ok"] and any("receipt_id" in p for p in self_pair["problems"]),
+            f"{self_pair['problems']}",
+        )
+    )
+
+    se_value = 0.32072 / (25**0.5)
+    se_c = dict(
+        control, dispersion_statistic="standard_error", dispersion_n=25, dispersion_value=se_value
+    )
+    se_t = dict(
+        treatment, dispersion_statistic="standard_error", dispersion_n=25, dispersion_value=se_value
+    )
+    se_verdict = compute_verdict(se_c, se_t, "paired")
+    results.append(
+        (
+            "standard-error-is-rescaled-to-comparison-reps",
+            not se_verdict["ok"] and abs(se_verdict["bar"] - 0.37034) < 1e-4,
+            f"verdict {se_verdict.get('verdict')}, bar {se_verdict.get('bar')}",
+        )
+    )
+
+    unknown_verdict = compute_verdict(control, treatment, "typo")
+    results.append(
+        (
+            "unknown-method-is-refused",
+            not unknown_verdict["ok"]
+            and unknown_verdict.get("verdict") is None
+            and any("method" in p for p in unknown_verdict["problems"]),
+            f"{unknown_verdict['problems']}",
+        )
+    )
+
     return results
 
 

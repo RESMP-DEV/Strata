@@ -108,6 +108,78 @@ NONNEGATIVE_INTS = (
     "warmup",
 )
 
+#: Metrics recorded in evidence/ that represent strictly positive physical
+#: quantities (durations, latencies, throughputs, rates, bandwidths, IOPS,
+#: perplexity) and must be greater than zero. Metrics that may legitimately be
+#: zero (such as goodput or hit_rate) or negative (such as mean_nll_delta or
+#: signed differences) are excluded so they are not over-constrained.
+POSITIVE_METRICS: frozenset[str] = frozenset(
+    {
+        "decode_ms_tok",
+        "ms_per_token",
+        "ms_per_token_decode",
+        "ms_per_token_total",
+        "ttft_ms",
+        "ttft_p50_ms",
+        "ttft_p95_ms",
+        "ttft_p99_ms",
+        "ttft_seconds",
+        "ttft_p50_s",
+        "ttft_p95_s",
+        "short_ttft_ms",
+        "long_ttft_ms",
+        "itl_ms",
+        "itl_p50_ms",
+        "itl_p95_ms",
+        "itl_p99_ms",
+        "wall_ms",
+        "engine_tok_s",
+        "tok_s",
+        "tok_s_total",
+        "tok_s_decode",
+        "output_tok_s",
+        "decode_tok_s",
+        "prompt_tok_s",
+        "prefill_tok_s",
+        "combined_tok_s",
+        "aggregate_tok_s",
+        "tier1_tok_s",
+        "tier2_tok_s",
+        "direct_prefill_tok_s",
+        "direct_decode_tok_s",
+        "ram_prefill_tok_s",
+        "ram_decode_tok_s",
+        "request_rate",
+        "iops",
+        "bandwidth_kib_s",
+        "bandwidth_mib_s",
+        "qd1_4k_randread_latency_us",
+        "latency_us_mean",
+        "perplexity",
+        "ppl",
+    }
+)
+
+#: Metrics recorded in evidence/ that represent bounded non-negative fractions
+#: or divergences and may legitimately be zero, but cannot be negative.
+NONNEGATIVE_METRICS: frozenset[str] = frozenset(
+    {
+        "goodput",
+        "hit_rate",
+        "l1_hit_rate",
+        "cache_hit_rate",
+        "kl",
+        "kl_divergence",
+    }
+)
+
+#: Tiny float comparison tolerance for checking that a carried dispersion_sd
+#: equals sd_from_range(dispersion_value, dispersion_n). Recorded corpus SDs
+#: are rounded to five decimal places (e.g. 0.746/2.326 = 0.320722... -> 0.32072,
+#: relative delta 7.1e-6), matching the 1e-4 check in check_measurement_receipt.py.
+RANGE_SD_REL_TOL = 1e-4
+RANGE_SD_ABS_TOL = 1e-9
+
 #: A max-minus-min value is a full range under any of these names. A range is
 #: never a noise band.
 RANGE_STATISTICS = frozenset({"range", "spread", "max-min", "full_range"})
@@ -125,19 +197,38 @@ KNOWN_STATISTICS = RANGE_STATISTICS | {
 D2: dict[int, float] = {3: 1.693, 5: 2.326}
 
 #: The fields two arms must agree on, grouped by the reason they must agree.
+#: completion_tokens is included because the comparability matrix in
+#: docs/architecture.md (families A2 and A4) flags missing output-token
+#: counts per request as a non-comparable gap across runs.
 MATCHED_FIELDS: dict[str, tuple[str, ...]] = {
     "engine digest": ("engine_sha256",),
     "model digest": ("model_artifact_sha256", "model_name", "quantization"),
     "resolved flags": ("engine_flags",),
-    "host identity": ("host_machine_id_sha256", "host_gpu_model", "host_driver_version"),
+    "host identity": (
+        "host_machine_id_sha256",
+        "host_gpu_model",
+        "host_driver_version",
+        "host_pcie_gen",
+        "host_pcie_width",
+    ),
     "clock state": ("clock_sm_mhz", "clock_mem_mhz", "clock_pstate"),
     "thermal state": ("thermal_gpu_c", "thermal_throttle_reasons"),
+    "workload": (
+        "prompt_shape",
+        "prompt_tokens",
+        "completion_tokens",
+        "concurrency",
+        "warmup",
+    ),
     "metric": ("metric_name", "metric_unit", "reps"),
 }
 
 #: The pairing fields of the protocol's rule 2: a common control id, one
 #: session, and an alternating arm order.
 PAIRING_FIELDS = ("receipt_id", "session_id", "arm_order")
+
+#: The two-standard-error comparison methods supported by verdict.
+KNOWN_METHODS = ("paired", "unpaired")
 
 
 def _optimizer_gate() -> Any:
@@ -191,8 +282,8 @@ def _is_int(value: Any) -> bool:
 
 
 def _is_number(value: Any) -> bool:
-    """A number, not a boolean."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """A finite number, not a boolean."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _is_str_list(value: Any) -> bool:
@@ -204,7 +295,7 @@ def _is_str_list(value: Any) -> bool:
 TYPE_CHECKS: dict[str, tuple[Any, str]] = {
     STR: (_is_text, "a non-empty string"),
     INT: (_is_int, "an integer"),
-    NUM: (_is_number, "a number"),
+    NUM: (_is_number, "a finite number"),
     BOOL: (lambda value: isinstance(value, bool), "a boolean"),
     STR_LIST: (_is_str_list, "a list of strings"),
 }
@@ -214,7 +305,7 @@ def _type_problem(name: str, kind: str, value: Any) -> str | None:
     """The problem with one field's type, or None when the type is right."""
     check, description = TYPE_CHECKS[kind]
     if not check(value):
-        return f"field {name} must be {description}"
+        return f"field {name} must be {description} (got {value!r})"
     return None
 
 
@@ -222,9 +313,33 @@ def _dispersion_problems(receipt: dict[str, Any]) -> list[str]:
     """The dispersion rules: a full range is never a noise band."""
     problems: list[str] = []
     statistic = receipt.get("dispersion_statistic")
-    if not isinstance(statistic, str) or not statistic.strip():
+    key = statistic.strip().lower() if isinstance(statistic, str) and statistic.strip() else ""
+
+    if "dispersion_sd" in receipt and receipt["dispersion_sd"] is not None:
+        derived = receipt["dispersion_sd"]
+        if not _is_number(derived):
+            problems.append(f"field dispersion_sd must be a finite number (got {derived!r})")
+        elif derived <= 0:
+            problems.append(f"field dispersion_sd must be positive (got {derived!r})")
+
+    if "dispersion_mean" in receipt and receipt["dispersion_mean"] is not None:
+        mean = receipt["dispersion_mean"]
+        if not _is_number(mean):
+            problems.append(f"field dispersion_mean must be a finite number (got {mean!r})")
+        elif mean < 0:
+            problems.append(f"field dispersion_mean must not be negative (got {mean!r})")
+        elif key == "coefficient_of_variation" and mean <= 0:
+            problems.append(
+                f"field dispersion_mean must be positive with dispersion_statistic "
+                f"coefficient_of_variation (got {mean!r})"
+            )
+
+    band = receipt.get("noise_band")
+    if band is not None and not _is_number(band):
+        problems.append(f"field noise_band must be a finite number (got {band!r})")
+
+    if not key:
         return problems
-    key = statistic.strip().lower()
     if key not in KNOWN_STATISTICS:
         known = ", ".join(sorted(KNOWN_STATISTICS))
         problems.append(
@@ -233,20 +348,41 @@ def _dispersion_problems(receipt: dict[str, Any]) -> list[str]:
         return problems
     if key in RANGE_STATISTICS:
         derived = receipt.get("dispersion_sd")
-        if isinstance(derived, bool) or not isinstance(derived, (int, float)):
+        if "dispersion_sd" not in receipt or derived is None:
             problems.append(
                 "field dispersion_statistic is a full range; a range is never a noise band, "
                 "so the receipt must also carry the derived standard deviation in "
                 "dispersion_sd"
             )
+        disp_n = receipt.get("dispersion_n")
+        if _is_int(disp_n):
+            if disp_n not in D2:
+                recorded = ", ".join(str(size) for size in sorted(D2))
+                problems.append(
+                    f"field dispersion_n must be one of {recorded} when dispersion_statistic "
+                    f"is a full range (got {disp_n!r})"
+                )
+            else:
+                disp_val = receipt.get("dispersion_value")
+                if _is_number(disp_val) and disp_val > 0 and _is_number(derived) and derived > 0:
+                    expected_sd = sd_from_range(float(disp_val), disp_n)
+                    if not math.isclose(
+                        float(derived),
+                        expected_sd,
+                        rel_tol=RANGE_SD_REL_TOL,
+                        abs_tol=RANGE_SD_ABS_TOL,
+                    ):
+                        problems.append(
+                            f"field dispersion_sd must equal sd_from_range({disp_val!r}, "
+                            f"{disp_n})={expected_sd:.5f} (got {derived!r})"
+                        )
     if key == "coefficient_of_variation":
         mean = receipt.get("dispersion_mean")
-        if isinstance(mean, bool) or not isinstance(mean, (int, float)):
+        if "dispersion_mean" not in receipt or mean is None:
             problems.append(
                 "field dispersion_mean is required with dispersion_statistic "
                 "coefficient_of_variation, because the coefficient is relative to the mean"
             )
-    band = receipt.get("noise_band")
     source = receipt.get("noise_band_source")
     if band is not None:
         source_key = source.strip().lower() if isinstance(source, str) else ""
@@ -262,7 +398,7 @@ def validate_receipt(receipt: Any) -> list[str]:
     """
     problems: list[str] = []
     if not isinstance(receipt, dict):
-        return ["receipt must be a JSON object"]
+        return [f"receipt must be a JSON object (got {type(receipt).__name__})"]
     for name, kind in REQUIRED_FIELDS.items():
         if name not in receipt:
             problems.append(f"missing required field: {name}")
@@ -271,23 +407,44 @@ def validate_receipt(receipt: Any) -> list[str]:
         if problem is not None:
             problems.append(problem)
     if receipt.get("schema") != SCHEMA:
-        problems.append(f"field schema must be {SCHEMA!r}")
+        problems.append(f"field schema must be {SCHEMA!r} (got {receipt.get('schema')!r})")
     if receipt.get("schema_version") != SCHEMA_VERSION:
-        problems.append(f"field schema_version must be {SCHEMA_VERSION}")
+        problems.append(
+            f"field schema_version must be {SCHEMA_VERSION} (got {receipt.get('schema_version')!r})"
+        )
     for name in SHA256_FIELDS:
         value = receipt.get(name)
         if isinstance(value, str) and not (
             len(value) == 64 and all(character in "0123456789abcdef" for character in value)
         ):
-            problems.append(f"field {name} must be 64 lowercase hexadecimal characters")
+            problems.append(
+                f"field {name} must be 64 lowercase hexadecimal characters (got {value!r})"
+            )
     for name in POSITIVE_INTS:
         value = receipt.get(name)
         if isinstance(value, int) and not isinstance(value, bool) and value < 1:
-            problems.append(f"field {name} must be at least 1")
+            problems.append(f"field {name} must be at least 1 (got {value!r})")
     for name in NONNEGATIVE_INTS:
         value = receipt.get(name)
         if isinstance(value, int) and not isinstance(value, bool) and value < 0:
-            problems.append(f"field {name} must not be negative")
+            problems.append(f"field {name} must not be negative (got {value!r})")
+    disp_val = receipt.get("dispersion_value")
+    if _is_number(disp_val) and disp_val <= 0:
+        problems.append(f"field dispersion_value must be positive (got {disp_val!r})")
+    metric_val = receipt.get("metric_value")
+    metric_name = receipt.get("metric_name")
+    if _is_number(metric_val) and isinstance(metric_name, str) and metric_name.strip():
+        metric_key = metric_name.strip().lower()
+        if metric_key in POSITIVE_METRICS and metric_val <= 0:
+            problems.append(
+                f"field metric_value must be positive for metric {metric_name!r} "
+                f"(got {metric_val!r})"
+            )
+        elif metric_key in NONNEGATIVE_METRICS and metric_val < 0:
+            problems.append(
+                f"field metric_value must not be negative for metric {metric_name!r} "
+                f"(got {metric_val!r})"
+            )
     problems.extend(_dispersion_problems(receipt))
     return problems
 
@@ -317,33 +474,51 @@ def verify_pair(control: Any, treatment: Any) -> dict[str, Any]:
     if problems:
         return _fail(problems, record)
     for label, receipt in (("control", control), ("treatment", treatment)):
-        for name in PAIRING_FIELDS:
+        for name in ("receipt_id", "session_id"):
             if name not in receipt:
                 problems.append(f"{label}: missing pairing field: {name}")
+            elif not _is_text(receipt[name]):
+                problems.append(
+                    f"{label}: field {name} must be a non-empty string (got {receipt[name]!r})"
+                )
+        if "arm_order" not in receipt:
+            problems.append(f"{label}: missing pairing field: arm_order")
+        elif not isinstance(receipt["arm_order"], list):
+            problems.append(
+                f"{label}: field arm_order must be a list (got {receipt['arm_order']!r})"
+            )
+    if _is_text(control.get("receipt_id")):
+        record["control_id"] = control["receipt_id"]
+    if _is_text(control.get("session_id")):
+        record["session_id"] = control["session_id"]
+    if isinstance(control.get("arm_order"), list):
+        record["arm_order"] = list(control["arm_order"])
     if problems:
         return _fail(problems, record)
     control_id = control["receipt_id"]
+    treatment_id = treatment["receipt_id"]
     session_id = control["session_id"]
     arm_order = control["arm_order"]
-    record["control_id"] = control_id
-    record["session_id"] = session_id
-    record["arm_order"] = list(arm_order)
+    treatment_arm_order = treatment["arm_order"]
+    if treatment_id == control_id:
+        problems.append(
+            f"receipt_id must differ between control and treatment (both are {control_id!r})"
+        )
     if treatment["session_id"] != session_id:
         problems.append(
             f"session_id mismatch: control={session_id!r}, treatment={treatment['session_id']!r}"
         )
-    if list(treatment["arm_order"]) != list(arm_order):
+    if treatment_arm_order != arm_order:
         problems.append(
-            f"arm_order mismatch: control={list(arm_order)!r}, "
-            f"treatment={list(treatment['arm_order'])!r}"
+            f"arm_order mismatch: control={arm_order!r}, treatment={treatment_arm_order!r}"
         )
-    if not isinstance(arm_order, list) or not arm_order:
-        problems.append("field arm_order must be a non-empty list")
+    if not arm_order:
+        problems.append(f"field arm_order must be a non-empty list (got {arm_order!r})")
     else:
         labels: set[str] = set()
         broken = False
         for entry in arm_order:
-            if entry not in {"control", "treatment"}:
+            if not isinstance(entry, str) or entry not in {"control", "treatment"}:
                 problems.append(f"field arm_order names an unknown arm: {entry!r}")
                 broken = True
                 break
@@ -353,11 +528,26 @@ def verify_pair(control: Any, treatment: Any) -> dict[str, Any]:
                 if arm_order[index] == arm_order[index - 1]:
                     problems.append(
                         "field arm_order does not alternate: "
-                        f"{list(arm_order)!r} repeats {arm_order[index]!r}"
+                        f"{arm_order!r} repeats {arm_order[index]!r}"
                     )
                     break
             if labels != {"control", "treatment"}:
-                problems.append(f"field arm_order must name both arms: {list(arm_order)!r}")
+                problems.append(f"field arm_order must name both arms: {arm_order!r}")
+        expected_len = int(control["reps"]) + int(treatment["reps"])
+        if len(arm_order) != expected_len:
+            problems.append(
+                f"field arm_order length must equal control reps + treatment reps "
+                f"({expected_len}, got {len(arm_order)})"
+            )
+        elif not broken and (
+            arm_order.count("control") != int(control["reps"])
+            or arm_order.count("treatment") != int(treatment["reps"])
+        ):
+            problems.append(
+                f"field arm_order counts (control={arm_order.count('control')}, "
+                f"treatment={arm_order.count('treatment')}) must match arm reps "
+                f"(control={control['reps']}, treatment={treatment['reps']})"
+            )
     if control["control_receipt_id"] != control_id:
         problems.append(
             "control_receipt_id mismatch: control names "
@@ -381,12 +571,14 @@ def verify_pair(control: Any, treatment: Any) -> dict[str, Any]:
 
 
 def _dispersion_of(receipt: dict[str, Any]) -> tuple[str, float]:
-    """The dispersion statistic of one arm as (name, value).
+    """The dispersion statistic of one arm as (statistic_family, standard_deviation).
 
-    The value is the arm's standard deviation, so that the recorded two
-    standard error bars apply unchanged. A recorded standard error is kept as a
-    standard error, and a coefficient of variation is resolved against the
-    recorded mean.
+    Every supported statistic is converted to a per-run standard deviation so
+    that the paired and Welch bars apply at the pair's rep count:
+    - range / spread / max-min / full_range: carried dispersion_sd
+    - standard_deviation: dispersion_value
+    - standard_error: dispersion_value * sqrt(dispersion_n)
+    - coefficient_of_variation: dispersion_value * dispersion_mean
     """
     statistic = receipt["dispersion_statistic"].strip().lower()
     value = float(receipt["dispersion_value"])
@@ -395,39 +587,59 @@ def _dispersion_of(receipt: dict[str, Any]) -> tuple[str, float]:
     if statistic == "standard_deviation":
         return "standard_deviation", value
     if statistic == "standard_error":
-        return "standard_error", value
+        return "standard_error", value * math.sqrt(int(receipt["dispersion_n"]))
     if statistic == "coefficient_of_variation":
-        return "coefficient_of_variation", value
+        return "coefficient_of_variation", value * float(receipt["dispersion_mean"])
     raise ValueError(f"unknown dispersion statistic {statistic!r}")
 
 
-def _bar(statistic: str, value: float, reps: int, method: str) -> float:
-    """The two-standard-error bar of the delta.
+def _bar(control_sd: float, treatment_sd: float, reps: int, method: str) -> float:
+    """The two-standard-error bar of the delta from per-arm standard deviations.
 
-    The paired bar is 2*SD/sqrt(n) and the unpaired equal-SD bar is
-    2*SD*sqrt(2/n), the two estimators the resolvability method records in
-    evidence/measurement-validity-2026-12-10.json. A recorded standard error
-    is already divided by sqrt(n), so its paired bar is 2*SE.
+    From evidence/measurement-validity-2026-12-10.json:318:
+    - paired: 2*SD/sqrt(n) (conservative max across arms if their SDs differ)
+    - unpaired: the Welch bar 2*sqrt((SD_c^2 + SD_t^2)/n), which reduces to the
+      unpaired equal-SD bar 2*SD*sqrt(2/n) when SD_c == SD_t.
     """
-    if statistic == "standard_error":
-        return 2.0 * value if method == "paired" else 2.0 * value * math.sqrt(2.0)
     if method == "paired":
-        return 2.0 * value / math.sqrt(reps)
-    return 2.0 * value * math.sqrt(2.0 / reps)
+        return max(
+            2.0 * control_sd / math.sqrt(reps),
+            2.0 * treatment_sd / math.sqrt(reps),
+        )
+    if method == "unpaired":
+        return 2.0 * math.sqrt((control_sd**2 + treatment_sd**2) / reps)
+    known = ", ".join(KNOWN_METHODS)
+    raise ValueError(f"unknown method {method!r}: must be one of {known}")
 
 
 def compute_verdict(control: Any, treatment: Any, method: str = "paired") -> dict[str, Any]:
     """The resolvability verdict of a pair.
 
-    The pair is verified first. Then the delta of the metric and the two
-    standard error bar of that delta are computed, and the verdict says
-    whether the delta is resolvable at the recorded rep count.
+    The default method is ``"paired"`` because ``verify_pair`` enforces the
+    paired-run rule (same engine, model, flags, rig, clocks, thermals, one
+    session, alternating arm order, and shared ``control_receipt_id``); pass
+    ``method="unpaired"`` explicitly to apply the Welch unpaired bar from
+    ``evidence/measurement-validity-2026-12-10.json:318``. An unknown method
+    name is refused rather than defaulted.
+
+    The pair is verified first. Then each arm's dispersion is converted to a
+    per-run standard deviation (rescaling a recorded standard error by
+    ``sqrt(dispersion_n)`` before forming the bar at ``reps``), the delta and
+    two-standard-error bar are computed, and the verdict says whether the
+    delta is resolvable at the recorded rep count.
     """
+    if not isinstance(method, str) or method not in KNOWN_METHODS:
+        known = ", ".join(KNOWN_METHODS)
+        return {
+            "ok": False,
+            "problems": [f"field method must be one of {known} (got {method!r})"],
+            "verdict": None,
+        }
     pair = verify_pair(control, treatment)
     if not pair["ok"]:
         return {"ok": False, "problems": pair["problems"], "verdict": None}
-    control_statistic, control_dispersion = _dispersion_of(control)
-    treatment_statistic, treatment_dispersion = _dispersion_of(treatment)
+    control_statistic, control_sd = _dispersion_of(control)
+    treatment_statistic, treatment_sd = _dispersion_of(treatment)
     if control_statistic != treatment_statistic:
         return {
             "ok": False,
@@ -440,17 +652,7 @@ def compute_verdict(control: Any, treatment: Any, method: str = "paired") -> dic
         }
     reps = int(control["reps"])
     delta = float(treatment["metric_value"]) - float(control["metric_value"])
-    statistic = control_statistic
-    if statistic == "coefficient_of_variation":
-        control_sd = control_dispersion * float(control["dispersion_mean"])
-        treatment_sd = treatment_dispersion * float(treatment["dispersion_mean"])
-    else:
-        control_sd = control_dispersion
-        treatment_sd = treatment_dispersion
-    bar = max(
-        _bar(statistic, control_sd, reps, method),
-        _bar(statistic, treatment_sd, reps, method),
-    )
+    bar = _bar(control_sd, treatment_sd, reps, method)
     resolvable = abs(delta) >= bar
     verdict = f"resolvable at {reps} reps" if resolvable else f"not resolvable at {reps} reps"
     return {
@@ -527,7 +729,14 @@ def recorded_pair() -> tuple[dict[str, Any], dict[str, Any]]:
         "metric_name": "decode_ms_tok",
         "metric_unit": "ms/token",
         "session_id": "b550-kv-arms-2026-12-10",
-        "arm_order": ["control", "treatment", "control", "treatment"],
+        "arm_order": [
+            "control",
+            "treatment",
+            "control",
+            "treatment",
+            "control",
+            "treatment",
+        ],
         "non_claims": [
             "This is a schema fixture built from the recorded 2026-12-10 KV-arm values; "
             "no engine, model, quantization or GPU was run to produce it, and the "
@@ -651,9 +860,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     verdict.add_argument(
         "--method",
-        choices=("paired", "unpaired"),
+        choices=KNOWN_METHODS,
         default="paired",
-        help="the two-standard-error estimator: paired (2*SD/sqrt(n)) or unpaired (2*SD*sqrt(2/n))",
+        help=(
+            "the two-standard-error estimator (default: paired, matching the paired-run rule): "
+            "paired (2*SD/sqrt(n)) or unpaired (Welch 2*sqrt((SD_c^2 + SD_t^2)/n))"
+        ),
     )
     verdict.add_argument("--json", action="store_true", help="print the report as JSON")
 
