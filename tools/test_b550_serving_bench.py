@@ -78,16 +78,21 @@ class _LoopbackLaneServer:
         tokens: int = 4,
         prompt_tokens: int = 80,
         token_delay_s: float = 0.002,
+        required_key: str | None = None,
+        require_auth_on_post: bool = True,
     ) -> None:
         self.responder = responder
         self.serve_metrics = serve_metrics
         self.tokens = tokens
         self.prompt_tokens = prompt_tokens
         self.token_delay_s = token_delay_s
+        self.required_key = required_key
+        self.require_auth_on_post = require_auth_on_post
         self.lock = threading.Lock()
         self.post_count = 0
         self.in_flight = 0
         self.in_flight_max = 0
+        self.metrics_auth_headers: list[str | None] = []
         self.rows: list[dict[str, Any]] = []
         self.totals: dict[str, Any] = {
             "requests": 0,
@@ -147,11 +152,39 @@ class _LoopbackLaneServer:
             def log_message(self, *args: Any) -> None:
                 del args
 
+            def _check_bearer(self) -> bool:
+                if lane.required_key is None:
+                    return True
+                auth = self.headers.get("Authorization", "")
+                given = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+                if given == lane.required_key:
+                    return True
+                err = json.dumps(
+                    {
+                        "error": {
+                            "type": "authentication_error",
+                            "message": "missing or wrong API key",
+                        }
+                    }
+                ).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(err)
+                self.wfile.flush()
+                return False
+
             def do_GET(self) -> None:  # noqa: N802
                 if not lane.serve_metrics or not self.path.startswith("/metrics"):
                     self.send_response(404)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
+                    return
+                with lane.lock:
+                    lane.metrics_auth_headers.append(self.headers.get("Authorization"))
+                if not self._check_bearer():
                     return
                 with lane.lock:
                     payload = {
@@ -174,7 +207,10 @@ class _LoopbackLaneServer:
 
             def do_POST(self) -> None:  # noqa: N802
                 length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads((self.rfile.read(length) or b"{}").decode("utf-8"))
+                raw_body = self.rfile.read(length) or b"{}"
+                if lane.require_auth_on_post and not self._check_bearer():
+                    return
+                body = json.loads(raw_body.decode("utf-8"))
                 prompt = ""
                 messages = body.get("messages") or []
                 if messages and isinstance(messages[0], dict):
@@ -231,9 +267,9 @@ class _LoopbackLaneServer:
         return Handler
 
 
-def _write_key_file(tmp: Path) -> Path:
+def _write_key_file(tmp: Path, api_key: str = "test-key") -> Path:
     key_path = tmp / "server.json"
-    key_path.write_text(json.dumps({"api_key": "test-key"}), encoding="utf-8")
+    key_path.write_text(json.dumps({"api_key": api_key}), encoding="utf-8")
     return key_path
 
 
@@ -808,6 +844,187 @@ class ServingBenchArmResultTests(unittest.TestCase):
                         "warmup": 1,
                     },
                 )
+        finally:
+            server.close()
+
+    def test_metrics_delta_available_when_keyed_lane_receives_bearer(self) -> None:
+        """A lane requiring Bearer on /metrics yields an available delta without leaking key."""
+        secret = "strata-secret-lane-key-987654"
+        server = _LoopbackLaneServer(
+            lambda _idx, _p, _l: (200, {}, b""),
+            tokens=4,
+            prompt_tokens=64,
+            required_key=secret,
+        )
+        try:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp = Path(tmp_dir)
+                key_path = _write_key_file(tmp, api_key=secret)
+                report_path = tmp / "report.json"
+                arm_dir = tmp / "arms"
+                code, _out, _err = _run_cli(
+                    [
+                        "--port",
+                        str(server.port),
+                        "--key-file",
+                        str(key_path),
+                        "--concurrency",
+                        "1",
+                        "--prompt-repeat",
+                        "2",
+                        "--reps",
+                        "2",
+                        "--warmup",
+                        "1",
+                        "--label",
+                        "keyed",
+                        "--nonce",
+                        "n-keyed",
+                        "--json-out",
+                        str(report_path),
+                        "--arm-out",
+                        str(arm_dir),
+                    ]
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual(
+                    server.metrics_auth_headers,
+                    [f"Bearer {secret}", f"Bearer {secret}"],
+                )
+
+                report_text = report_path.read_text(encoding="utf-8")
+                arm_text = (arm_dir / "keyed-c1-r2.json").read_text(encoding="utf-8")
+                self.assertNotIn(secret, report_text)
+                self.assertNotIn(secret, arm_text)
+
+                report = json.loads(report_text)
+                self.assertEqual(report["api_key_sha_prefix"], bench.sha_prefix(secret))
+                cell = report["cells"][0]
+                self.assertTrue(cell["metrics_before"]["available"])
+                self.assertTrue(cell["metrics_after"]["available"])
+                self.assertTrue(cell["metrics_delta"]["available"])
+                self.assertEqual(cell["metrics_delta"]["totals"]["requests"], 3)
+
+                arm = json.loads(arm_text)
+                self.assertTrue(arm["metrics_before"]["available"])
+                self.assertTrue(arm["metrics_after"]["available"])
+                self.assertTrue(arm["metrics_delta"]["available"])
+                self.assertEqual(arm["metrics_delta"]["totals"]["requests"], 3)
+        finally:
+            server.close()
+
+    def test_metrics_delta_unavailable_without_key_names_key_file(self) -> None:
+        """Without a key, no Authorization header is sent and 401 delta names --key-file."""
+        secret = "strata-secret-lane-key-987654"
+        server = _LoopbackLaneServer(
+            lambda _idx, _p, _l: (200, {}, b""),
+            tokens=4,
+            prompt_tokens=64,
+            required_key=secret,
+            require_auth_on_post=False,
+        )
+        try:
+            capture = bench.fetch_metrics(server.port)
+            self.assertFalse(capture["available"])
+            self.assertIn("401", capture["reason"])
+            self.assertIn("--key-file", capture["reason"])
+            self.assertNotIn(secret, capture["reason"])
+
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                arm_dir = Path(tmp_dir) / "arms"
+                cell = bench.run_cell(
+                    f"http://127.0.0.1:{server.port}/v1/chat/completions",
+                    "",
+                    server.port,
+                    label="nokey",
+                    concurrency=1,
+                    prompt_repeat=2,
+                    reps=2,
+                    warmup=0,
+                    first_index=0,
+                    timeout=10.0,
+                    max_tokens=8,
+                    nonce="n-nokey",
+                    slo_ttft_ms=2000.0,
+                    slo_itl_p99_ms=50.0,
+                    arm_out=arm_dir,
+                )
+                self.assertEqual(server.metrics_auth_headers, [None, None, None])
+                self.assertFalse(cell["metrics_delta"]["available"])
+                self.assertIn("401", cell["metrics_delta"]["reason"])
+                self.assertIn("--key-file", cell["metrics_delta"]["reason"])
+
+                arm_text = (arm_dir / "nokey-c1-r2.json").read_text(encoding="utf-8")
+                self.assertNotIn(secret, arm_text)
+                arm = json.loads(arm_text)
+                self.assertFalse(arm["metrics_delta"]["available"])
+                self.assertIn("--key-file", arm["metrics_delta"]["reason"])
+        finally:
+            server.close()
+
+    def test_metrics_delta_unavailable_when_key_rejected_omits_key(self) -> None:
+        """A rejected key reports 401 naming --key-file and keeps the key out of outputs."""
+        real_secret = "real-lane-secret-111111"
+        wrong_secret = "wrong-lane-secret-222222"
+        server = _LoopbackLaneServer(
+            lambda _idx, _p, _l: (200, {}, b""),
+            tokens=4,
+            prompt_tokens=64,
+            required_key=real_secret,
+            require_auth_on_post=False,
+        )
+        try:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp = Path(tmp_dir)
+                key_path = _write_key_file(tmp, api_key=wrong_secret)
+                report_path = tmp / "report.json"
+                arm_dir = tmp / "arms"
+                code, _out, _err = _run_cli(
+                    [
+                        "--port",
+                        str(server.port),
+                        "--key-file",
+                        str(key_path),
+                        "--concurrency",
+                        "1",
+                        "--prompt-repeat",
+                        "2",
+                        "--reps",
+                        "2",
+                        "--warmup",
+                        "0",
+                        "--label",
+                        "wrongkey",
+                        "--nonce",
+                        "n-wrong",
+                        "--json-out",
+                        str(report_path),
+                        "--arm-out",
+                        str(arm_dir),
+                    ]
+                )
+                self.assertEqual(code, 0)
+                self.assertEqual(
+                    server.metrics_auth_headers,
+                    [f"Bearer {wrong_secret}", f"Bearer {wrong_secret}"],
+                )
+                report_text = report_path.read_text(encoding="utf-8")
+                arm_text = (arm_dir / "wrongkey-c1-r2.json").read_text(encoding="utf-8")
+                self.assertNotIn(wrong_secret, report_text)
+                self.assertNotIn(wrong_secret, arm_text)
+                self.assertNotIn(real_secret, report_text)
+                self.assertNotIn(real_secret, arm_text)
+
+                report = json.loads(report_text)
+                self.assertEqual(report["api_key_sha_prefix"], bench.sha_prefix(wrong_secret))
+                cell = report["cells"][0]
+                self.assertFalse(cell["metrics_delta"]["available"])
+                self.assertIn("401", cell["metrics_delta"]["reason"])
+                self.assertIn("--key-file", cell["metrics_delta"]["reason"])
+
+                arm = json.loads(arm_text)
+                self.assertFalse(arm["metrics_delta"]["available"])
+                self.assertIn("--key-file", arm["metrics_delta"]["reason"])
         finally:
             server.close()
 

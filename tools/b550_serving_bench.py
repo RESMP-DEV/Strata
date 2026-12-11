@@ -680,21 +680,52 @@ def slo_pass(sample: RequestSample, slo_ttft_ms: float, slo_itl_p99_ms: float) -
     return itl_p99 is None or itl_p99 <= slo_itl_p99_ms
 
 
-def fetch_metrics(port: int, timeout: float = METRICS_TIMEOUT_S) -> dict[str, Any]:
+def _metrics_http_error_reason(status: int, key: str | None) -> str:
+    """Format the unavailability reason for a non-200 /metrics HTTP status."""
+    if status == 401:
+        detail = "the key from --key-file was rejected" if key else "--key-file was absent"
+        return f"http 401: lane requires a key and {detail}"
+    return f"http {status}"
+
+
+def fetch_metrics(
+    port: int,
+    timeout: float = METRICS_TIMEOUT_S,
+    key: str | None = None,
+) -> dict[str, Any]:
     """GET /metrics from the lane and summarise it. It never raises and never fails a cell.
 
     The lane's /metrics answers JSON with the engine's state, the per-request history (each
     row carries the expert-cache hit rate and the share of the routed experts that came over
     PCIe) and the totals. A lane that does not serve /metrics is recorded as unavailable
-    with the reason.
+    with the reason. When `key` is given, it is sent as a Bearer credential.
     """
     url = f"http://{HOST}:{port}{METRICS_PATH}"
-    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    headers = {"Accept": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", None)
+            if status is None and hasattr(response, "getcode"):
+                status = response.getcode()
+            if status is not None and status != 200:
+                return {
+                    "available": False,
+                    "reason": _metrics_http_error_reason(status, key),
+                    "captured_at": _utc_now(),
+                }
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        return {"available": False, "reason": f"http {exc.code}", "captured_at": _utc_now()}
+        code = exc.code
+        with contextlib.suppress(Exception):
+            exc.close()
+        return {
+            "available": False,
+            "reason": _metrics_http_error_reason(code, key),
+            "captured_at": _utc_now(),
+        }
     except OSError as exc:
         return {"available": False, "reason": str(exc), "captured_at": _utc_now()}
     try:
@@ -967,7 +998,7 @@ def run_cell(
     `first_index` is the run-wide request index the cell starts at, so the prompts of one
     cell cannot repeat a prompt another cell already sent.
     """
-    before = fetch_metrics(port)
+    before = fetch_metrics(port, key=key)
     warmup_samples: list[RequestSample] = []
     warmup_in_flight_max = 0
     if warmup > 0:
@@ -997,7 +1028,7 @@ def run_cell(
     )
     elapsed = time.perf_counter() - started
     ended_at = _utc_now()
-    after = fetch_metrics(port)
+    after = fetch_metrics(port, key=key)
 
     cell = aggregate_cell(
         samples,
