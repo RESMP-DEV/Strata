@@ -46,7 +46,7 @@ GEOMETRY_KEYS: frozenset[str] = frozenset(
     }
 )
 
-PREFILL_KEYS: frozenset[str] = frozenset(
+PREFILL_REQUIRED_KEYS: frozenset[str] = frozenset(
     {
         "name",
         "card",
@@ -58,6 +58,9 @@ PREFILL_KEYS: frozenset[str] = frozenset(
         "other_lane",
     }
 )
+#: Optional per-point clocks: the memory clock a locked-memory cell ran at, and the
+#: lane's host-thread placement.
+PREFILL_KEYS: frozenset[str] = PREFILL_REQUIRED_KEYS | {"mem_clock_mhz", "fit_two_axis"}
 
 DECODE_REQUIRED_KEYS: frozenset[str] = frozenset(
     {
@@ -73,7 +76,7 @@ DECODE_REQUIRED_KEYS: frozenset[str] = frozenset(
         "power_w_mean",
     }
 )
-DECODE_KEYS: frozenset[str] = DECODE_REQUIRED_KEYS | {"host_core"}
+DECODE_KEYS: frozenset[str] = DECODE_REQUIRED_KEYS | {"host_core", "mem_clock_mhz", "fit_two_axis"}
 DEFAULT_HOST_CORE = "default"
 
 CONCURRENCY_KEYS: frozenset[str] = frozenset({"name", "concurrency", "output_tok_s", "notes"})
@@ -192,7 +195,7 @@ def validate_input(doc: Any) -> dict[str, Any]:
     for idx, raw_pt in enumerate(prefill_points):
         where = f"prefill_points[{idx}]"
         pt = _require_dict(raw_pt, where)
-        _check_keys(pt, PREFILL_KEYS, where)
+        _check_keys(pt, PREFILL_REQUIRED_KEYS, where, allowed=PREFILL_KEYS)
         name = _require_nonempty_str(pt["name"], f"{where}.name")
         _require_choice(pt["card"], VALID_CARDS, f"{where} ({name}).card")
         _require_number(pt["prompt_tokens"], f"{where} ({name}).prompt_tokens")
@@ -212,6 +215,15 @@ def validate_input(doc: Any) -> dict[str, Any]:
             strictly_positive=True,
         )
         _require_choice(pt["other_lane"], VALID_LANE_STATES, f"{where} ({name}).other_lane")
+        if "mem_clock_mhz" in pt:
+            _require_number(
+                pt["mem_clock_mhz"],
+                f"{where} ({name}).mem_clock_mhz",
+                strictly_positive=True,
+                allow_none=True,
+            )
+        if "fit_two_axis" in pt and not isinstance(pt["fit_two_axis"], bool):
+            raise RooflineError(f"{where} ({name}).fit_two_axis must be true or false")
 
         assert rate is not None and rx is not None and stored is not None
         recomputed = rx / rate
@@ -245,6 +257,15 @@ def validate_input(doc: Any) -> dict[str, Any]:
             strictly_positive=True,
         )
         _require_choice(pt["other_lane"], VALID_LANE_STATES, f"{where} ({name}).other_lane")
+        if "mem_clock_mhz" in pt:
+            _require_number(
+                pt["mem_clock_mhz"],
+                f"{where} ({name}).mem_clock_mhz",
+                strictly_positive=True,
+                allow_none=True,
+            )
+        if "fit_two_axis" in pt and not isinstance(pt["fit_two_axis"], bool):
+            raise RooflineError(f"{where} ({name}).fit_two_axis must be true or false")
         _require_number(pt["mem_busy_pct"], f"{where} ({name}).mem_busy_pct", allow_none=True)
         _require_number(pt["power_w_mean"], f"{where} ({name}).power_w_mean", allow_none=True)
 
@@ -277,6 +298,7 @@ def prefill_link(point: dict[str, Any], h2d_gbps: float) -> dict[str, Any]:
         "pcie_rx_MB_s_busy": float(point["pcie_rx_MB_s_busy"]),
         "pcie_MB_per_prefill_token": pcie_mb_tok,
         "sm_clock_mhz": point["sm_clock_mhz"],
+        "mem_clock_mhz": point.get("mem_clock_mhz"),
         "other_lane": point["other_lane"],
         "h2d_GBps": float(h2d_gbps),
         "link_rate_tok_s": link_rate_tok_s,
@@ -341,6 +363,7 @@ def decode_floor(
         "lower_bound": lower_bound,
         "other_lane": point["other_lane"],
         "sm_clock_mhz": point["sm_clock_mhz"],
+        "mem_clock_mhz": point.get("mem_clock_mhz"),
         "mem_busy_pct": point["mem_busy_pct"],
         "power_w_mean": point["power_w_mean"],
     }
@@ -561,7 +584,9 @@ def format_report(report: dict[str, Any]) -> str:
     for row in report["prefill_link"]:
         clk = "boost" if row["sm_clock_mhz"] is None else f"{row['sm_clock_mhz']}MHz"
         lines.append(
-            f"  {row['name']} (card {row['card']}, {row['other_lane']}, {clk}): "
+            f"  {row['name']} (card {row['card']}, {row['other_lane']}, {clk}"
+            + (f", mem {row['mem_clock_mhz']:.0f}MHz" if row.get("mem_clock_mhz") else "")
+            + "): "
             f"measured={row['prefill_tok_s']:.1f} tok/s, "
             f"pcie={row['pcie_MB_per_prefill_token']:.4f} MB/tok, "
             f"link_rate={row['link_rate_tok_s']:.2f} tok/s, "
@@ -574,8 +599,9 @@ def format_report(report: dict[str, Any]) -> str:
         bound_tag = "lower_bound(native_dense=null)" if row["lower_bound"] else "exact_inputs"
         clk = "boost" if row["sm_clock_mhz"] is None else f"{row['sm_clock_mhz']}MHz"
         lines.append(
-            f"  {row['name']} (card {row['card']}, {row['other_lane']}, {clk}, "
-            f"ctx={row['context_tokens']}->{row['context_cells']:.0f}): "
+            f"  {row['name']} (card {row['card']}, {row['other_lane']}, {clk}"
+            + (f", mem {row['mem_clock_mhz']:.0f}MHz" if row.get("mem_clock_mhz") else "")
+            + f", ctx={row['context_tokens']}->{row['context_cells']:.0f}): "
             f"bytes={row['bytes_per_token']:.0f}, floor={row['floor_ms']:.5f} ms, "
             f"measured={row['decode_ms_tok']:.3f} ms, "
             f"achieved={row['achieved_fraction']:.5f} [{bound_tag}]"

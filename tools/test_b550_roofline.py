@@ -199,8 +199,8 @@ class RooflineEstimatorTest(unittest.TestCase):
 
     def test_f_fixture_validates_and_cli_succeeds(self) -> None:
         validated = ROOFLINE.validate_input(self.fixture)
-        self.assertEqual(len(validated["prefill_points"]), 13)
-        self.assertEqual(len(validated["decode_points"]), 29)
+        self.assertEqual(len(validated["prefill_points"]), 21)
+        self.assertEqual(len(validated["decode_points"]), 42)
         self.assertEqual(len(validated["concurrency_points"]), 4)
 
         text_proc = _run_cli(FIXTURE_PATH, as_json=False)
@@ -211,14 +211,14 @@ class RooflineEstimatorTest(unittest.TestCase):
         json_proc = _run_cli(FIXTURE_PATH, as_json=True)
         self.assertEqual(json_proc.returncode, 0, json_proc.stderr)
         payload = json.loads(json_proc.stdout)
-        self.assertEqual(len(payload["prefill_link"]), 13)
-        self.assertEqual(len(payload["decode_floor"]), 29)
+        self.assertEqual(len(payload["prefill_link"]), 21)
+        self.assertEqual(len(payload["decode_floor"]), 42)
         # (card, other lane): A and B, each alone and with both lanes busy.
         self.assertEqual(len(payload["clock_fit"]), 4)
-        # A: 4 idle cells x 4 busy cells; B: 3 x 2 with the launch placement plus the
-        # displaced-host pair.
-        self.assertEqual(len(payload["contention"]), 23)
-        self.assertEqual(len(payload["serial_lane"]), 7)
+        # The launch placement, the runtime isolation and the systemd CPU partition each contribute
+        # idle/busy pairs for both cards.
+        self.assertEqual(len(payload["contention"]), 45)
+        self.assertEqual(len(payload["serial_lane"]), 12)
         fits = {(f["card"], f["other_lane"]): f for f in payload["clock_fit"]}
         self.assertAlmostEqual(fits[("A", "idle")]["a_ms"], 5.9269, places=4)
 
