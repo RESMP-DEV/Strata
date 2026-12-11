@@ -7190,3 +7190,125 @@ pinning, so treatment ran on a card that was already warm. The control arm ran b
 benchmark `/metrics` delta is unavailable (covered by the 1 Hz sampler and server request records). No raw
 storage latency or throughput number for a storage device and no resident byte total is claimed here, and no
 API key appears in this entry or the receipt.
+
+## 2026-12-11 - B550 rooflines: prefill is the x4 link, decode is 39 percent VRAM floor and 36 percent clock-scaled, and two lanes share one host core
+
+**What was measured.** Cells of one concurrent request against the two running lanes on `b550-zt` (host
+machine-id prefix `27e232eefb57`, `AMD Ryzen 9 5900XT` 16 cores / 32 threads, driver `595.58.03`, kernel
+`7.0.0-44-generic`): lane A (`strata-qwen4.service`, port `18081`, GPU `0`, PCIe Gen3 x4 behind the chipset)
+and lane B (`strata-qwen4-b.service`, port `18082`, GPU `1`, PCIe Gen4 x16 on the CPU root). Each card ran a
+`14,487`-token prefill cell and a `518`-token prompt, `256`-output-token decode cell (`3` timed requests after
+`1` untimed warmup; `2` timed requests after `2` warmups in the first prefill run), each with one-second `dmon`
+(power, memory-controller busy share, PCIe receive), link and clock telemetry, and per-thread CPU of the engine
+process. A locked-clock sweep then stepped SM clocks (`1005`, `1425`, `1905` MHz) with memory fixed at
+`10251` MHz, first with both lanes busy and then decode alone per lane, followed by one concurrent control and
+one reversible thread-placement probe. Clocks and thread affinities were restored and verified; no lane was
+restarted and no engine code changed.
+
+**Prefill on the x4 card is the link.** Lane A prefill with the other lane idle (`A-alone-boost-pre-a`)
+measured `1,575.7 tok/s` (`1,575.659 tok/s` in the receipt) with `2,854.667 MB/s` mean PCIe receive over its
+busy seconds (`1.8117 MB` per prefill token). The recorded host-to-device probe for card A is `2.869 GB/s`, so
+the link alone predicts `1,583.57 tok/s` and the card reaches `0.99500` of it (`0.995` in the receipt).
+Locking the SM clock with both lanes busy does not move lane A prefill: `1,560.2 tok/s` at `1005 MHz`,
+`1,569.8 tok/s` at `1425 MHz`, `1,572.8` and `1,572.4 tok/s` at `1905 MHz` twice, and `1,609.5 tok/s`
+unlocked. Mean power over the busy seconds in `A-c1-prefill` was `199.259 W`. Lane B on the same prompt
+(`B-alone-boost-pre-a`) measured `5,192.2 tok/s` (`5,192.202 tok/s` in the receipt) idle, `14,208.556 MB/s`
+mean PCIe receive, and `2.7365 MB` per token, which the `26.245 GB/s` link would allow at `9,590.65 tok/s`
+(`link_ratio=0.54138`), so B is not link-bound; with both lanes busy it followed the SM clock (`3,243.4`,
+`4,092.2`, `4,766.2`, and `4,769.6 tok/s`, and `4,922.7 tok/s` unlocked). Bytes per prefill token ranged
+`1.1428` to `2.7365 MB` on B with clock and condition, and `1.7029` to `1.8329 MB` on A. Consequence for the
+two-tier design: on this prompt the x4 slot holds A at its PCIe link (`1,575.7` vs `5,192.2 tok/s` idle, a
+`3.3x` prefill difference between two identical cards), and
+no SM clock or power change recovers it; only fewer bytes per token or a wider slot does.
+
+**Decode VRAM lower bound.** Per decoded token at full expert hit, the served geometry reads `629,383,040 B`
+of experts (`40` layers x top-`8` x `1,966,822 B` mean per slot), `2,340,326,912 B` of `dense.bin`,
+`131,727,360 B` of GDN state read and written, plus KV (`5,760 B` per cell across `10` QSA layers, capped at
+`2,051` selection-window cells) and indexer (`5,120 B` per `4`-token block across `10` QSA layers):
+`3,105,086,592 B` at a `518`-token context, which is `3.50343 ms` at the measured `886.3 GB/s` triad
+bandwidth. An earlier working figure counted the experts alone (`0.71 ms`, which would have put decode `12x` above
+its floor); `dense.bin` (`2,340,326,912 B`) is three quarters of the `3,105,086,592 B` total at `518`
+tokens and the experts one fifth, so a token is `2.5x` above its byte floor (`8.920` against `3.503 ms`). At measured hit rates
+in the unlocked alone cells, the estimator computes `achieved_fraction=0.39228` (`3.49917 ms` floor vs
+`8.920 ms/token`, `112.1 tok/s`) on lane A (`A-alone2-boost-dec`, with `0.39196` at `8.922 ms/token` in
+`A-alone-boost-dec-a`) and `achieved_fraction=0.40599` (`3.49561 ms` floor vs `8.610 ms/token`, `116.15 tok/s`)
+on lane B (`B-alone2-boost-dec`, with `0.40345` at `8.659 ms/token` in `B-alone-boost-dec-a`). This floor is
+a lower bound (`native_dense_bytes=null`): the quantized non-expert weights in VRAM are not counted because
+their sizes exist only in the pack on the host.
+
+**What the clock response separates.** With the other lane idle, decode took `12.185`, `10.303`, and
+`9.241 ms/token` on A at `1005`, `1425`, and `1905` MHz, and `11.783`, `9.955`, and `8.853 ms/token` on B.
+The least-squares line `t(f) = a + b / f` has residuals within `0.03 ms` (`-0.0296 ms` max magnitude on A,
+`0.0001 ms` on B) and splits a token into a clock-independent part (`a = 5.9269 ms`, `b = 6278.2 ms*MHz` on A;
+`a = 5.5811 ms`, `b = 6232.9 ms*MHz` on B) and a clock-scaled share at `1905 MHz` (`compute_share=0.3573` on
+A, `0.3696` on B). Projected to the `2100 MHz` ceiling, the fit gives `8.916 ms/token` on A and
+`8.549 ms/token` on B, close to the unlocked boost cells (`8.920` and `8.918 ms/token` on A; `8.610` and
+`8.563 ms/token` on B), so the SM clock has little headroom left. The VRAM floor (`3.49706` to `3.50343 ms` on
+A, `3.49561` to `3.49706 ms` on B) sits inside the clock-independent part (`a = 5.9269 ms` on A, `5.5811 ms`
+on B), which is what a memory-bound term should do since memory clock was held at `10251 MHz`. After the
+byte floor, `2.08` to `2.42 ms` per token (roughly a quarter) is neither byte traffic nor clock-scaled
+work; it holds launch, polling, and small-kernel latency and is unattributed because the engine has no
+kernel timing. Memory controllers were active `51.417` percent of busy seconds on A (`clk2-A-boost-dec`;
+`57.655` and `56.033` percent in `A-c1-decode`/`2`) and `63.333` percent on B (`clk2-B-boost-dec`; `62.481`
+percent in `B-c1-decode`); that is time active, not bandwidth. Steady PCIe receive during decode across the
+`clk2-A-*` cells was `12.222` to `121.3 MB/s` (`0.109` to `1.121 MB` per token), so the `2.869 GB/s` x4 link
+does not bound single-request decode.
+
+**Two lanes decoding at once cost 1.7438x and 1.9704x per lane, and the cause is one shared core.**
+Concurrent unlocked decode took `15.555 ms/token` (`64.29 tok/s`) on A (`clk2-A-cc-dec`) and
+`16.965 ms/token` (`58.95 tok/s`) on B (`clk2-B-cc-dec`) against `8.920 ms/token` (`112.1 tok/s`) and
+`8.610 ms/token` (`116.15 tok/s`) alone (contention ratios `1.7438x` on A and `1.9704x` on B in the
+estimator; `1.7434x` to `1.7689x` on A and `1.9592x` to `2.0006x` on B across unlocked boost controls). Both
+engines pin the layer loop (the host thread) to the first physical core by default (`--host-core first`,
+`src/program/generate.cpp:1111` and `src/program/generate.cpp:3000`; `include/strata/kernels/cpu/pool.hpp:84-86`
+and `include/strata/kernels/cpu/pool.hpp:145`). While decoding alone in the boost cells, the host thread of
+each engine held `92.714` to `93.143` percent of one CPU on A (`96.643` percent in `clk2-A-f1905-dec`) and
+`95.0` to `95.091` percent on B (`98.0` percent in `clk2-B-f1005-dec`); concurrently they held `50.136` percent
+on A and `48.15` percent on B. Whole-process CPU (`proc_pct_mean`) was `1,288.727` to `1,328.786` percent in
+the alone boost cells (`proc_pct_max` up to `1,603.0` percent in `clk2-A-f1905-dec`), which at a `0.989` to
+`0.994` expert hit rate is attributed to pool threads waiting rather than expert work (inferred; no
+per-thread work counter exists). Moving lane B's `7` threads from CPU `0` to
+CPU `15` at runtime let lane A recover to `9.048 ms/token` (`1.0143x` vs `A-alone2-boost-dec`) but dropped
+lane B to `15.136 ms/token` alone (`clk2-B-moved-alone-dec`), because CPU `15` carries a pool worker from each
+lane and B's host thread got `55.889` percent mean (`71.0` percent max). All `44` lane B thread affinity masks
+were restored and verified against their pre-probe masks. Lane B prefilling while lane A decodes cost A
+`1.4427x` (`12.869 ms/token` vs `8.920 ms/token`) while B ran `4,273.9 tok/s` (`4,273.872 tok/s` in the
+receipt).
+
+**The serial-lane ceiling.** Output stayed `74.70` (`C1`), `76.25` (`C8`), `77.30` (`C24`), and
+`76.92 tok/s` (`C48`) on lane A with `STRATA_MAX_QUEUE_DEPTH=8`. The lane's serial ceiling
+(`1000 / decode_ms_tok`) is `112.11 tok/s` (`110.88` to `112.13 tok/s` across A alone boost baselines) on A
+and `116.14 tok/s` (`115.49` to `116.78 tok/s` across B alone boost baselines) on B, so concurrency on one
+lane only adds queueing. Concurrently, the two lanes delivered `64.29 tok/s` on A and `58.95 tok/s` on B
+against `112.1 tok/s` and `116.15 tok/s` alone.
+
+**What is estimable and what is not.** Tight: prefill on the x4 card (`link_ratio=0.99500` idle; `0.93335` to
+`1.02826` across A prefill points) and the decode clock response (`residuals` within `0.03 ms` alone,
+`predict_2100` `8.916` and `8.549 ms/token`). Bracketed: decode, as VRAM byte floor
+(`achieved_fraction=0.39228` on A and `0.40599` on B in `alone2-boost`), clock-scaled share
+(`compute_share=0.3573` on A and `0.3696` on B at `1905 MHz`), and the remaining unattributed
+clock-independent latency. Not estimable from any record: achieved VRAM bandwidth during inference, kernel or
+phase time, and the quantized non-expert bytes.
+
+**Open choice recorded, not decided.** The worker pool takes no CPU list and places one worker on every
+physical core, so no flag layout gives each lane's host thread a core free of the other lane's (or its own)
+pool workers. A reserved-core list for the pool, or a per-lane partition of the pool's cores, is the candidate;
+two-lane decode recovery without shared-core contention is inferred from the probe, not measured.
+
+**Tool and receipt.** [tools/b550_roofline.py](../tools/b550_roofline.py) (stdlib only,
+`estimate --input FILE [--json]`) computes the prefill link ratio, the VRAM decode floor, the inverse-clock
+fit, the lane contention ratio, and the serial-lane ceiling from recorded points;
+[tools/fixtures/b550_roofline_2026-12-11.json](../tools/fixtures/b550_roofline_2026-12-11.json) carries this
+session's cells, [tools/test_b550_roofline.py](../tools/test_b550_roofline.py) pins the estimator to their
+values, and the full receipt is recorded in
+[the B550 rooflines receipt](../evidence/b550-rooflines-2026-12-11.json).
+
+**Non-claims.** Descriptive cells, not randomised protocol verdicts: cells were not randomised, prompts differ
+by nonce between cells, cards were not idle-temperature matched, and differences under `2` percent between
+cells lie inside the repeat spread seen here. The decode floor is a lower bound because the quantized
+non-expert weights in VRAM are not counted; the clock-independent term is not split between byte traffic and
+launch, polling, or small-kernel latency; achieved VRAM bandwidth during inference and kernel/phase timing were
+not measured. The shared-core result is one probe per placement with `3` timed requests per cell (`2` timed
+requests in the first prefill run), showing the mechanism rather than a validated two-lane configuration.
+Nothing here measures a higher power limit, NVLink, Optane, another quantization, a layer-split engine, or
+a batched decode path, and no API key appears in this entry or the receipt.
