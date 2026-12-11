@@ -1,10 +1,10 @@
 {
  "schema": "strata/evidence/v1",
  "task": "Estimate the serving rooflines of Qwen4-35B-A3B on the B550 dual RTX 3090 Ti host from measured points: prefill against the PCIe link, decode against VRAM bytes, the SM-clock response of decode and prefill, and the cross-lane cost of two engines decoding at once",
- "recorded_at": "2026-12-11T06:39:23Z",
+ "recorded_at": "2026-12-11T06:51:42Z",
  "agent": "Codex parent session with read-only inventory and byte-model workers (Gemini 4 Hydrogen) and an estimator-tool worker; all live measurements and the tool corrections were executed and verified by the parent",
  "scope": "Live measurements on b550-zt against the two running systemd user lanes (ports 18081 and 18082) with one-second dmon, link and per-thread CPU telemetry; a locked-clock sweep per card with memory fixed at 10251 MHz; one runtime probe of thread placement. No engine code was changed, built or restarted; no lane was restarted; clocks and thread affinities were restored and verified.",
- "source_revision": "80fda172363242017acbd3a4c24baa826b286a06",
+ "source_revision": "f67bf296568f96fc1e8750b779e05c8cdcbbc148",
  "source_dirty": true,
  "source_dirty_note": "The estimator commit is the source revision. The raw telemetry lives in the ignored build/reports/rooflines-20261211/ directory (raw/, raw/clk/, raw/clk2/) and on the host under /home/kearm/strata-scratch/relaunch-20261211/out/{roofline,clk,clk2}; this pass adds this receipt and the architecture work-log entry on top of it.",
  "epistemic_status_of_this_receipt": {
@@ -274,8 +274,8 @@
    "lane_b_concurrent_ms_per_token": 8.616,
    "combined_concurrent_tok_s": 227.9,
    "combined_concurrent_tok_s_default_placement": 123.2,
-   "host_thread_cpu_percent_concurrent": "97.2 on A, 95.7 on B",
-   "process_cpu_percent": "about 700 to 800 percent with the partition, about 1300 to 1500 percent with the default placement (each lane had 15 pool workers before, 7 now)",
+   "host_thread_cpu_percent_concurrent": "95.9 on A, 95.3 on B",
+   "process_cpu_percent": "about 670 to 720 percent with the partition, about 1300 to 1500 percent with the default placement (each lane had 15 pool workers before, 7 now)",
    "failed_attempts": [
     "AllowedCPUs= in the same drop-ins did not restrict anything: the cgroup's cpuset.cpus and cpuset.cpus.effective were empty, and the engine pins its pool workers by absolute core number, so lane B's pool took core 0 where lane A's host thread sits",
     "a partition that left the sibling CPU of a host core in the other lane's set also failed: the host threads fell to 49 to 60 percent and decode to 13.5 to 17.5 ms/token"
