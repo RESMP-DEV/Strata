@@ -21,6 +21,9 @@ MB_PER_GB = 1000.0
 BYTES_PER_GB = 1_000_000_000.0
 PCIE_MB_PER_TOK_ROUNDING_TOL = 0.01
 MIN_DISTINCT_CLOCKS = 2
+MIN_TWO_AXIS_POINTS = 3
+DEFAULT_REF_MEM_MHZ = 10251.0
+SINGULAR_PIVOT_TOL = 1e-12
 
 TOP_LEVEL_REQUIRED_KEYS: frozenset[str] = frozenset(
     {"hardware", "geometry", "prefill_points", "decode_points", "concurrency_points"}
@@ -60,7 +63,12 @@ PREFILL_REQUIRED_KEYS: frozenset[str] = frozenset(
 )
 #: Optional per-point clocks: the memory clock a locked-memory cell ran at, and the
 #: lane's host-thread placement.
-PREFILL_KEYS: frozenset[str] = PREFILL_REQUIRED_KEYS | {"mem_clock_mhz", "fit_two_axis"}
+PREFILL_KEYS: frozenset[str] = PREFILL_REQUIRED_KEYS | {
+    "mem_clock_mhz",
+    "fit_two_axis",
+    "sm_clock_mhz_mean",
+    "sm_clock_locked",
+}
 
 DECODE_REQUIRED_KEYS: frozenset[str] = frozenset(
     {
@@ -76,7 +84,13 @@ DECODE_REQUIRED_KEYS: frozenset[str] = frozenset(
         "power_w_mean",
     }
 )
-DECODE_KEYS: frozenset[str] = DECODE_REQUIRED_KEYS | {"host_core", "mem_clock_mhz", "fit_two_axis"}
+DECODE_KEYS: frozenset[str] = DECODE_REQUIRED_KEYS | {
+    "host_core",
+    "mem_clock_mhz",
+    "fit_two_axis",
+    "sm_clock_mhz_mean",
+    "sm_clock_locked",
+}
 DEFAULT_HOST_CORE = "default"
 
 CONCURRENCY_KEYS: frozenset[str] = frozenset({"name", "concurrency", "output_tok_s", "notes"})
@@ -224,6 +238,7 @@ def validate_input(doc: Any) -> dict[str, Any]:
             )
         if "fit_two_axis" in pt and not isinstance(pt["fit_two_axis"], bool):
             raise RooflineError(f"{where} ({name}).fit_two_axis must be true or false")
+        _check_optional_clock_fields(pt, where, name)
 
         assert rate is not None and rx is not None and stored is not None
         recomputed = rx / rate
@@ -266,6 +281,7 @@ def validate_input(doc: Any) -> dict[str, Any]:
             )
         if "fit_two_axis" in pt and not isinstance(pt["fit_two_axis"], bool):
             raise RooflineError(f"{where} ({name}).fit_two_axis must be true or false")
+        _check_optional_clock_fields(pt, where, name)
         _require_number(pt["mem_busy_pct"], f"{where} ({name}).mem_busy_pct", allow_none=True)
         _require_number(pt["power_w_mean"], f"{where} ({name}).power_w_mean", allow_none=True)
 
@@ -304,6 +320,19 @@ def prefill_link(point: dict[str, Any], h2d_gbps: float) -> dict[str, Any]:
         "link_rate_tok_s": link_rate_tok_s,
         "link_ratio": link_ratio,
     }
+
+
+def _check_optional_clock_fields(pt: dict[str, Any], where: str, name: str) -> None:
+    """Validate the optional observed-clock fields a point may carry."""
+    if "sm_clock_mhz_mean" in pt:
+        _require_number(
+            pt["sm_clock_mhz_mean"],
+            f"{where} ({name}).sm_clock_mhz_mean",
+            strictly_positive=True,
+            allow_none=True,
+        )
+    if "sm_clock_locked" in pt and not isinstance(pt["sm_clock_locked"], bool):
+        raise RooflineError(f"{where} ({name}).sm_clock_locked must be true or false")
 
 
 def decode_floor(
@@ -433,6 +462,169 @@ def clock_fit(
     }
 
 
+def _extract_time_ms(point: dict[str, Any]) -> float:
+    """Extract measured time in milliseconds from a decode, prefill, or synthetic point."""
+    name = point.get("name", "<unnamed>")
+    if "decode_ms_tok" in point:
+        val = _require_number(
+            point["decode_ms_tok"],
+            f"{name}.decode_ms_tok",
+            strictly_positive=True,
+        )
+        assert val is not None
+        return val
+    if "prefill_tok_s" in point and "prompt_tokens" in point:
+        tokens = _require_number(
+            point["prompt_tokens"],
+            f"{name}.prompt_tokens",
+            strictly_positive=True,
+        )
+        rate = _require_number(
+            point["prefill_tok_s"],
+            f"{name}.prefill_tok_s",
+            strictly_positive=True,
+        )
+        assert tokens is not None and rate is not None
+        return MS_PER_SECOND * tokens / rate
+    if "measured_ms" in point:
+        val = _require_number(
+            point["measured_ms"],
+            f"{name}.measured_ms",
+            strictly_positive=True,
+        )
+        assert val is not None
+        return val
+    raise RooflineError(
+        f"point {name!r} has neither decode_ms_tok, (prompt_tokens, prefill_tok_s), nor measured_ms"
+    )
+
+
+def _solve_linear_3x3(matrix: list[list[float]], rhs: list[float]) -> list[float]:
+    """Solve a 3x3 linear system using Gaussian elimination with partial pivoting."""
+    aug = [matrix[row][:] + [rhs[row]] for row in range(3)]
+    for col in range(3):
+        pivot_row = max(range(col, 3), key=lambda r: abs(aug[r][col]))
+        if abs(aug[pivot_row][col]) <= SINGULAR_PIVOT_TOL:
+            raise RooflineError("two_axis_fit normal equations are singular")
+        aug[col], aug[pivot_row] = aug[pivot_row], aug[col]
+        pivot_val = aug[col][col]
+        for row in range(col + 1, 3):
+            factor = aug[row][col] / pivot_val
+            for idx in range(col, 4):
+                aug[row][idx] -= factor * aug[col][idx]
+
+    sol = [0.0, 0.0, 0.0]
+    for row in range(2, -1, -1):
+        rem = aug[row][3] - sum(aug[row][col] * sol[col] for col in range(row + 1, 3))
+        sol[row] = rem / aug[row][row]
+    return sol
+
+
+def two_axis_fit(
+    points: list[dict[str, Any]],
+    ref_sm_mhz: float | None = None,
+    ref_mem_mhz: float | None = None,
+) -> dict[str, Any]:
+    """Ordinary least-squares fit t = a + b / f_sm + c / f_mem over dual-clock points."""
+    valid: list[tuple[dict[str, Any], float, float, float]] = []
+    excluded_points = 0
+    for pt in points:
+        raw_sm = pt.get("sm_clock_mhz")
+        if raw_sm is None:
+            # a cell whose SM clock was not locked carries the mean clock it actually ran at
+            raw_sm = pt.get("sm_clock_mhz_mean")
+        raw_mem = pt.get("mem_clock_mhz")
+        if raw_sm is None or raw_mem is None:
+            excluded_points += 1
+            continue
+        name = pt.get("name", "<unnamed>")
+        sm = _require_number(raw_sm, f"{name}.sm_clock_mhz", strictly_positive=True)
+        mem = _require_number(raw_mem, f"{name}.mem_clock_mhz", strictly_positive=True)
+        assert sm is not None and mem is not None
+        t_ms = _extract_time_ms(pt)
+        valid.append((pt, sm, mem, t_ms))
+
+    if len(valid) < MIN_TWO_AXIS_POINTS:
+        raise RooflineError(
+            f"two_axis_fit requires at least {MIN_TWO_AXIS_POINTS} points with non-null "
+            f"sm_clock_mhz and mem_clock_mhz (got {len(valid)}, excluded {excluded_points})"
+        )
+
+    distinct_sm = {sm for _, sm, _, _ in valid}
+    distinct_mem = {mem for _, _, mem, _ in valid}
+    if len(distinct_sm) < MIN_DISTINCT_CLOCKS or len(distinct_mem) < MIN_DISTINCT_CLOCKS:
+        raise RooflineError(
+            f"two_axis_fit requires >= {MIN_DISTINCT_CLOCKS} distinct SM and memory clocks "
+            f"(got {len(distinct_sm)} SM, {len(distinct_mem)} memory; "
+            f"excluded {excluded_points} null-clock point(s))"
+        )
+
+    # Scale inverse clocks to GHz^-1 (1000 / MHz) so the 3x3 normal matrix is well-conditioned.
+    rows = [(1.0, MS_PER_SECOND / sm, MS_PER_SECOND / mem) for _, sm, mem, _ in valid]
+    ys = [t_ms for _, _, _, t_ms in valid]
+    xtx = [[sum(row[i] * row[j] for row in rows) for j in range(3)] for i in range(3)]
+    xty = [sum(row[i] * y for row, y in zip(rows, ys, strict=True)) for i in range(3)]
+    beta0, beta1, beta2 = _solve_linear_3x3(xtx, xty)
+    a_ms = beta0
+    b_ms_mhz = beta1 * MS_PER_SECOND
+    c_ms_mhz = beta2 * MS_PER_SECOND
+
+    if ref_sm_mhz is not None:
+        checked_sm = _require_number(ref_sm_mhz, "ref_sm_mhz", strictly_positive=True)
+        assert checked_sm is not None
+        f_sm0 = checked_sm
+    else:
+        f_sm0 = max(distinct_sm)
+
+    if ref_mem_mhz is not None:
+        checked_mem = _require_number(ref_mem_mhz, "ref_mem_mhz", strictly_positive=True)
+        assert checked_mem is not None
+        f_mem0 = checked_mem
+    else:
+        f_mem0 = max(distinct_mem)
+
+    fixed_ms = a_ms
+    sm_scaled_ms = b_ms_mhz / f_sm0
+    mem_scaled_ms = c_ms_mhz / f_mem0
+    total_ms = fixed_ms + sm_scaled_ms + mem_scaled_ms
+    if total_ms == 0.0:
+        raise RooflineError("fitted time at reference clocks is zero")
+
+    residuals: list[dict[str, Any]] = []
+    for pt, sm, mem, measured in valid:
+        predicted = a_ms + b_ms_mhz / sm + c_ms_mhz / mem
+        residuals.append(
+            {
+                "name": pt.get("name", ""),
+                "sm_clock_mhz": sm,
+                "mem_clock_mhz": mem,
+                "measured_ms": measured,
+                "predicted_ms": predicted,
+                "residual_ms": measured - predicted,
+            }
+        )
+
+    return {
+        "n_points": len(valid),
+        "excluded_points": excluded_points,
+        "distinct_sm_clocks_mhz": sorted(distinct_sm),
+        "distinct_mem_clocks_mhz": sorted(distinct_mem),
+        "a_ms": a_ms,
+        "b_ms_mhz": b_ms_mhz,
+        "c_ms_mhz": c_ms_mhz,
+        "ref_sm_mhz": f_sm0,
+        "ref_mem_mhz": f_mem0,
+        "ref_model_ms": total_ms,
+        "fixed_ms": fixed_ms,
+        "sm_scaled_ms": sm_scaled_ms,
+        "mem_scaled_ms": mem_scaled_ms,
+        "fixed_share": fixed_ms / total_ms,
+        "sm_share": sm_scaled_ms / total_ms,
+        "mem_share": mem_scaled_ms / total_ms,
+        "residuals": residuals,
+    }
+
+
 def contention(idle_point: dict[str, Any], busy_point: dict[str, Any]) -> dict[str, Any]:
     """Compute decode_ms_tok ratio (other lane busy / other lane idle) for a matched pair."""
     if idle_point.get("other_lane") != "idle" or busy_point.get("other_lane") != "busy":
@@ -495,9 +687,17 @@ def serial_lane(
     }
 
 
-def estimate_all(doc: dict[str, Any]) -> dict[str, Any]:
-    """Validate doc and compute all five roofline estimator sections."""
+def estimate_all(
+    doc: dict[str, Any],
+    ref_sm_mhz: float | None = None,
+    ref_mem_mhz: float | None = None,
+) -> dict[str, Any]:
+    """Validate doc and compute all six roofline estimator sections."""
     validated = validate_input(doc)
+    if ref_sm_mhz is not None:
+        _require_number(ref_sm_mhz, "ref_sm_mhz", strictly_positive=True)
+    if ref_mem_mhz is not None:
+        _require_number(ref_mem_mhz, "ref_mem_mhz", strictly_positive=True)
     hw = validated["hardware"]
     geom = validated["geometry"]
     h2d_map = hw["h2d_GBps"]
@@ -553,6 +753,69 @@ def estimate_all(doc: dict[str, Any]) -> dict[str, Any]:
         entry["card"] = pt["card"]
         serial_baselines.append(entry)
 
+    card_max_sm: dict[str, float] = {}
+    for pt in validated["decode_points"] + validated["prefill_points"]:
+        if pt.get("sm_clock_mhz") is not None:
+            card = str(pt["card"])
+            clk = float(pt["sm_clock_mhz"])
+            if card not in card_max_sm or clk > card_max_sm[card]:
+                card_max_sm[card] = clk
+
+    two_axis_fits: list[dict[str, Any]] = []
+    mode_sources = (
+        ("decode", validated["decode_points"]),
+        ("prefill", validated["prefill_points"]),
+    )
+    for mode, mode_pts in mode_sources:
+        for card in sorted(VALID_CARDS):
+            group_pts = [
+                pt for pt in mode_pts if pt.get("card") == card and pt.get("fit_two_axis") is True
+            ]
+            if not group_pts:
+                continue
+            card_ref_sm = float(ref_sm_mhz) if ref_sm_mhz is not None else card_max_sm.get(card)
+            card_ref_mem = float(ref_mem_mhz) if ref_mem_mhz is not None else DEFAULT_REF_MEM_MHZ
+            try:
+                fit = two_axis_fit(
+                    group_pts,
+                    ref_sm_mhz=card_ref_sm,
+                    ref_mem_mhz=card_ref_mem,
+                )
+                two_axis_fits.append(
+                    {
+                        "card": card,
+                        "mode": mode,
+                        "status": "ok",
+                        "n_total": len(group_pts),
+                        **fit,
+                    }
+                )
+            except RooflineError as exc:
+                qualifying = [
+                    pt
+                    for pt in group_pts
+                    if pt.get("sm_clock_mhz") is not None and pt.get("mem_clock_mhz") is not None
+                ]
+                two_axis_fits.append(
+                    {
+                        "card": card,
+                        "mode": mode,
+                        "status": "insufficient_data",
+                        "n_total": len(group_pts),
+                        "n_points": len(qualifying),
+                        "excluded_points": len(group_pts) - len(qualifying),
+                        "distinct_sm_clocks_mhz": sorted(
+                            {float(pt["sm_clock_mhz"]) for pt in qualifying}
+                        ),
+                        "distinct_mem_clocks_mhz": sorted(
+                            {float(pt["mem_clock_mhz"]) for pt in qualifying}
+                        ),
+                        "ref_sm_mhz": card_ref_sm,
+                        "ref_mem_mhz": card_ref_mem,
+                        "error": str(exc),
+                    }
+                )
+
     return {
         "hardware": hw,
         "geometry": geom,
@@ -561,6 +824,7 @@ def estimate_all(doc: dict[str, Any]) -> dict[str, Any]:
         "clock_fit": clock_fits,
         "contention": contention_pairs,
         "serial_lane": serial_baselines,
+        "two_axis_fit": two_axis_fits,
     }
 
 
@@ -650,6 +914,49 @@ def format_report(report: dict[str, Any]) -> str:
                 f"    {pt['name']} (C={pt['concurrency']}): "
                 f"measured={pt['output_tok_s']:.2f} tok/s, "
                 f"ceiling={pt['serial_ceiling_tok_s']:.2f} tok/s ({pt['notes']})"
+            )
+
+    lines.append("")
+    lines.append("6. two_axis_fit (t = a + b / f_sm + c / f_mem):")
+    lines.append(
+        "  Note: SM-scaled and memory-scaled parts overlap in reality; this additive model "
+        "splits the difference, and the shares are not independent."
+    )
+    two_axis_entries = report.get("two_axis_fit", [])
+    if not two_axis_entries:
+        lines.append("  (no fit_two_axis groups)")
+    for fit in two_axis_entries:
+        if fit.get("status") != "ok":
+            ref_sm_str = f"{fit['ref_sm_mhz']:.0f}" if fit.get("ref_sm_mhz") is not None else "n/a"
+            ref_mem_str = (
+                f"{fit['ref_mem_mhz']:.0f}" if fit.get("ref_mem_mhz") is not None else "n/a"
+            )
+            lines.append(
+                f"  card {fit['card']} ({fit['mode']}, total={fit['n_total']}, "
+                f"qualifying={fit['n_points']}, excluded={fit['excluded_points']}, "
+                f"ref={ref_sm_str}/{ref_mem_str}MHz): skipped ({fit['error']})"
+            )
+            continue
+        lines.append(
+            f"  card {fit['card']} ({fit['mode']}, n={fit['n_points']}, "
+            f"excluded={fit['excluded_points']}): "
+            f"a={fit['a_ms']:.4f} ms, b={fit['b_ms_mhz']:.1f} ms*MHz, "
+            f"c={fit['c_ms_mhz']:.1f} ms*MHz"
+        )
+        lines.append(
+            f"    ref {fit['ref_sm_mhz']:.0f}/{fit['ref_mem_mhz']:.0f}MHz: "
+            f"model={fit['ref_model_ms']:.3f} ms, "
+            f"fixed={fit['fixed_ms']:.3f} ms ({fit['fixed_share'] * 100:.1f}%), "
+            f"sm={fit['sm_scaled_ms']:.3f} ms ({fit['sm_share'] * 100:.1f}%), "
+            f"mem={fit['mem_scaled_ms']:.3f} ms ({fit['mem_share'] * 100:.1f}%)"
+        )
+        for res in fit["residuals"]:
+            lines.append(
+                f"    {res['name']} (sm={res['sm_clock_mhz']:.0f}MHz, "
+                f"mem={res['mem_clock_mhz']:.0f}MHz): "
+                f"measured={res['measured_ms']:.3f} ms, "
+                f"predicted={res['predicted_ms']:.3f} ms, "
+                f"residual={res['residual_ms']:+.4f} ms"
             )
 
     return "\n".join(lines)

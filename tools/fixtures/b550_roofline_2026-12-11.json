@@ -36,6 +36,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 2018.9,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -48,6 +50,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1917.9,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -60,6 +64,8 @@
    "sm_clock_mhz": null,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 2004.5,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -72,6 +78,8 @@
    "sm_clock_mhz": 1905.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -84,6 +92,8 @@
    "sm_clock_mhz": 1005.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -96,6 +106,8 @@
    "sm_clock_mhz": 1425.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -108,6 +120,8 @@
    "sm_clock_mhz": 1905.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -120,6 +134,8 @@
    "sm_clock_mhz": null,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1936.0,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -132,6 +148,8 @@
    "sm_clock_mhz": 1905.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -144,6 +162,8 @@
    "sm_clock_mhz": 1005.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -156,6 +176,8 @@
    "sm_clock_mhz": 1425.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -168,6 +190,8 @@
    "sm_clock_mhz": 1905.0,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -180,6 +204,8 @@
    "sm_clock_mhz": null,
    "other_lane": "busy",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1937.9,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -192,6 +218,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1994.5,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -204,6 +232,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1929.3,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -216,6 +246,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1931.6,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -228,6 +260,8 @@
    "sm_clock_mhz": 1005.0,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -240,6 +274,8 @@
    "sm_clock_mhz": 1425.0,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -252,6 +288,8 @@
    "sm_clock_mhz": 1905.0,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -264,6 +302,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1954.5,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -276,6 +316,8 @@
    "sm_clock_mhz": null,
    "other_lane": "idle",
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1886.8,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   }
  ],
@@ -292,6 +334,8 @@
    "mem_busy_pct": 57.655,
    "power_w_mean": 305.793,
    "mem_clock_mhz": null,
+   "sm_clock_mhz_mean": null,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -306,6 +350,8 @@
    "mem_busy_pct": 56.033,
    "power_w_mean": 294.3,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 2015.4,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -320,6 +366,8 @@
    "mem_busy_pct": 62.481,
    "power_w_mean": 343.0,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1971.4,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -334,6 +382,8 @@
    "mem_busy_pct": 29.95,
    "power_w_mean": 209.25,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1969.9,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -348,6 +398,8 @@
    "mem_busy_pct": 30.824,
    "power_w_mean": 178.706,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -362,6 +414,8 @@
    "mem_busy_pct": 24.038,
    "power_w_mean": 138.538,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -376,6 +430,8 @@
    "mem_busy_pct": 26.789,
    "power_w_mean": 145.579,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -390,6 +446,8 @@
    "mem_busy_pct": 30.25,
    "power_w_mean": 173.5,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -404,6 +462,8 @@
    "mem_busy_pct": 33.933,
    "power_w_mean": 239.6,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1979.6,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -418,6 +478,8 @@
    "mem_busy_pct": 31.312,
    "power_w_mean": 198.375,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -432,6 +494,8 @@
    "mem_busy_pct": 23.833,
    "power_w_mean": 155.625,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -446,6 +510,8 @@
    "mem_busy_pct": 28.056,
    "power_w_mean": 168.222,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -460,6 +526,8 @@
    "mem_busy_pct": 30.526,
    "power_w_mean": 196.368,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": false
   },
   {
@@ -474,6 +542,8 @@
    "mem_busy_pct": 51.417,
    "power_w_mean": 273.667,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1951.0,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -488,6 +558,8 @@
    "mem_busy_pct": 49.0,
    "power_w_mean": 270.692,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1956.5,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -502,6 +574,8 @@
    "mem_busy_pct": 31.222,
    "power_w_mean": 206.778,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1973.3,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -516,6 +590,8 @@
    "mem_busy_pct": 46.923,
    "power_w_mean": 264.308,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1949.0,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -530,6 +606,8 @@
    "mem_busy_pct": 36.933,
    "power_w_mean": 230.267,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1968.4,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -544,6 +622,8 @@
    "mem_busy_pct": 38.5,
    "power_w_mean": 166.562,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -558,6 +638,8 @@
    "mem_busy_pct": 40.643,
    "power_w_mean": 179.786,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -572,6 +654,8 @@
    "mem_busy_pct": 46.615,
    "power_w_mean": 208.615,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -586,6 +670,8 @@
    "mem_busy_pct": 63.333,
    "power_w_mean": 313.889,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1939.4,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -600,6 +686,8 @@
    "mem_busy_pct": 62.889,
    "power_w_mean": 323.333,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1922.5,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -614,6 +702,8 @@
    "mem_busy_pct": 32.875,
    "power_w_mean": 234.188,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1961.8,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -628,6 +718,8 @@
    "mem_busy_pct": 29.5,
    "power_w_mean": 236.667,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1976.4,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane B host thread on cpu 15"
   },
@@ -643,6 +735,8 @@
    "mem_busy_pct": 45.214,
    "power_w_mean": 198.5,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -657,6 +751,8 @@
    "mem_busy_pct": 55.455,
    "power_w_mean": 223.364,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -671,6 +767,8 @@
    "mem_busy_pct": 59.3,
    "power_w_mean": 263.5,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
    "fit_two_axis": true
   },
   {
@@ -685,6 +783,8 @@
    "mem_busy_pct": 37.812,
    "power_w_mean": 254.625,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1959.2,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane B host thread on cpu 15"
   },
@@ -700,6 +800,8 @@
    "mem_busy_pct": 43.615,
    "power_w_mean": 244.846,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1959.8,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane A host thread alone on cpu 0"
   },
@@ -715,6 +817,8 @@
    "mem_busy_pct": 45.0,
    "power_w_mean": 241.846,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1954.5,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane A host thread alone on cpu 0"
   },
@@ -730,6 +834,8 @@
    "mem_busy_pct": 70.647,
    "power_w_mean": 197.588,
    "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1967.1,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -744,6 +850,8 @@
    "mem_busy_pct": 88.146,
    "power_w_mean": 100.805,
    "mem_clock_mhz": 810.0,
+   "sm_clock_mhz_mean": 2065.0,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -758,6 +866,8 @@
    "mem_busy_pct": 61.444,
    "power_w_mean": 306.556,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1946.1,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane B host thread alone on cpu 15"
   },
@@ -773,6 +883,8 @@
    "mem_busy_pct": 56.818,
    "power_w_mean": 295.364,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1945.6,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane B host thread alone on cpu 15"
   },
@@ -788,6 +900,8 @@
    "mem_busy_pct": 73.714,
    "power_w_mean": 217.357,
    "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1957.9,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -802,6 +916,8 @@
    "mem_busy_pct": 89.878,
    "power_w_mean": 113.024,
    "mem_clock_mhz": 810.0,
+   "sm_clock_mhz_mean": 2050.4,
+   "sm_clock_locked": false,
    "fit_two_axis": true
   },
   {
@@ -816,6 +932,8 @@
    "mem_busy_pct": 64.5,
    "power_w_mean": 317.375,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1917.1,
+   "sm_clock_locked": false,
    "fit_two_axis": false
   },
   {
@@ -830,6 +948,8 @@
    "mem_busy_pct": 45.286,
    "power_w_mean": 240.0,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1945.3,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane A host thread alone on cpu 0"
   },
@@ -845,6 +965,8 @@
    "mem_busy_pct": 45.0,
    "power_w_mean": 248.154,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1958.0,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane A host thread alone on cpu 0"
   },
@@ -860,6 +982,8 @@
    "mem_busy_pct": 61.182,
    "power_w_mean": 311.273,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1944.8,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane B host thread alone on cpu 15"
   },
@@ -875,6 +999,8 @@
    "mem_busy_pct": 63.111,
    "power_w_mean": 313.111,
    "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1932.3,
+   "sm_clock_locked": false,
    "fit_two_axis": false,
    "host_core": "lane B host thread alone on cpu 15"
   }

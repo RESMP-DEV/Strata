@@ -299,6 +299,259 @@ class RooflineEstimatorTest(unittest.TestCase):
                 ]
             )
 
+    def test_i_synthetic_two_axis_fit_recovery(self) -> None:
+        true_a = 1.25
+        true_b = 6000.0
+        true_c = 50000.0
+        grid = [
+            (1005.0, 10251.0),
+            (1425.0, 10251.0),
+            (1905.0, 10251.0),
+            (1905.0, 5001.0),
+            (1905.0, 810.0),
+        ]
+        synth: list[dict[str, Any]] = [
+            {
+                "name": f"synth-dec-{int(sm)}-{int(mem)}",
+                "sm_clock_mhz": sm,
+                "mem_clock_mhz": mem,
+                "decode_ms_tok": true_a + true_b / sm + true_c / mem,
+            }
+            for sm, mem in grid
+        ]
+        # Points missing either clock must be excluded and counted.
+        synth.append(
+            {
+                "name": "synth-boost-sm",
+                "sm_clock_mhz": None,
+                "mem_clock_mhz": 10251.0,
+                "decode_ms_tok": 999.0,
+            }
+        )
+        synth.append(
+            {
+                "name": "synth-null-mem",
+                "sm_clock_mhz": 1905.0,
+                "mem_clock_mhz": None,
+                "decode_ms_tok": 999.0,
+            }
+        )
+
+        fit = ROOFLINE.two_axis_fit(synth)
+        self.assertEqual(fit["n_points"], len(grid))
+        self.assertEqual(fit["excluded_points"], 2)
+        self.assertEqual(fit["ref_sm_mhz"], 1905.0)
+        self.assertEqual(fit["ref_mem_mhz"], 10251.0)
+        self.assertAlmostEqual(fit["a_ms"], true_a, delta=1e-9)
+        self.assertAlmostEqual(fit["b_ms_mhz"], true_b, delta=1e-9)
+        self.assertAlmostEqual(fit["c_ms_mhz"], true_c, delta=1e-9)
+        expected_total = true_a + true_b / 1905.0 + true_c / 10251.0
+        self.assertAlmostEqual(fit["ref_model_ms"], expected_total, delta=1e-9)
+        self.assertAlmostEqual(fit["fixed_ms"], true_a, delta=1e-9)
+        self.assertAlmostEqual(fit["sm_scaled_ms"], true_b / 1905.0, delta=1e-9)
+        self.assertAlmostEqual(fit["mem_scaled_ms"], true_c / 10251.0, delta=1e-9)
+        self.assertAlmostEqual(
+            fit["fixed_share"] + fit["sm_share"] + fit["mem_share"], 1.0, delta=1e-9
+        )
+        for res in fit["residuals"]:
+            self.assertAlmostEqual(res["residual_ms"], 0.0, delta=1e-9)
+
+        # Synthetic prefill points (ms per prompt = 1000 * prompt_tokens / prefill_tok_s).
+        pre_a = -200.0
+        pre_b = 3_000_000.0
+        pre_c = 15_000_000.0
+        prompt_tokens = 14489
+        pre_pts = [
+            {
+                "name": f"synth-pre-{int(sm)}-{int(mem)}",
+                "sm_clock_mhz": sm,
+                "mem_clock_mhz": mem,
+                "prompt_tokens": prompt_tokens,
+                "prefill_tok_s": 1000.0 * prompt_tokens / (pre_a + pre_b / sm + pre_c / mem),
+            }
+            for sm, mem in grid
+        ]
+        pre_fit = ROOFLINE.two_axis_fit(pre_pts, ref_sm_mhz=1425.0, ref_mem_mhz=5001.0)
+        self.assertAlmostEqual(pre_fit["a_ms"], pre_a, delta=1e-9)
+        self.assertAlmostEqual(pre_fit["b_ms_mhz"], pre_b, delta=abs(pre_b) * 1e-9)
+        self.assertAlmostEqual(pre_fit["c_ms_mhz"], pre_c, delta=abs(pre_c) * 1e-9)
+        self.assertEqual(pre_fit["ref_sm_mhz"], 1425.0)
+        self.assertEqual(pre_fit["ref_mem_mhz"], 5001.0)
+        for res in pre_fit["residuals"]:
+            self.assertAlmostEqual(res["residual_ms"], 0.0, delta=1e-9)
+
+    def test_j_two_axis_fit_errors(self) -> None:
+        # Fewer than 3 qualifying points raises RooflineError.
+        with self.assertRaises(ROOFLINE.RooflineError):
+            ROOFLINE.two_axis_fit(
+                [
+                    {
+                        "name": "p1",
+                        "sm_clock_mhz": 1005.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 12.0,
+                    },
+                    {
+                        "name": "p2",
+                        "sm_clock_mhz": 1905.0,
+                        "mem_clock_mhz": 5001.0,
+                        "decode_ms_tok": 14.0,
+                    },
+                    {
+                        "name": "p3",
+                        "sm_clock_mhz": None,
+                        "mem_clock_mhz": 810.0,
+                        "decode_ms_tok": 77.0,
+                    },
+                ]
+            )
+
+        # Constant memory clock (rank 2 normal equations) raises RooflineError.
+        with self.assertRaises(ROOFLINE.RooflineError):
+            ROOFLINE.two_axis_fit(
+                [
+                    {
+                        "name": "p1",
+                        "sm_clock_mhz": 1005.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 12.0,
+                    },
+                    {
+                        "name": "p2",
+                        "sm_clock_mhz": 1425.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 10.3,
+                    },
+                    {
+                        "name": "p3",
+                        "sm_clock_mhz": 1905.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 9.2,
+                    },
+                ]
+            )
+
+        # Constant SM clock raises RooflineError.
+        with self.assertRaises(ROOFLINE.RooflineError):
+            ROOFLINE.two_axis_fit(
+                [
+                    {
+                        "name": "p1",
+                        "sm_clock_mhz": 1905.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 9.2,
+                    },
+                    {
+                        "name": "p2",
+                        "sm_clock_mhz": 1905.0,
+                        "mem_clock_mhz": 5001.0,
+                        "decode_ms_tok": 15.0,
+                    },
+                    {
+                        "name": "p3",
+                        "sm_clock_mhz": 1905.0,
+                        "mem_clock_mhz": 810.0,
+                        "decode_ms_tok": 77.5,
+                    },
+                ]
+            )
+
+        # Non-positive reference clock raises RooflineError.
+        with self.assertRaises(ROOFLINE.RooflineError):
+            ROOFLINE.two_axis_fit(
+                [
+                    {
+                        "name": "p1",
+                        "sm_clock_mhz": 1005.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 12.0,
+                    },
+                    {
+                        "name": "p2",
+                        "sm_clock_mhz": 1425.0,
+                        "mem_clock_mhz": 10251.0,
+                        "decode_ms_tok": 10.3,
+                    },
+                    {
+                        "name": "p3",
+                        "sm_clock_mhz": 1905.0,
+                        "mem_clock_mhz": 5001.0,
+                        "decode_ms_tok": 15.0,
+                    },
+                ],
+                ref_sm_mhz=0.0,
+            )
+
+    def test_k_two_axis_fit_fixture_and_report_section(self) -> None:
+        a_dec = [
+            p for p in self.fixture["decode_points"] if p.get("fit_two_axis") and p["card"] == "A"
+        ]
+        b_dec = [
+            p for p in self.fixture["decode_points"] if p.get("fit_two_axis") and p["card"] == "B"
+        ]
+        b_pre = [
+            p for p in self.fixture["prefill_points"] if p.get("fit_two_axis") and p["card"] == "B"
+        ]
+        self.assertEqual(len(a_dec), 7)
+        self.assertEqual(len(b_dec), 7)
+        self.assertEqual(len(b_pre), 6)
+
+        # The cells whose SM clock was not locked carry the mean clock they ran at, so the fit
+        # uses every fit point and reproduces the parent's least-squares result.
+        a_fit = ROOFLINE.two_axis_fit(a_dec, ref_sm_mhz=1905.0, ref_mem_mhz=10251.0)
+        self.assertEqual(a_fit["n_points"], 7)
+        self.assertEqual(a_fit["excluded_points"], 0)
+        self.assertAlmostEqual(a_fit["a_ms"], -0.334, delta=0.001)
+        self.assertAlmostEqual(a_fit["b_ms_mhz"], 6678.4, delta=0.1)
+        self.assertAlmostEqual(a_fit["c_ms_mhz"], 60469.9, delta=0.1)
+        self.assertAlmostEqual(a_fit["ref_model_ms"], 9.071, delta=0.001)
+        self.assertAlmostEqual(a_fit["sm_scaled_ms"], 3.506, delta=0.001)
+        self.assertAlmostEqual(a_fit["mem_scaled_ms"], 5.899, delta=0.001)
+        self.assertLessEqual(max(abs(r["residual_ms"]) for r in a_fit["residuals"]), 0.18)
+
+        b_fit = ROOFLINE.two_axis_fit(b_dec, ref_sm_mhz=1905.0, ref_mem_mhz=10251.0)
+        self.assertAlmostEqual(b_fit["a_ms"], -0.834, delta=0.001)
+        self.assertAlmostEqual(b_fit["b_ms_mhz"], 6749.3, delta=0.1)
+        self.assertAlmostEqual(b_fit["c_ms_mhz"], 60965.1, delta=0.1)
+        self.assertAlmostEqual(b_fit["ref_model_ms"], 8.656, delta=0.001)
+        self.assertLessEqual(max(abs(r["residual_ms"]) for r in b_fit["residuals"]), 0.25)
+
+        pre_fit = ROOFLINE.two_axis_fit(b_pre, ref_sm_mhz=1905.0, ref_mem_mhz=10251.0)
+        self.assertAlmostEqual(pre_fit["a_ms"], -274.174, delta=0.01)
+        self.assertAlmostEqual(pre_fit["b_ms_mhz"], 3144505.3, delta=1.0)
+        self.assertAlmostEqual(pre_fit["c_ms_mhz"], 15052929.8, delta=1.0)
+        self.assertAlmostEqual(pre_fit["ref_model_ms"], 2844.9, delta=0.1)
+        self.assertLessEqual(max(abs(r["residual_ms"]) for r in pre_fit["residuals"]), 27.1)
+
+        text_proc = _run_cli(FIXTURE_PATH, as_json=False)
+        self.assertEqual(text_proc.returncode, 0, text_proc.stderr)
+        self.assertIn("6. two_axis_fit (t = a + b / f_sm + c / f_mem):", text_proc.stdout)
+        self.assertIn("not independent", text_proc.stdout)
+
+        json_proc = _run_cli(FIXTURE_PATH, as_json=True)
+        self.assertEqual(json_proc.returncode, 0, json_proc.stderr)
+        payload = json.loads(json_proc.stdout)
+        self.assertEqual(len(payload["two_axis_fit"]), 3)
+        by_group = {(row["card"], row["mode"]): row for row in payload["two_axis_fit"]}
+        self.assertEqual(by_group[("A", "decode")]["excluded_points"], 0)
+        self.assertEqual(by_group[("B", "decode")]["excluded_points"], 0)
+        self.assertEqual(by_group[("B", "prefill")]["excluded_points"], 0)
+
+        # Verify the fitted report path via estimate_all + format_report when both clocks are
+        # present.
+        doc = copy.deepcopy(self.fixture)
+        report = ROOFLINE.estimate_all(doc, ref_sm_mhz=1425.0, ref_mem_mhz=5001.0)
+        rep_by_group = {(row["card"], row["mode"]): row for row in report["two_axis_fit"]}
+        a_fit = rep_by_group[("A", "decode")]
+        self.assertEqual(a_fit["status"], "ok")
+        self.assertEqual(a_fit["n_points"], 7)
+        self.assertEqual(a_fit["excluded_points"], 0)
+        self.assertEqual(a_fit["ref_sm_mhz"], 1425.0)
+        self.assertEqual(a_fit["ref_mem_mhz"], 5001.0)
+        formatted = ROOFLINE.format_report(report)
+        self.assertIn("ref 1425/5001MHz:", formatted)
+        self.assertIn("A-mem5001-dec (sm=1967MHz, mem=5001MHz):", formatted)
+
 
 if __name__ == "__main__":
     unittest.main()
