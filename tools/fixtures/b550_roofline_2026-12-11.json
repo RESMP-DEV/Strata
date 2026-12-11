@@ -1,0 +1,538 @@
+{
+ "sources": {
+  "summary": "build/reports/rooflines-20261211/raw/roofline-summary.json, built by raw/roofline_summarize.py from the per-request records and one-second dmon, link and pidstat samples of each cell",
+  "hardware": "evidence/b550-dual-3090ti-direct-card-tests-2026-12-09.json (VRAM triad 886.3 GB/s, host-to-device 2.869 GB/s on the Gen3 x4 card A and 26.245 GB/s on the Gen4 x16 card B)",
+  "geometry": "include/strata/core/geometry.hpp (40 layers, 256 experts, top-8), src/core/layout.cpp and tools/iq_pack.py (dense.bin 2,340,326,912 B), src/core/layer.cpp (GDN state 131,727,360 B read plus write), include/strata/kernels/kv_q4.hpp (576 B per cell per QSA layer), src/kernels/cuda/qsa_select.cu (512 B pooled key per 4-token block, 10 QSA layers), include/strata/kernels/qsa.hpp (selection window 2,051 cells)",
+  "concurrency": "evidence/b550-relaunch-2026-12-11.json and evidence/b550-serving-benchmark-kv-2026-12-10.json (lane A, about 515-token prompts, 256 output tokens, queue depth 8)"
+ },
+ "hardware": {
+  "vram_triad_GBps": 886.3,
+  "h2d_GBps": {
+   "A": 2.869,
+   "B": 26.245
+  }
+ },
+ "geometry": {
+  "layers": 40,
+  "top_k": 8,
+  "expert_slot_bytes": 1966822,
+  "dense_bytes": 2340326912,
+  "native_dense_bytes": null,
+  "gdn_state_bytes": 131727360,
+  "kv_cell_bytes_per_layer": 576,
+  "qsa_layers": 10,
+  "kv_block_tokens": 4,
+  "indexer_bytes_per_block": 512,
+  "kv_context_cap": 2051
+ },
+ "prefill_points": [
+  {
+   "name": "A-alone-boost-pre-a",
+   "card": "A",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 1575.659,
+   "pcie_rx_MB_s_busy": 2854.667,
+   "pcie_MB_per_prefill_token": 1.8117289337350275,
+   "sm_clock_mhz": null,
+   "other_lane": "idle"
+  },
+  {
+   "name": "B-alone-boost-pre-a",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 5192.202,
+   "pcie_rx_MB_s_busy": 14208.556,
+   "pcie_MB_per_prefill_token": 2.7365183403881437,
+   "sm_clock_mhz": null,
+   "other_lane": "idle"
+  },
+  {
+   "name": "A-both-boost-pre",
+   "card": "A",
+   "prompt_tokens": 14484,
+   "prefill_tok_s": 1609.512,
+   "pcie_rx_MB_s_busy": 2950.088,
+   "pcie_MB_per_prefill_token": 1.8329083598009834,
+   "sm_clock_mhz": null,
+   "other_lane": "busy"
+  },
+  {
+   "name": "A-both-f1905-pre-repeat",
+   "card": "A",
+   "prompt_tokens": 14485,
+   "prefill_tok_s": 1572.44,
+   "pcie_rx_MB_s_busy": 2677.771,
+   "pcie_MB_per_prefill_token": 1.702940016789194,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "A-both-f1005-pre",
+   "card": "A",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 1560.208,
+   "pcie_rx_MB_s_busy": 2826.235,
+   "pcie_MB_per_prefill_token": 1.8114475762206064,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "A-both-f1425-pre",
+   "card": "A",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 1569.811,
+   "pcie_rx_MB_s_busy": 2683.194,
+   "pcie_MB_per_prefill_token": 1.709246527129699,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "A-both-f1905-pre",
+   "card": "A",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 1572.816,
+   "pcie_rx_MB_s_busy": 2757.676,
+   "pcie_MB_per_prefill_token": 1.7533366903693757,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "B-both-boost-pre",
+   "card": "B",
+   "prompt_tokens": 14484,
+   "prefill_tok_s": 4922.694,
+   "pcie_rx_MB_s_busy": 12604.333,
+   "pcie_MB_per_prefill_token": 2.5604542959607075,
+   "sm_clock_mhz": null,
+   "other_lane": "busy"
+  },
+  {
+   "name": "B-both-f1905-pre-repeat",
+   "card": "B",
+   "prompt_tokens": 14485,
+   "prefill_tok_s": 4769.63,
+   "pcie_rx_MB_s_busy": 7590.1,
+   "pcie_MB_per_prefill_token": 1.5913393701398222,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "B-both-f1005-pre",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 3243.422,
+   "pcie_rx_MB_s_busy": 3706.474,
+   "pcie_MB_per_prefill_token": 1.1427664978531933,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "B-both-f1425-pre",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 4092.232,
+   "pcie_rx_MB_s_busy": 6763.294,
+   "pcie_MB_per_prefill_token": 1.6527151930780073,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "B-both-f1905-pre",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 4766.197,
+   "pcie_rx_MB_s_busy": 6643.909,
+   "pcie_MB_per_prefill_token": 1.393964412297687,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy"
+  },
+  {
+   "name": "B-prefillWhileAdecodes-pre",
+   "card": "B",
+   "prompt_tokens": 12203,
+   "prefill_tok_s": 4273.872,
+   "pcie_rx_MB_s_busy": 11413.167,
+   "pcie_MB_per_prefill_token": 2.670451291007311,
+   "sm_clock_mhz": null,
+   "other_lane": "busy"
+  }
+ ],
+ "decode_points": [
+  {
+   "name": "A-alone-boost-dec-a",
+   "card": "A",
+   "context_tokens": 518,
+   "decode_ms_tok": 8.922,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 57.655,
+   "power_w_mean": 305.793
+  },
+  {
+   "name": "A-alone-boost-dec-b",
+   "card": "A",
+   "context_tokens": 519,
+   "decode_ms_tok": 9.019,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 56.033,
+   "power_w_mean": 294.3
+  },
+  {
+   "name": "B-alone-boost-dec-a",
+   "card": "B",
+   "context_tokens": 518,
+   "decode_ms_tok": 8.659,
+   "hit_rate": 0.986,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 62.481,
+   "power_w_mean": 343.0
+  },
+  {
+   "name": "A-both-boost-dec",
+   "card": "A",
+   "context_tokens": 517,
+   "decode_ms_tok": 15.775,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 29.95,
+   "power_w_mean": 209.25
+  },
+  {
+   "name": "A-both-f1905-dec-repeat",
+   "card": "A",
+   "context_tokens": 518,
+   "decode_ms_tok": 16.039,
+   "hit_rate": 0.992,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 30.824,
+   "power_w_mean": 178.706
+  },
+  {
+   "name": "A-both-f1005-dec",
+   "card": "A",
+   "context_tokens": 520,
+   "decode_ms_tok": 21.952,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 24.038,
+   "power_w_mean": 138.538
+  },
+  {
+   "name": "A-both-f1425-dec",
+   "card": "A",
+   "context_tokens": 520,
+   "decode_ms_tok": 17.958,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 26.789,
+   "power_w_mean": 145.579
+  },
+  {
+   "name": "A-both-f1905-dec",
+   "card": "A",
+   "context_tokens": 520,
+   "decode_ms_tok": 16.186,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 30.25,
+   "power_w_mean": 173.5
+  },
+  {
+   "name": "B-both-boost-dec",
+   "card": "B",
+   "context_tokens": 517,
+   "decode_ms_tok": 17.131,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 33.933,
+   "power_w_mean": 239.6
+  },
+  {
+   "name": "B-both-f1905-dec-repeat",
+   "card": "B",
+   "context_tokens": 518,
+   "decode_ms_tok": 17.658,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 31.312,
+   "power_w_mean": 198.375
+  },
+  {
+   "name": "B-both-f1005-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 23.392,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 23.833,
+   "power_w_mean": 155.625
+  },
+  {
+   "name": "B-both-f1425-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 19.383,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 28.056,
+   "power_w_mean": 168.222
+  },
+  {
+   "name": "B-both-f1905-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 17.864,
+   "hit_rate": 0.988,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "busy",
+   "mem_busy_pct": 30.526,
+   "power_w_mean": 196.368
+  },
+  {
+   "name": "A-alone2-boost-dec",
+   "card": "A",
+   "context_tokens": 518,
+   "decode_ms_tok": 8.92,
+   "hit_rate": 0.994,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 51.417,
+   "power_w_mean": 273.667
+  },
+  {
+   "name": "A-alone2-boost2-dec",
+   "card": "A",
+   "context_tokens": 519,
+   "decode_ms_tok": 8.918,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 49.0,
+   "power_w_mean": 270.692
+  },
+  {
+   "name": "A-both2-boost-dec",
+   "card": "A",
+   "context_tokens": 518,
+   "decode_ms_tok": 15.555,
+   "hit_rate": 0.992,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 31.222,
+   "power_w_mean": 206.778
+  },
+  {
+   "name": "A-bothBhostmoved-boost-dec",
+   "card": "A",
+   "context_tokens": 519,
+   "decode_ms_tok": 9.048,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 46.923,
+   "power_w_mean": 264.308
+  },
+  {
+   "name": "A-whileBprefills-boost-dec",
+   "card": "A",
+   "context_tokens": 519,
+   "decode_ms_tok": 12.869,
+   "hit_rate": 0.994,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 36.933,
+   "power_w_mean": 230.267
+  },
+  {
+   "name": "A-alone-f1005-dec",
+   "card": "A",
+   "context_tokens": 521,
+   "decode_ms_tok": 12.185,
+   "hit_rate": 0.992,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 38.5,
+   "power_w_mean": 166.562
+  },
+  {
+   "name": "A-alone-f1425-dec",
+   "card": "A",
+   "context_tokens": 521,
+   "decode_ms_tok": 10.303,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 40.643,
+   "power_w_mean": 179.786
+  },
+  {
+   "name": "A-alone-f1905-dec",
+   "card": "A",
+   "context_tokens": 521,
+   "decode_ms_tok": 9.241,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 46.615,
+   "power_w_mean": 208.615
+  },
+  {
+   "name": "B-alone2-boost-dec",
+   "card": "B",
+   "context_tokens": 518,
+   "decode_ms_tok": 8.61,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 63.333,
+   "power_w_mean": 313.889
+  },
+  {
+   "name": "B-alone2-boost2-dec",
+   "card": "B",
+   "context_tokens": 519,
+   "decode_ms_tok": 8.563,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 62.889,
+   "power_w_mean": 323.333
+  },
+  {
+   "name": "B-both2-boost-dec",
+   "card": "B",
+   "context_tokens": 518,
+   "decode_ms_tok": 16.965,
+   "hit_rate": 0.994,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 32.875,
+   "power_w_mean": 234.188
+  },
+  {
+   "name": "B-bothBhostmoved-boost-dec",
+   "card": "B",
+   "context_tokens": 519,
+   "decode_ms_tok": 17.357,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 29.5,
+   "power_w_mean": 236.667,
+   "host_core": "lane B host thread on cpu 15"
+  },
+  {
+   "name": "B-alone-f1005-dec",
+   "card": "B",
+   "context_tokens": 521,
+   "decode_ms_tok": 11.783,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 45.214,
+   "power_w_mean": 198.5
+  },
+  {
+   "name": "B-alone-f1425-dec",
+   "card": "B",
+   "context_tokens": 521,
+   "decode_ms_tok": 9.955,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 55.455,
+   "power_w_mean": 223.364
+  },
+  {
+   "name": "B-alone-f1905-dec",
+   "card": "B",
+   "context_tokens": 521,
+   "decode_ms_tok": 8.853,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 59.3,
+   "power_w_mean": 263.5
+  },
+  {
+   "name": "B-alone-hostmoved-boost-dec",
+   "card": "B",
+   "context_tokens": 519,
+   "decode_ms_tok": 15.136,
+   "hit_rate": 0.992,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 37.812,
+   "power_w_mean": 254.625,
+   "host_core": "lane B host thread on cpu 15"
+  }
+ ],
+ "concurrency_points": [
+  {
+   "name": "C1",
+   "concurrency": 1,
+   "output_tok_s": 74.7,
+   "notes": "lane A, about 515-token prompts, 256 output tokens, 6 requests per cell, unlocked clocks"
+  },
+  {
+   "name": "C8",
+   "concurrency": 8,
+   "output_tok_s": 76.25,
+   "notes": "lane A, about 518-token prompts, 256 output tokens, 24 timed requests, queue depth 8"
+  },
+  {
+   "name": "C24",
+   "concurrency": 24,
+   "output_tok_s": 77.3,
+   "notes": "lane A, about 518-token prompts, 9 admitted of 24 offered, queue depth 8"
+  },
+  {
+   "name": "C48",
+   "concurrency": 48,
+   "output_tok_s": 76.92,
+   "notes": "lane A, about 515-token prompts, 9 admitted of 48 offered, queue depth 8"
+  }
+ ]
+}
