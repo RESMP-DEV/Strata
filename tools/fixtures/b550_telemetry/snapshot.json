@@ -1,0 +1,85 @@
+{
+  "schema": "strata-b550-host-snapshot-v1",
+  "label": "b550-fixture",
+  "recorded_at": "2026-12-10T18:00:00Z",
+  "hostname": "b550",
+  "kernel_release": "6.8.0-51-generic",
+  "host_machine_id_sha256": "e1943caf299084d92006af0b6b92ccdbf71b6cd813603f7c084735d5c7cd5250",
+  "gpu_index": 0,
+  "host_gpu_model": "NVIDIA GeForce RTX 3090 Ti",
+  "host_driver_version": "595.58.03",
+  "host_pcie_gen": 1,
+  "host_pcie_width": 4,
+  "clock_sm_mhz": 210,
+  "clock_mem_mhz": 405,
+  "clock_pstate": "P8",
+  "thermal_gpu_c": 45,
+  "thermal_throttle_reasons": [],
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 3090 Ti",
+      "pci_bus_id": "00000000:04:00.0",
+      "pcie_gen_current": 1,
+      "pcie_width_current": 4,
+      "pcie_gen_max": 4,
+      "pcie_width_max": 16,
+      "driver_version": "595.58.03",
+      "memory_used_mib": 23584,
+      "memory_total_mib": 24564,
+      "temperature_c": 45,
+      "power_draw_w": 16.06,
+      "clocks_sm_mhz": 210,
+      "clocks_mem_mhz": 405,
+      "pstate": "P8",
+      "throttle_reasons_raw": "0x0000000000000001",
+      "throttle_reasons": [
+        "GpuIdle"
+      ]
+    },
+    {
+      "index": 1,
+      "name": "NVIDIA GeForce RTX 3090 Ti",
+      "pci_bus_id": "00000000:07:00.0",
+      "pcie_gen_current": 1,
+      "pcie_width_current": 4,
+      "pcie_gen_max": 4,
+      "pcie_width_max": 16,
+      "driver_version": "595.58.03",
+      "memory_used_mib": 23584,
+      "memory_total_mib": 24564,
+      "temperature_c": 45,
+      "power_draw_w": 16.06,
+      "clocks_sm_mhz": 210,
+      "clocks_mem_mhz": 405,
+      "pstate": "P8",
+      "throttle_reasons_raw": "0x0000000000000001",
+      "throttle_reasons": [
+        "GpuIdle"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "role": "engine",
+      "path": "/home/kearm/strata-build-lockup/build/strata",
+      "sha256": "b3b80a46677b13f1a8aa01e9dd121b96069173d51d51cbccc3aec80b11faf2b8",
+      "bytes": 18432000
+    },
+    {
+      "role": "model",
+      "path": "/home/kearm/models/Qwen4-35B-A3B-UD-Q4_K_M.gguf",
+      "sha256": "92640da474125c6abe86a6dd1ccb181b6931599ded715adb16c91d7a42e99134",
+      "bytes": 21474836480
+    }
+  ],
+  "flags": {
+    "model": "qwen4-35b-a3b-strata",
+    "quantization": "UD-Q4_K_M",
+    "ctx_size": 32768,
+    "parallel": 4,
+    "kv_resident": 65536
+  },
+  "source_revision": "70c1080ea0000000000000000000000000000000",
+  "source_dirty": false
+}
