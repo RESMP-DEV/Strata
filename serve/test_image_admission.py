@@ -312,6 +312,41 @@ class ImageAdmission(unittest.TestCase):
         self.assertGreater(caught.exception.retry_after, 0)
         self.assertEqual(self.svc.status["queued"], self.BOUND)
 
+    def test_inflight_image_job_waits_for_drain_and_new_image_job_is_refused(self) -> None:
+        started = threading.Event()
+        release = threading.Event()
+        orig_run = self.svc.images.run
+
+        def blocked_run(job: dict, cancel: threading.Event | None = None):
+            started.set()
+            release.wait(10)
+            return orig_run(job, cancel)
+
+        self.svc.images.run = blocked_run
+        self.addCleanup(release.set)
+        inflight = self.post_image("in-flight")
+        self.assertTrue(started.wait(10))
+        self.assertEqual(self.svc.in_flight, 1)
+
+        self.svc.begin_drain()
+        self.assertFalse(self.svc.wait_drain(0.15))
+
+        refused = self.post_image("after-drain")
+        refused_resp = refused.read()
+        self.assertTrue(refused.done.wait(10))
+        status, headers = status_and_headers(refused_resp)
+        self.assertEqual(status, 503)
+        self.assertNotIn("retry-after", headers)
+        self.assertEqual(body_of(refused_resp)["error"]["type"], "server_error")
+
+        release.set()
+        ok_resp = inflight.read()
+        self.assertTrue(inflight.done.wait(10))
+        self.assertEqual(status_and_headers(ok_resp)[0], 200)
+        self.assertEqual(self.run_calls, 1)
+        self.assertTrue(self.svc.wait_drain(1.0))
+        self.assertEqual(self.svc.in_flight, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3596,61 +3596,68 @@ class Service:
         def error(code, message):
             return code, {"error": {"code": code, "message": message,
                                     "type": "invalid_request_error" if code < 500 else "server_error"}}
-        if not self.slot_save_path or not hasattr(self.engine, "session_file"):
-            return error(501, "slot save/restore is disabled (start the server with --slot-save-path DIR)")
-        if getattr(self.engine, "batch", 0):
-            # #465 parallel requests do not hold the FIFO and share the engine's control lines: a session file
-            # could interleave with a request being admitted, so the two are not combined (the engine refuses too)
-            return error(501, "slot save/restore is not available with parallel requests (\"parallel\" / --batch)")
-        if slot != "0":
-            return error(400, "this server has one slot: 0")
-        if action not in ("save", "restore"):
-            return error(400, "action must be save or restore")
-        why = slot_filename_problem(filename)
-        if why:
-            return error(400, f"filename {why}")
-        path = os.path.join(self.slot_save_path, filename)
-        if action == "restore":
-            try:
-                os.lstat(path)                              # the engine opens it without following a link
-            except OSError:
-                return error(404, f"no saved session named {filename}")
-        self.last_request_at = time.time()                  # the idle unload counts this as activity
-        self._queue_admit()
-        waiting = True
+        entered = False
         try:
-            with self.fifo:
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                waiting = False
-                if not self.loaded():
-                    return error(503, "the model is not loaded")
-                with self.status_lock:
-                    self.status.update(busy=True, phase="saving the session" if action == "save"
-                                       else "restoring a session", started=time.time(), first_token=None,
-                                       prompt_tokens=None, generated=None, max_tokens=None)
+            self._begin_inflight()
+            entered = True
+            if not self.slot_save_path or not hasattr(self.engine, "session_file"):
+                return error(501, "slot save/restore is disabled (start the server with --slot-save-path DIR)")
+            if getattr(self.engine, "batch", 0):
+                # #465 parallel requests do not hold the FIFO and share the engine's control lines: a session file
+                # could interleave with a request being admitted, so the two are not combined (the engine refuses too)
+                return error(501, "slot save/restore is not available with parallel requests (\"parallel\" / --batch)")
+            if slot != "0":
+                return error(400, "this server has one slot: 0")
+            if action not in ("save", "restore"):
+                return error(400, "action must be save or restore")
+            why = slot_filename_problem(filename)
+            if why:
+                return error(400, f"filename {why}")
+            path = os.path.join(self.slot_save_path, filename)
+            if action == "restore":
                 try:
-                    if action == 'save' and getattr(self.engine, 'session_save_reclaim', False):
-                        from serve.session_save_retry import session_file
-                        r = session_file(self, action, path, SessionRefused)
-                    else:
-                        r = self.engine.session_file(action, path)
-                except SessionRefused as e:
-                    body = error(e.status, str(e))
-                    body[1]["error"]["kind"] = e.kind
-                    if e.published:
-                        body[1]["error"]["published"] = True
-                    return body
-                except ValueError as e:                     # the request itself (an invalid command)
-                    return error(400, str(e))
-                finally:
+                    os.lstat(path)                              # the engine opens it without following a link
+                except OSError:
+                    return error(404, f"no saved session named {filename}")
+            self.last_request_at = time.time()                  # the idle unload counts this as activity
+            self._queue_admit()
+            waiting = True
+            try:
+                with self.fifo:
                     with self.status_lock:
-                        self.status["busy"] = False
-                    self.last_request_at = time.time()
+                        self.status["queued"] -= 1
+                    waiting = False
+                    if not self.loaded():
+                        return error(503, "the model is not loaded")
+                    with self.status_lock:
+                        self.status.update(busy=True, phase="saving the session" if action == "save"
+                                           else "restoring a session", started=time.time(), first_token=None,
+                                           prompt_tokens=None, generated=None, max_tokens=None)
+                    try:
+                        if action == 'save' and getattr(self.engine, 'session_save_reclaim', False):
+                            from serve.session_save_retry import session_file
+                            r = session_file(self, action, path, SessionRefused)
+                        else:
+                            r = self.engine.session_file(action, path)
+                    except SessionRefused as e:
+                        body = error(e.status, str(e))
+                        body[1]["error"]["kind"] = e.kind
+                        if e.published:
+                            body[1]["error"]["published"] = True
+                        return body
+                    except ValueError as e:                     # the request itself (an invalid command)
+                        return error(400, str(e))
+                    finally:
+                        with self.status_lock:
+                            self.status["busy"] = False
+                        self.last_request_at = time.time()
+            finally:
+                if waiting:                                     # never reached the FIFO (an exception while waiting)
+                    with self.status_lock:
+                        self.status["queued"] -= 1
         finally:
-            if waiting:                                     # never reached the FIFO (an exception while waiting)
-                with self.status_lock:
-                    self.status["queued"] -= 1
+            if entered:
+                self._end_inflight()
         if action == "save":
             return 200, {"id_slot": 0, "filename": filename, "n_saved": r["tokens"], "n_written": r["bytes"],
                          "timings": {"save_ms": r["ms"]}}
@@ -4665,6 +4672,16 @@ class Service:
         if queue_state is None:                # the caller took the slot already (a stream: before the first SSE byte)
             self._queue_admit()
             queue_state = {"queued": True}
+        elif not queue_state.get("queued"):
+            if "queued" in queue_state:
+                # Re-queue of an in-flight request (e.g. run_with_mcp round 2+): count its wait in
+                # status["queued"] without running a new admission check (drain or queue bound).
+                with self.status_lock:
+                    self.status["queued"] = int(self.status.get("queued", 0) or 0) + 1
+                    queue_state["queued"] = True
+            else:
+                self._queue_admit()
+                queue_state["queued"] = True
         try:
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
@@ -5162,17 +5179,17 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
     turn as always (the client answers it).  MCP calls written in the same answer are then not run (their results
     could not reach the model before the client's).
 
-    `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run).  The first round
-    uses it; every later round is a new turn on the engine and takes its own slot."""
+    `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run).  Every round reuses
+    that slot dict so later rounds re-queue without a new admission check."""
     max_rounds = int(hub.settings["max_rounds"])
     total, rounds, done = 0, 0, None
     messages = list(messages)
-    first = True
+    if queue_state is None:
+        queue_state = {}
     while True:
         text, reasoning, calls, own_calls = [], [], [], 0
         for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel,
-                               queue_state=queue_state if first else None):
-            first = False
+                               queue_state=queue_state):
             if kind == "done":
                 done = x
                 continue
@@ -5828,6 +5845,8 @@ def make_handler(svc: Service):
             self.end_headers()
 
         def _json(self, code, obj, headers=None):
+            if getattr(self, "answer_started", False):
+                raise RuntimeError("cannot write HTTP status after response started")
             if self.record is not None:
                 with svc.status_lock:
                     self.record["http_status"] = code
@@ -6059,13 +6078,19 @@ def make_handler(svc: Service):
                 self._json(409 if r == "busy" else 200, {"status": r})
                 return
             if path == "/load":                              # load now, e.g. ahead of a request
+                entered = False
                 try:
+                    svc._begin_inflight()
+                    entered = True
                     svc.load()
                     self._json(200, {"status": "loaded"})
                 except (GpuBusy, EngineStarting) as e:
                     ra = getattr(e, "retry_after", None)
                     self._json(503, {"error": {"type": "server_error", "message": str(e)}},
                                headers={"Retry-After": int(ra)} if ra else None)
+                finally:
+                    if entered:
+                        svc._end_inflight()
                 return
             try:
                 req = json.loads(self._body() or b"{}")
@@ -6088,16 +6113,23 @@ def make_handler(svc: Service):
                         if result == "busy":
                             raise ModelBusy("a request is running or queued")
                     else:
-                        if not svc.fifo.acquire(blocking=False):
-                            raise ModelBusy("a request is running or queued")
+                        entered = False
                         try:
-                            with svc.status_lock:
-                                if svc.status.get("busy") or svc.status.get("queued"):
-                                    raise ModelBusy("a request is running or queued")
-                            svc.ensure_loaded()
-                            svc.last_request_at = time.time()
+                            svc._begin_inflight()
+                            entered = True
+                            if not svc.fifo.acquire(blocking=False):
+                                raise ModelBusy("a request is running or queued")
+                            try:
+                                with svc.status_lock:
+                                    if svc.status.get("busy") or svc.status.get("queued"):
+                                        raise ModelBusy("a request is running or queued")
+                                svc.ensure_loaded()
+                                svc.last_request_at = time.time()
+                            finally:
+                                svc.fifo.release()
                         finally:
-                            svc.fifo.release()
+                            if entered:
+                                svc._end_inflight()
                         result = "loaded"
                     self._json(200, {"status": result, **svc.v1_status()})
                     return
@@ -6142,25 +6174,37 @@ def make_handler(svc: Service):
                 else:
                     self._json(404, {"error": {"message": "not found"}})
             except EngineNonFinite as e:                    # #879, twice: not the request's fault
+                if getattr(self, "answer_started", False):
+                    raise
                 print(f"[strata] 503: {e}", flush=True)
                 self._json(503, responses_error_body(str(e), "server_error") if path == "/v1/responses"
                            else {"error": {"type": "server_error", "message": str(e)}})
             except ValueError as e:
+                if getattr(self, "answer_started", False):
+                    raise
                 print(f"[strata] 400 invalid request: {e}", flush=True)
                 if path == "/v1/responses":
                     self._json(400, responses_error_body(str(e)))
                 else:
                     self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
             except ModelBusy as e:
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(409, {"error": {"type": "model_busy", "message": str(e)}})
             except QueueFull as e:                        # the queue is at its bound: refuse now, not in a minute
+                if getattr(self, "answer_started", False):
+                    raise
                 ra = getattr(e, "retry_after", None)
                 self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
                            headers={"Retry-After": str(int(ra))} if ra else None)
             except StructuredOutputError as e:
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(502, {"error": {"type": "structured_output_failed", "code": "structured_output_failed",
                                           "message": str(e)}})
             except (GpuBusy, EngineStarting, EngineBusy) as e:   # #1608: the control lines did not free up
+                if getattr(self, "answer_started", False):
+                    raise
                 ra = getattr(e, "retry_after", None)       # #1997 / #1994: a refusal that is worth retrying
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}},
                            headers={"Retry-After": int(ra)} if ra else None)
@@ -6176,8 +6220,12 @@ def make_handler(svc: Service):
                                   "message": f"the request is malformed ({type(e).__name__}: {e})"}}
                 self._json(400, responses_error_body(body["error"]["message"]) if path == "/v1/responses" else body)
             except EngineDied as e:                          # before the answer started (not streamed)
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(503, {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}})
             except EngineStuck as e:                         # an unload or restart that could not end the engine
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}})
 
             except ClientGone:                               # #1999: the client left while the request was prepared
@@ -6199,35 +6247,42 @@ def make_handler(svc: Service):
 
         def _images(self, req):
             """POST /v1/images/generations (serve/images.py): one sd-cli job in the GPU's turn."""
-            gen = svc.images
-            if gen is None:
-                self._json(404, {"error": {"type": "invalid_request_error", "code": "images_not_set_up",
-                                           "message": "image generation is not set up on this server (run setup "
-                                                      "with --images qwen-image)"}})
-                return
-            job = images_api.parse_request(req, gen.cfg)        # ImageRequestError (a ValueError): 400
-            svc.last_request_at = time.time()
-            cancel = threading.Event()
-            self._watch_client(cancel)
-            print(f"[strata] image: {job['width']}x{job['height']}, n={job['n']}, {job['steps']} steps, "
-                  f"seed {job['seed']}", flush=True)
+            entered = False
             try:
-                with images_api.gpu_turn(svc, gen, job, cancel) as policy:
-                    images, figures = gen.run(job, cancel)
-            except images_api.ImageQueueFull as e:
-                ra = getattr(e, "retry_after", None)
-                self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
-                           headers={"Retry-After": str(int(ra))} if ra else None)
-                return
-            except images_api.ImageJobFailed as e:
-                self._json(500, {"error": {"type": "server_error", "code": "image_generation_failed",
-                                           "message": str(e)}})
-                return
-            figures["gpu_policy"] = policy
-            print(f"[strata] image done in {figures['seconds']:.1f} s ({policy})", flush=True)
-            host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
-            scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else "http"
-            self._json(200, gen.response(images, job, figures, f"{scheme}://{host}"))
+                svc._begin_inflight()
+                entered = True
+                gen = svc.images
+                if gen is None:
+                    self._json(404, {"error": {"type": "invalid_request_error", "code": "images_not_set_up",
+                                               "message": "image generation is not set up on this server (run setup "
+                                                          "with --images qwen-image)"}})
+                    return
+                job = images_api.parse_request(req, gen.cfg)        # ImageRequestError (a ValueError): 400
+                svc.last_request_at = time.time()
+                cancel = threading.Event()
+                self._watch_client(cancel)
+                print(f"[strata] image: {job['width']}x{job['height']}, n={job['n']}, {job['steps']} steps, "
+                      f"seed {job['seed']}", flush=True)
+                try:
+                    with images_api.gpu_turn(svc, gen, job, cancel) as policy:
+                        images, figures = gen.run(job, cancel)
+                except images_api.ImageQueueFull as e:
+                    ra = getattr(e, "retry_after", None)
+                    self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                               headers={"Retry-After": str(int(ra))} if ra else None)
+                    return
+                except images_api.ImageJobFailed as e:
+                    self._json(500, {"error": {"type": "server_error", "code": "image_generation_failed",
+                                               "message": str(e)}})
+                    return
+                figures["gpu_policy"] = policy
+                print(f"[strata] image done in {figures['seconds']:.1f} s ({policy})", flush=True)
+                host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+                scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else "http"
+                self._json(200, gen.response(images, job, figures, f"{scheme}://{host}"))
+            finally:
+                if entered:
+                    svc._end_inflight()
 
         def _props(self):
             model = parse_qs(urlsplit(self.path).query).get("model", [svc.model])[0]
@@ -6513,11 +6568,11 @@ def make_handler(svc: Service):
                         self.wfile.write(b"data: " + json.dumps(c, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
-            except OSError:
+            except (OSError, ClientGone):
                 self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 chunks.close()
-            except EngineBusy as e:                          # #1608: mid-stream: the control lines did not free up
+            except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
                 err = {"error": {"type": "server_error", "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
@@ -6563,9 +6618,9 @@ def make_handler(svc: Service):
                 entered = True
                 return self._responses_request(req, queue_state)
             except EngineStarting as e:
-                ra = getattr(e, "retry_after", None)
-                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"),
-                                  headers={"Retry-After": int(ra)} if ra else None)
+                if getattr(self, "answer_started", False):
+                    raise
+                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
             finally:
                 svc._queue_release(queue_state)
                 if entered:
@@ -6597,9 +6652,7 @@ def make_handler(svc: Service):
                 return self._json(429, responses_error_body(str(e), "server_error", code="queue_full"),
                                   headers={"Retry-After": str(int(ra))} if ra else None)
             except (GpuBusy, EngineStarting, EngineStuck, EngineDied) as e:
-                ra = getattr(e, "retry_after", None)
-                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"),
-                                  headers={"Retry-After": int(ra)} if ra else None)
+                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
 
             def check(text, finish):
                 return validated_json(text, validator, finish)
@@ -6655,12 +6708,14 @@ def make_handler(svc: Service):
                         send(e)
                         last = time.monotonic()
                     self.wfile.flush()
-            except OSError:
+            except (OSError, ClientGone):
                 self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 items.close()
-            except EngineBusy as e:                          # #1608: mid-stream: the control lines did not free up
+            except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
                 self._responses_failed(asm, str(e), "server_error", send)
+            except ResponsesError as e:
+                self._responses_failed(asm, str(e), e.code or "server_error", send)
             except EngineDied as e:                          # mid-stream: response.failed, then the stream ends
                 self._responses_failed(asm, f"{e}; the next request restarts it", "server_error", send)
             except StructuredOutputError as e:
@@ -6811,12 +6866,20 @@ def make_handler(svc: Service):
                         self.wfile.write(f"event: {name}\n".encode() + b"data: " +
                                          json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
-            except OSError:
+            except (OSError, ClientGone):
                 self._note(outcome="disconnected")
                 cancel.set()
                 events.close()
-            except EngineBusy as e:                          # #1608: mid-stream: Anthropic's error event
+            except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
                 err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            except StructuredOutputError as e:
+                err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            except QueueFull as e:
+                err = {"type": "error", "error": {"type": "queue_full", "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
             except EngineDied as e:                          # mid-stream: Anthropic's error event
@@ -7787,12 +7850,12 @@ def main() -> int:
     class _Sigterm(BaseException):
         pass
 
-    sigterm_seen = False
+    shutting_down = False
 
     def on_sigterm(signum, frame):
-        nonlocal sigterm_seen
-        if DRAIN_S and not sigterm_seen:
-            sigterm_seen = True
+        nonlocal shutting_down
+        if DRAIN_S and not shutting_down:
+            shutting_down = True
             raise _Sigterm
         raise KeyboardInterrupt
 
@@ -7801,43 +7864,96 @@ def main() -> int:
     except (ValueError, OSError, AttributeError):         # not the main thread
         pass
 
-    def run_closers(force_kill: bool = False) -> None:
-        if force_kill and getattr(engine, "proc", None):
-            engine.proc.kill()
-        closers = [httpd.shutdown, getattr(engine, "close", None), vision.shutdown if vision else None,
-                   hub.close if hub is not None else None]
-        for close in filter(None, closers):
-            try:
-                close()
-            except KeyboardInterrupt:                   # a second Ctrl+C: don't wait for the engine to free its memory
-                if getattr(engine, "proc", None):
-                    engine.proc.kill()
-        try:
-            from serve import cache_drop
-            cache_drop.drop_after_exit(engine)           # opt-in (STRATA_DROP_CACHE_ON_EXIT=1), default unchanged
-        except Exception as e:  # noqa: BLE001 - never block the exit
-            print(f"[strata] could not release the model files' cache: {e}", flush=True)
-        print("[strata] stopped", flush=True)
+    closers_done = False
 
-    try:
+    def run_closers(force_kill: bool = False) -> None:
+        nonlocal closers_done
+
+        def kill_proc() -> None:
+            proc = getattr(engine, "proc", None)
+            if not proc:
+                return
+            proc.kill()
+            if hasattr(proc, "wait"):
+                with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                    proc.wait(timeout=5)                 # same 5 s reap bound used after kill() at startup
+
+        if force_kill:
+            try:
+                kill_proc()
+            except KeyboardInterrupt:
+                with contextlib.suppress(KeyboardInterrupt):
+                    kill_proc()
+        closers = [c for c in (httpd.shutdown, getattr(engine, "close", None),
+                               vision.shutdown if vision else None,
+                               hub.close if hub is not None else None) if c]
+        i = 0
+        while i < len(closers):
+            try:
+                while i < len(closers):
+                    close = closers[i]
+                    i += 1
+                    close()
+            except KeyboardInterrupt:                   # a second Ctrl+C: don't wait for the engine to free its memory
+                with contextlib.suppress(KeyboardInterrupt):
+                    kill_proc()
+        dropped = False
+        while not dropped:
+            try:
+                from serve import cache_drop
+                cache_drop.drop_after_exit(engine)       # opt-in (STRATA_DROP_CACHE_ON_EXIT=1), default unchanged
+                dropped = True
+            except KeyboardInterrupt:
+                with contextlib.suppress(KeyboardInterrupt):
+                    kill_proc()
+            except Exception as e:  # noqa: BLE001 - never block the exit
+                print(f"[strata] could not release the model files' cache: {e}", flush=True)
+                dropped = True
         while True:
-            time.sleep(1)                               # Windows never delivers Ctrl+C to an untimed Event.wait()
-    except _Sigterm:
-        svc.begin_drain()
-        print(f"\n[strata] draining for up to {DRAIN_S:g} s (SIGTERM/Ctrl+C again to end the engine at once) ...",
-              flush=True)
-        force_kill = False
+            try:
+                print("[strata] stopped", flush=True)
+                break
+            except KeyboardInterrupt:
+                pass
+        closers_done = True
+
+    force_kill = False
+    try:
         try:
+            while True:
+                time.sleep(1)                           # Windows never delivers Ctrl+C to an untimed Event.wait()
+        finally:
+            shutting_down = True
+    except _Sigterm:
+        try:
+            svc.begin_drain()
+            print(f"\n[strata] draining for up to {DRAIN_S:g} s (SIGTERM/Ctrl+C again to end the engine at once) ...",
+                  flush=True)
             drained = svc.wait_drain(DRAIN_S)
             if not drained:
                 print(f"[strata] drain bound ({DRAIN_S:g} s) reached; stopping", flush=True)
         except KeyboardInterrupt:
-            print("\n[strata] second signal during drain; stopping at once", flush=True)
             force_kill = True
-        run_closers(force_kill=force_kill)
+            try:
+                print("\n[strata] second signal during drain; stopping at once", flush=True)
+            except KeyboardInterrupt:
+                pass
+        while not closers_done:
+            try:
+                run_closers(force_kill=force_kill)
+            except KeyboardInterrupt:
+                force_kill = True
     except KeyboardInterrupt:
-        print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
-        run_closers()
+        shutting_down = True
+        try:
+            print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
+        except KeyboardInterrupt:
+            force_kill = True
+        while not closers_done:
+            try:
+                run_closers(force_kill=force_kill)
+            except KeyboardInterrupt:
+                force_kill = True
     return 0
 
 
