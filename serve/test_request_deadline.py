@@ -17,6 +17,8 @@ import json
 import os
 import queue
 import socket
+import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -27,6 +29,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
+from serve import images as images_api
 from serve import server as serve_server
 
 ROOT = Path(serve_server.__file__).resolve().parents[1]
@@ -38,6 +41,7 @@ def load_server(env: dict[str, str]) -> ModuleType:
     path = Path(serve_server.__file__).resolve()
     spec = importlib.util.spec_from_file_location(f"serve_server_deadline_{next(_NAMES)}", path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     with mock.patch.dict(os.environ, env, clear=False):
         if "STRATA_REQUEST_DEADLINE_S" not in env:
             os.environ.pop("STRATA_REQUEST_DEADLINE_S", None)
@@ -45,6 +49,43 @@ def load_server(env: dict[str, str]) -> ModuleType:
             os.environ.pop("STRATA_MAX_QUEUE_DEPTH", None)
         spec.loader.exec_module(module)
     return module
+
+
+def spy_watch_client(
+    module: ModuleType,
+) -> tuple[list[float | None], contextlib.AbstractContextManager]:
+    """Record every `deadline` argument passed to `Handler._watch_client`."""
+    seen: list[float | None] = []
+    orig_make_handler = module.make_handler
+
+    def wrapped_make_handler(svc: object):
+        handler_cls = orig_make_handler(svc)
+        orig_watch = handler_cls._watch_client
+
+        def spied_watch(self, cancel: threading.Event, deadline: float | None = None) -> None:
+            seen.append(deadline)
+            return orig_watch(self, cancel, deadline)
+
+        handler_cls._watch_client = spied_watch
+        return handler_cls
+
+    return seen, mock.patch.object(module, "make_handler", side_effect=wrapped_make_handler)
+
+
+def image_cfg(directory: Path) -> dict:
+    """Minimal image config for in-process ImageGen tests."""
+    files = {}
+    for key in ("diffusion_model", "vae", "llm"):
+        path = directory / f"{key}.bin"
+        path.write_bytes(b"x")
+        files[key] = str(path)
+    return {
+        "exe": "fake-sd-cli",
+        "backend": "vulkan",
+        "quant": "Q8_0",
+        "out_dir": str(directory / "out"),
+        **files,
+    }
 
 
 class _Server:
@@ -270,25 +311,46 @@ class DeadlineEnvTests(unittest.TestCase):
                 tok = module.ByteTokenizer()
                 engine = module.MockEngine(tok, "slow answer", max_context=4096, delay_s=0.04)
                 svc = make_service(module, engine)
-                body = {
-                    "model": "m",
-                    "messages": [{"role": "user", "content": "hi"}],
-                    "reasoning_effort": "none",
-                }
-                timer_patch = mock.patch.object(
-                    module.threading,
-                    "Timer",
-                    wraps=threading.Timer,
-                )
-                with timer_patch as timer_cls:
-                    req = _Request(module, svc, request_bytes(body, "/v1/chat/completions"))
-                    self.addCleanup(req.close)
-                    raw = req.read()
-                timer_cls.assert_not_called()
-                self.assertEqual(req.errors, [])
-                answer = json.loads(raw.split(b"\r\n\r\n", 1)[1])
-                self.assertEqual(answer["choices"][0]["message"]["content"], "slow answer")
-                self.assertEqual(answer["choices"][0]["finish_reason"], "stop")
+                with tempfile.TemporaryDirectory() as tmp:
+                    svc.images = images_api.ImageGen(image_cfg(Path(tmp)))
+                    svc.images.run = lambda job, cancel=None: ([b"PNG"], {"seconds": 0.01})
+                    seen, spy = spy_watch_client(module)
+                    routes = (
+                        (
+                            "/v1/chat/completions",
+                            {
+                                "model": "m",
+                                "messages": [{"role": "user", "content": "hi"}],
+                                "reasoning_effort": "none",
+                            },
+                        ),
+                        (
+                            "/v1/messages",
+                            {
+                                "model": "m",
+                                "max_tokens": 32,
+                                "messages": [{"role": "user", "content": "hi"}],
+                            },
+                        ),
+                        ("/v1/responses", {"model": "m", "input": "hi"}),
+                        ("/v1/images/generations", {"prompt": "a red fox"}),
+                    )
+                    with spy:
+                        for path, body in routes:
+                            req = _Request(module, svc, request_bytes(body, path))
+                            self.addCleanup(req.close)
+                            raw = req.read()
+                            self.assertTrue(req.done.wait(5.0))
+                            self.assertEqual(req.errors, [])
+                            status = int(raw.split(b"\r\n", 1)[0].split(b" ")[1])
+                            self.assertEqual(status, 200)
+                            if path == "/v1/chat/completions":
+                                answer = json.loads(raw.split(b"\r\n\r\n", 1)[1])
+                                self.assertEqual(
+                                    answer["choices"][0]["message"]["content"], "slow answer"
+                                )
+                                self.assertEqual(answer["choices"][0]["finish_reason"], "stop")
+                    self.assertEqual(seen, [None, None, None, None])
 
 
 class DeadlineEnforcementTests(unittest.TestCase):
@@ -364,18 +426,15 @@ class DeadlineEnforcementTests(unittest.TestCase):
         for name, path, body in cases:
             with self.subTest(case=name):
                 svc = make_service(module, _StalledFakeEngine())
-                timer_patch = mock.patch.object(
-                    module.threading,
-                    "Timer",
-                    wraps=threading.Timer,
-                )
-                with timer_patch as timer_cls:
+                seen, spy = spy_watch_client(module)
+                with spy:
                     started = time.monotonic()
                     req = _Request(module, svc, request_bytes(body, path))
                     self.addCleanup(req.close)
                     raw = req.read(timeout=5.0)
                     elapsed = time.monotonic() - started
-                timer_cls.assert_not_called()
+                self.assertEqual(len(seen), 1)
+                self.assertIsInstance(seen[0], float)
                 self.assertEqual(req.errors, [])
                 self.assertTrue(req.done.wait(2.0))
                 self.assertGreaterEqual(elapsed, 0.2)
@@ -558,6 +617,263 @@ class DeadlineSlotReleaseTests(unittest.TestCase):
         self.assertEqual(svc.live_reqs, {})
         self.assertEqual(svc.status.get("queued"), 0)
         self.assertFalse(svc.status.get("busy"))
+
+
+class DeadlineCoverageAndReportingTests(unittest.TestCase):
+    """Deadline bounds images and engine load, and pre-byte expirations report 503 + deadline."""
+
+    def test_image_generation_ends_at_deadline_while_queued_and_while_running(self) -> None:
+        module = load_server({"STRATA_REQUEST_DEADLINE_S": "0.15"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = image_cfg(Path(tmp))
+            # (a) Expired while waiting in gpu_turn for svc.fifo
+            svc_q = make_service(module, module.MockEngine(module.ByteTokenizer(), "ok"))
+            svc_q.images = images_api.ImageGen(cfg)
+            ran = [False]
+
+            def never_run(job, cancel=None):
+                ran[0] = True
+                return [b"PNG"], {"seconds": 0.01}
+
+            svc_q.images.run = never_run
+            svc_q.fifo.acquire()
+            try:
+                t0 = time.monotonic()
+                req = _Request(
+                    module, svc_q, request_bytes({"prompt": "a fox"}, "/v1/images/generations")
+                )
+                self.addCleanup(req.close)
+                raw = req.read(timeout=5.0)
+                elapsed = time.monotonic() - t0
+            finally:
+                svc_q.fifo.release()
+            self.assertTrue(req.done.wait(2.0))
+            self.assertEqual(req.errors, [])
+            self.assertLess(elapsed, 1.5)
+            self.assertFalse(ran[0])
+            status = int(raw.split(b"\r\n", 1)[0].split(b" ")[1])
+            payload = json.loads(raw.split(b"\r\n\r\n", 1)[1])
+            self.assertEqual(status, 503)
+            self.assertEqual(payload["error"]["type"], "server_error")
+            self.assertIn("deadline", payload["error"]["message"].lower())
+            self.assertIn("STRATA_REQUEST_DEADLINE_S", payload["error"]["message"])
+            self.assertEqual(svc_q.status.get("queued"), 0)
+            self.assertEqual(svc_q.in_flight, 0)
+
+            # (b) Expired while gen.run is executing
+            svc_r = make_service(module, module.MockEngine(module.ByteTokenizer(), "ok"))
+            svc_r.images = images_api.ImageGen(cfg)
+
+            def stalled_run(job, cancel=None):
+                if cancel is not None:
+                    cancel.wait(2.0)
+                raise images_api.ImageJobFailed("cancelled (the client left)")
+
+            svc_r.images.run = stalled_run
+            t0 = time.monotonic()
+            req2 = _Request(
+                module, svc_r, request_bytes({"prompt": "a fox"}, "/v1/images/generations")
+            )
+            self.addCleanup(req2.close)
+            raw2 = req2.read(timeout=5.0)
+            elapsed2 = time.monotonic() - t0
+            self.assertTrue(req2.done.wait(2.0))
+            self.assertEqual(req2.errors, [])
+            self.assertLess(elapsed2, 1.5)
+            status2 = int(raw2.split(b"\r\n", 1)[0].split(b" ")[1])
+            payload2 = json.loads(raw2.split(b"\r\n\r\n", 1)[1])
+            self.assertEqual(status2, 503)
+            self.assertEqual(payload2["error"]["type"], "server_error")
+            self.assertIn("deadline", payload2["error"]["message"].lower())
+            self.assertIn("STRATA_REQUEST_DEADLINE_S", payload2["error"]["message"])
+            self.assertEqual(svc_r.status.get("queued"), 0)
+            self.assertEqual(svc_r.in_flight, 0)
+
+    def test_unloaded_engine_load_ends_at_deadline_on_all_text_routes(self) -> None:
+        module = load_server({"STRATA_REQUEST_DEADLINE_S": "0.15"})
+        tok = module.ByteTokenizer()
+
+        class UnloadedEngine(module.MockEngine):
+            def __init__(self) -> None:
+                super().__init__(tok, "ok", max_context=4096)
+                self.restarts = 0
+
+            def alive(self) -> bool:
+                return False
+
+            def restart(self) -> None:
+                self.restarts += 1
+
+        routes = (
+            (
+                "/v1/chat/completions",
+                {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            (
+                "/v1/messages",
+                {"model": "m", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            ("/v1/responses", {"model": "m", "input": "hi"}),
+        )
+        for path, body in routes:
+            with self.subTest(path=path):
+                eng = UnloadedEngine()
+                svc = module.Service(
+                    eng, tok, module.ChatTemplate(ROOT / "serve" / "chat_template.jinja")
+                )
+                svc.api_monitor = True
+                svc.fifo.acquire()
+                try:
+                    t0 = time.monotonic()
+                    req = _Request(module, svc, request_bytes(body, path))
+                    self.addCleanup(req.close)
+                    raw = req.read(timeout=5.0)
+                    elapsed = time.monotonic() - t0
+                finally:
+                    svc.fifo.release()
+                self.assertTrue(req.done.wait(2.0))
+                self.assertEqual(req.errors, [])
+                self.assertLess(elapsed, 1.0)
+                self.assertEqual(eng.restarts, 0)
+                status = int(raw.split(b"\r\n", 1)[0].split(b" ")[1])
+                payload = json.loads(raw.split(b"\r\n\r\n", 1)[1])
+                self.assertEqual(status, 503)
+                self.assertEqual(payload["error"]["type"], "server_error")
+                if path == "/v1/responses":
+                    self.assertEqual(payload["error"]["code"], "server_error")
+                self.assertIn("deadline", payload["error"]["message"].lower())
+                self.assertIn("STRATA_REQUEST_DEADLINE_S", payload["error"]["message"])
+                self.assertEqual(svc.request_records()[-1]["outcome"], "deadline")
+                self.assertEqual(svc.status.get("queued"), 0)
+                self.assertEqual(svc.in_flight, 0)
+
+    def test_slow_ensure_loaded_past_deadline_stops_before_prepare(self) -> None:
+        module = load_server({"STRATA_REQUEST_DEADLINE_S": "0.1"})
+        tok = module.ByteTokenizer()
+
+        class SlowRestartEngine(module.MockEngine):
+            def __init__(self) -> None:
+                super().__init__(tok, "ok", max_context=4096)
+                self.up = False
+
+            def alive(self) -> bool:
+                return self.up
+
+            def restart(self) -> None:
+                time.sleep(0.25)
+                self.up = True
+
+        svc = make_service(module, SlowRestartEngine())
+        svc.api_monitor = True
+        prepared = [False]
+
+        def mark_prepare(*args, **kwargs):
+            prepared[0] = True
+            return [], False, 16
+
+        svc.prepare = mark_prepare
+        req = _Request(
+            module,
+            svc,
+            request_bytes(
+                {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+                "/v1/chat/completions",
+            ),
+        )
+        self.addCleanup(req.close)
+        raw = req.read(timeout=5.0)
+        self.assertTrue(req.done.wait(2.0))
+        self.assertFalse(prepared[0])
+        status = int(raw.split(b"\r\n", 1)[0].split(b" ")[1])
+        self.assertEqual(status, 503)
+        self.assertEqual(svc.request_records()[-1]["outcome"], "deadline")
+
+    def test_deadline_during_prepare_reports_503_and_deadline_outcome(self) -> None:
+        module = load_server({"STRATA_REQUEST_DEADLINE_S": "0.15"})
+        routes = (
+            (
+                "/v1/chat/completions",
+                {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            (
+                "/v1/messages",
+                {"model": "m", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            ("/v1/responses", {"model": "m", "input": "hi"}),
+        )
+        for path, body in routes:
+            for stream in (False, True):
+                with self.subTest(path=path, stream=stream):
+                    svc = make_service(module, _StalledFakeEngine())
+                    svc.api_monitor = True
+
+                    def slow_prepare(*_a, **kwargs):
+                        cancel = kwargs.get("cancel")
+                        if cancel is not None:
+                            cancel.wait(2.0)
+                        raise module.ClientGone()
+
+                    svc.prepare = slow_prepare
+                    req = _Request(module, svc, request_bytes({**body, "stream": stream}, path))
+                    self.addCleanup(req.close)
+                    raw = req.read(timeout=5.0)
+                    self.assertTrue(req.done.wait(2.0))
+                    self.assertEqual(req.errors, [])
+                    status = int(raw.split(b"\r\n", 1)[0].split(b" ")[1])
+                    payload = json.loads(raw.split(b"\r\n\r\n", 1)[1])
+                    self.assertEqual(status, 503)
+                    self.assertEqual(payload["error"]["type"], "server_error")
+                    if path == "/v1/responses":
+                        self.assertEqual(payload["error"]["code"], "server_error")
+                    self.assertIn("deadline", payload["error"]["message"].lower())
+                    self.assertIn("STRATA_REQUEST_DEADLINE_S", payload["error"]["message"])
+                    self.assertEqual(svc.request_records()[-1]["outcome"], "deadline")
+                    self.assertEqual(svc.status.get("queued"), 0)
+                    self.assertEqual(svc.in_flight, 0)
+
+    def test_genuine_disconnect_during_prepare_keeps_empty_reply_and_disconnected_outcome(
+        self,
+    ) -> None:
+        module = load_server({"STRATA_REQUEST_DEADLINE_S": "10"})
+        routes = (
+            (
+                "/v1/chat/completions",
+                {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            (
+                "/v1/messages",
+                {"model": "m", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]},
+            ),
+            ("/v1/responses", {"model": "m", "input": "hi"}),
+        )
+        for path, body in routes:
+            with self.subTest(path=path):
+                svc = make_service(module, _StalledFakeEngine())
+                svc.api_monitor = True
+                entered = threading.Event()
+                release = threading.Event()
+
+                def held_prepare(
+                    *_a,
+                    _entered: threading.Event = entered,
+                    _release: threading.Event = release,
+                    **_kwargs,
+                ):
+                    _entered.set()
+                    _release.wait(5.0)
+                    raise module.ClientGone()
+
+                svc.prepare = held_prepare
+                req = _Request(module, svc, request_bytes(body, path))
+                self.addCleanup(req.close)
+                self.assertTrue(entered.wait(2.0))
+                req.close()
+                release.set()
+                self.assertTrue(req.done.wait(2.0))
+                self.assertEqual(svc.request_records()[-1]["outcome"], "disconnected")
+                self.assertEqual(svc.status.get("queued"), 0)
+                self.assertEqual(svc.in_flight, 0)
 
 
 if __name__ == "__main__":

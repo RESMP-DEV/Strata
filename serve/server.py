@@ -3542,6 +3542,21 @@ class Service:
                 self._drain_cond.wait(timeout=min(1.0, rem))
             return True
 
+    def _queue_admit_locked(self) -> None:
+        """Count a request into the single turn's queue, or refuse it when draining or at the bound (status_lock held)."""
+        if self.draining:
+            raise EngineStarting("the server is stopping; try again shortly")
+        depth = self.status.get("queued", 0)
+        if MAX_QUEUE_DEPTH and depth >= MAX_QUEUE_DEPTH:
+            self.totals["refused"] = self.totals.get("refused", 0) + 1
+            why = QueueFull(
+                f"the engine's queue is full ({depth} waiting, the bound is {MAX_QUEUE_DEPTH}); "
+                f"retry in {QUEUE_RETRY_AFTER_S:g} s")
+            why.retry_after = QUEUE_RETRY_AFTER_S
+            self._log_refusal(depth)
+            raise why
+        self.status["queued"] = depth + 1
+
     def _queue_admit(self) -> None:
         """Count a request into the single turn's queue, or refuse it while the queue is at its bound.
 
@@ -3550,18 +3565,15 @@ class Service:
         23 to 103 s.  With a bound the excess is refused at once with 429 and Retry-After, so the caller can queue
         on its own side where it can see the depth.  A refusal is counted (totals.refused) and said once per burst."""
         with self.status_lock:
+            self._queue_admit_locked()
+
+    def _queue_requeue(self) -> None:
+        """Re-queue a later round of an already in-flight request (e.g. MCP round 2+): skip refusal only while draining."""
+        with self.status_lock:
             if self.draining:
-                raise EngineStarting("the server is stopping; try again shortly")
-            depth = self.status.get("queued", 0)
-            if MAX_QUEUE_DEPTH and depth >= MAX_QUEUE_DEPTH:
-                self.totals["refused"] = self.totals.get("refused", 0) + 1
-                why = QueueFull(
-                    f"the engine's queue is full ({depth} waiting, the bound is {MAX_QUEUE_DEPTH}); "
-                    f"retry in {QUEUE_RETRY_AFTER_S:g} s")
-                why.retry_after = QUEUE_RETRY_AFTER_S
-                self._log_refusal(depth)
-                raise why
-            self.status["queued"] = depth + 1
+                self.status["queued"] = int(self.status.get("queued", 0) or 0) + 1
+                return
+            self._queue_admit_locked()
 
     def _log_refusal(self, depth: int) -> None:
         """The queue-full line: one per burst, not one per refused request, because a full queue refuses a run of
@@ -3923,7 +3935,7 @@ class Service:
         print(f"[strata] {e}. {note} The next request starts the engine again."
               f"{' Its log: ' + log if log else ''}", flush=True)
 
-    def load(self, queue_state: dict | None = None) -> None:
+    def load(self, queue_state: dict | None = None, cancel: threading.Event | None = None) -> None:
         """POST /load and every generation request: start the engine now if it is unloaded (raises GpuBusy)."""
         # a request is on its way: the idle thread must not unload between this and the request's own start
         self.last_request_at = time.time()
@@ -3935,7 +3947,15 @@ class Service:
         if counted:
             self._queue_admit()
         try:
-            with self.fifo:
+            if cancel is None:
+                self.fifo.acquire()
+            else:
+                while True:
+                    if cancel.is_set():
+                        raise ClientGone()
+                    if self.fifo.acquire(timeout=0.25):
+                        break
+            try:
                 if counted:
                     with self.status_lock:
                         self.status["queued"] -= 1
@@ -3947,11 +3967,15 @@ class Service:
                         trace["state"] = "loading"
                 try:
                     self.ensure_loaded()
+                    if cancel is not None and cancel.is_set():
+                        raise ClientGone()
                 finally:
                     if trace is not None:
                         with self.status_lock:
                             trace["load_s"] += round(time.perf_counter() - loading, 3)
                             trace["state"] = "queued"
+            finally:
+                self.fifo.release()
         finally:
             if counted:
                 with self.status_lock:
@@ -4674,14 +4698,10 @@ class Service:
             queue_state = {"queued": True}
         elif not queue_state.get("queued"):
             if "queued" in queue_state:
-                # Re-queue of an in-flight request (e.g. run_with_mcp round 2+): count its wait in
-                # status["queued"] without running a new admission check (drain or queue bound).
-                with self.status_lock:
-                    self.status["queued"] = int(self.status.get("queued", 0) or 0) + 1
-                    queue_state["queued"] = True
+                self._queue_requeue()
             else:
                 self._queue_admit()
-                queue_state["queued"] = True
+            queue_state["queued"] = True
         try:
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
@@ -5180,7 +5200,7 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
     could not reach the model before the client's).
 
     `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run).  Every round reuses
-    that slot dict so later rounds re-queue without a new admission check."""
+    that slot dict so later rounds re-queue through `_queue_requeue` (subject to the queue bound unless draining)."""
     max_rounds = int(hub.settings["max_rounds"])
     total, rounds, done = 0, 0, None
     messages = list(messages)
@@ -5593,6 +5613,7 @@ def make_handler(svc: Service):
 
         record = None                                       # #332: this request's monitor record, if kept
         watch_done = None                                   # #430 #431: stops this request's disconnect watcher
+        deadline_hit = False
         body_read = False                                   # whether a handler took this request's body
         DRAIN_SECONDS = 5                                   # the longest an unread body is read and dropped
 
@@ -5769,6 +5790,7 @@ def make_handler(svc: Service):
             request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up.
             When `deadline` (monotonic) is set, the same watcher also ends the request once that time passes."""
             done = self.watch_done = threading.Event()
+            self.deadline_hit = False
             sock = self.connection
 
             def check_socket() -> bool:
@@ -5796,12 +5818,14 @@ def make_handler(svc: Service):
                 while not cancel.is_set():
                     rem = deadline - time.monotonic()
                     if rem <= 0:
+                        self.deadline_hit = True
                         self._note(outcome="deadline")
                         cancel.set()
                         return
                     if done.wait(min(0.5, rem)):
                         return
                     if time.monotonic() >= deadline:
+                        self.deadline_hit = True
                         self._note(outcome="deadline")
                         cancel.set()
                         return
@@ -5809,6 +5833,10 @@ def make_handler(svc: Service):
                         return
 
             threading.Thread(target=watch, daemon=True, name="strata-client-watch").start()
+
+        def _deadline_message(self) -> str:
+            return (f"the request did not finish within its deadline ({REQUEST_DEADLINE_S:g} s; "
+                    "STRATA_REQUEST_DEADLINE_S sets this, 0 = off)")
 
         def _note(self, **values):
             """#332: what the monitor shows about this request (nothing when the monitor is off)."""
@@ -6229,7 +6257,13 @@ def make_handler(svc: Service):
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}})
 
             except ClientGone:                               # #1999: the client left while the request was prepared
-                self._note(outcome="disconnected")
+                if self.deadline_hit:
+                    if not getattr(self, "answer_started", False):
+                        msg = self._deadline_message()
+                        self._json(503, responses_error_body(msg, "server_error", code="server_error")
+                                   if path == "/v1/responses" else {"error": {"type": "server_error", "message": msg}})
+                else:
+                    self._note(outcome="disconnected")
             except OSError:
                 self._note(outcome="disconnected")
                 raise                                        # as before #332: the server's own handling
@@ -6257,10 +6291,11 @@ def make_handler(svc: Service):
                                                "message": "image generation is not set up on this server (run setup "
                                                           "with --images qwen-image)"}})
                     return
+                deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
                 job = images_api.parse_request(req, gen.cfg)        # ImageRequestError (a ValueError): 400
                 svc.last_request_at = time.time()
                 cancel = threading.Event()
-                self._watch_client(cancel)
+                self._watch_client(cancel, deadline)
                 print(f"[strata] image: {job['width']}x{job['height']}, n={job['n']}, {job['steps']} steps, "
                       f"seed {job['seed']}", flush=True)
                 try:
@@ -6272,6 +6307,9 @@ def make_handler(svc: Service):
                                headers={"Retry-After": str(int(ra))} if ra else None)
                     return
                 except images_api.ImageJobFailed as e:
+                    if self.deadline_hit:
+                        self._json(503, {"error": {"type": "server_error", "message": self._deadline_message()}})
+                        return
                     self._json(500, {"error": {"type": "server_error", "code": "image_generation_failed",
                                                "message": str(e)}})
                     return
@@ -6519,7 +6557,9 @@ def make_handler(svc: Service):
                 ra = getattr(e, "retry_after", None)
                 return self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
                                   headers={"Retry-After": str(int(ra))} if ra else None)
-            svc.load(queue_state=queue_state)
+            cancel = threading.Event()
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before load and prepare, which can take long)
+            svc.load(queue_state=queue_state, cancel=cancel)
             max_req = max_new = int(req.get("max_completion_tokens") or req.get("max_tokens") or 0)   # 0/-1: the rest
             bias_api.validate_request(req, svc.engine, len(getattr(svc.tok, "tokens", ())) or None)
             use_mcp = req.get("strata_mcp") is True and svc.mcp is not None      # the web app's opt-in (serve/mcp.py)
@@ -6536,8 +6576,6 @@ def make_handler(svc: Service):
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
-            cancel = threading.Event()
-            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
             if not req.get("stream"):
@@ -6568,8 +6606,9 @@ def make_handler(svc: Service):
                         self.wfile.write(b"data: " + json.dumps(c, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
-            except (OSError, ClientGone):
-                self._note(outcome="disconnected")
+            except (OSError, ClientGone) as e:
+                if not (isinstance(e, ClientGone) and self.deadline_hit):
+                    self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 chunks.close()
             except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
@@ -6641,6 +6680,9 @@ def make_handler(svc: Service):
                 ids, thinking, tools, max_new, asm, validator, req = self._responses_prepare(
                     queue_state, req, cancel)
             except ClientGone:
+                if self.deadline_hit:
+                    return self._json(503, responses_error_body(self._deadline_message(), "server_error",
+                                                                code="server_error"))
                 self._note(outcome="disconnected")
                 return
             except ResponsesError as e:
@@ -6708,8 +6750,9 @@ def make_handler(svc: Service):
                         send(e)
                         last = time.monotonic()
                     self.wfile.flush()
-            except (OSError, ClientGone):
-                self._note(outcome="disconnected")
+            except (OSError, ClientGone) as e:
+                if not (isinstance(e, ClientGone) and self.deadline_hit):
+                    self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 items.close()
             except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
@@ -6769,7 +6812,7 @@ def make_handler(svc: Service):
             # the queue slot is taken before the engine load and the prompt work (tokenizing,
             # the tool images), so a queue at its bound refuses the request before either runs
             take_queue_slot(svc, queue_state)
-            svc.load(queue_state=queue_state)
+            svc.load(queue_state=queue_state, cancel=cancel)
             # #924 (opt-in): a Codex compaction request is rendered with its conversation's tools, so its prompt
             # starts as the cached one did; the parser and the response keep the request's own tools
             shown = responses_api.prompt_tools(req, tools) if svc.codex_compaction_cache else tools
@@ -6831,7 +6874,9 @@ def make_handler(svc: Service):
                 ra = getattr(e, "retry_after", None)
                 return self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
                                   headers={"Retry-After": str(int(ra))} if ra else None)
-            svc.load(queue_state=queue_state)
+            cancel = threading.Event()
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before load and prepare, which can take long)
+            svc.load(queue_state=queue_state, cancel=cancel)
             req = svc.with_shared(req, "anthropic")
             messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
             self._no_local_images(messages)
@@ -6842,8 +6887,6 @@ def make_handler(svc: Service):
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
-            cancel = threading.Event()
-            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
             if not req.get("stream"):
@@ -6866,8 +6909,9 @@ def make_handler(svc: Service):
                         self.wfile.write(f"event: {name}\n".encode() + b"data: " +
                                          json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
-            except (OSError, ClientGone):
-                self._note(outcome="disconnected")
+            except (OSError, ClientGone) as e:
+                if not (isinstance(e, ClientGone) and self.deadline_hit):
+                    self._note(outcome="disconnected")
                 cancel.set()
                 events.close()
             except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:

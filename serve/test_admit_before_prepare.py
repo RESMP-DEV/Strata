@@ -213,6 +213,7 @@ class Prepare:
         self.calls = 0
         self.hold: threading.Event | None = None
         self.error: BaseException | None = None
+        self.last_cancel: threading.Event | None = None
         self._original = svc.prepare
         svc.prepare = self
 
@@ -221,9 +222,11 @@ class Prepare:
         self.calls = 0
         self.hold = None
         self.error = None
+        self.last_cancel = None
 
     def __call__(self, *args, **kwargs):
         self.calls += 1
+        self.last_cancel = kwargs.get("cancel")
         if self.hold is not None:
             self.hold.wait(30)
         if self.error is not None:
@@ -314,6 +317,7 @@ class AdmitBeforePrepare(unittest.TestCase):
                     self.svc.status["queued"] = self.BOUND  # the queue is at its bound
                     request = self.post(route, stream)
                     response = request.read()
+                    self.assertTrue(request.done.wait(30), "the request must end")
                     status, headers = status_and_headers(response)
                     self.assertEqual(status, 429)
                     self.assertGreater(int(headers["retry-after"]), 0)
@@ -482,6 +486,7 @@ class AdmitBeforePrepare(unittest.TestCase):
                     self.prepare.reset()
                     request = self.post(route, stream)
                     response = request.read()
+                    self.assertTrue(request.done.wait(30), "the request must end")
                     status, headers = status_and_headers(response)
                     self.assertEqual(status, 200)
                     self.assertEqual(self.prepare.calls, 1, "the prompt work runs exactly once")
@@ -518,11 +523,87 @@ class AdmitBeforePrepare(unittest.TestCase):
                     request = self.post(route, stream)
                     self.wait_for(lambda: self.prepare.calls == 1)
                     request.close()  # the client hangs up while prepare runs
+                    self.wait_for(
+                        lambda: (
+                            self.prepare.last_cancel is not None
+                            and self.prepare.last_cancel.is_set()
+                        )
+                    )
                     self.prepare.hold.set()  # and prepare goes on
                     self.assertTrue(request.done.wait(30), "the request must end")
                     self.assertEqual(
                         self.svc.status["queued"], 0, "a client that went away gives the slot back"
                     )
+
+    def _run_mcp_round2_at_full_queue(self, *, drain: bool) -> tuple[bytes, object]:
+        tok = self.server.ByteTokenizer()
+        scripts = [
+            "</think>\n\n<tool_call>\n<function=srv__echo>\n<parameter=x>\n1\n</parameter>\n</function>\n</tool_call>",
+            MOCK_SAYS,
+        ]
+        eng = self.server.MockEngine(tok, scripts, max_context=16384)
+        svc = self.server.Service(eng, tok, self.template)
+
+        class _FakeHub:
+            settings = {"max_rounds": 4}
+
+            def wait(self, _s: float) -> None:
+                pass
+
+            def template_tools(self, exclude=None) -> list[dict]:
+                return [
+                    {"name": "srv__echo", "description": "echo", "parameters": {"type": "object"}}
+                ]
+
+            def routes(self) -> dict:
+                return {"srv__echo": (type("S", (), {"name": "srv"})(), "echo")}
+
+            def call(self, _name: str, _args: dict, _cancel) -> dict:
+                # Another request now occupies the single queue slot before round 2 starts.
+                svc.status["queued"] = self.bound
+                if drain:
+                    svc.begin_drain()
+                return {"ok": True, "text": "tool-ok", "chars": 7, "truncated": False, "ms": 1}
+
+        hub = _FakeHub()
+        hub.bound = self.BOUND
+        svc.mcp = hub
+        body = {
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": True,
+            "strata_mcp": True,
+            "max_tokens": 256,
+        }
+        request = _Request(self.server, svc, request_bytes(body, "/v1/chat/completions"))
+        self.addCleanup(request.close)
+        response = request.read()
+        self.assertTrue(request.done.wait(30), "the request must end")
+        self.assertEqual(request.errors, [])
+        return response, svc
+
+    def test_mcp_round2_at_full_queue_is_refused_when_not_draining(self):
+        response, svc = self._run_mcp_round2_at_full_queue(drain=False)
+        self.assertIn(b'"type": "queue_full"', response)
+        self.assertIn(b"data: [DONE]", response)
+        self.assertNotIn(ANSWER.encode(), response)
+        self.assertEqual(svc.totals["refused"], 1)
+        self.assertEqual(svc.status["queued"], self.BOUND)
+        self.assertEqual(svc.in_flight, 0)
+
+    def test_mcp_round2_at_full_queue_completes_when_draining(self):
+        response, svc = self._run_mcp_round2_at_full_queue(drain=True)
+        self.assertNotIn(b'"type": "queue_full"', response)
+        self.assertIn(b"data: [DONE]", response)
+        text = "".join(
+            json.loads(line[6:])["choices"][0]["delta"].get("content") or ""
+            for line in response.decode("utf-8").splitlines()
+            if line.startswith("data: {")
+        )
+        self.assertEqual(text, ANSWER)
+        self.assertEqual(svc.totals["refused"], 0)
+        self.assertEqual(svc.status["queued"], self.BOUND)
+        self.assertEqual(svc.in_flight, 0)
 
 
 if __name__ == "__main__":

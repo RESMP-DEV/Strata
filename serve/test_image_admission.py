@@ -312,6 +312,27 @@ class ImageAdmission(unittest.TestCase):
         self.assertGreater(caught.exception.retry_after, 0)
         self.assertEqual(self.svc.status["queued"], self.BOUND)
 
+    def test_gpu_turn_translates_queue_full_for_service_subclass(self) -> None:
+        class SubService(self.server.Service):
+            pass
+
+        tok = self.server.ByteTokenizer()
+        sub_svc = SubService(
+            self.server.MockEngine(tok, "</think>\n\nok", max_context=16384), tok, self.template
+        )
+        sub_svc.images = self.svc.images
+        sub_svc.status["queued"] = self.BOUND
+        with (
+            self.assertRaises(images_api.ImageQueueFull) as caught,
+            images_api.gpu_turn(sub_svc, sub_svc.images, {"width": 512, "height": 512}),
+        ):
+            pass
+        self.assertGreater(caught.exception.retry_after, 0)
+        self.assertEqual(sub_svc.status["queued"], self.BOUND)
+
+        # _client_gone also resolves ClientGone from the Service base module.
+        self.assertIsInstance(images_api._client_gone(sub_svc), self.server.ClientGone)
+
     def test_inflight_image_job_waits_for_drain_and_new_image_job_is_refused(self) -> None:
         started = threading.Event()
         release = threading.Event()

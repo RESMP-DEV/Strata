@@ -365,14 +365,23 @@ def engine_elastic(eng) -> bool:
     return "--vram-elastic" in (args or [])
 
 
+def _server_module(svc: object):
+    """The server module defining `svc`'s Service class (handles subclasses, __main__, and test reloads)."""
+    for cls in type(svc).__mro__:
+        mod = sys.modules.get(cls.__module__)
+        if mod is not None and hasattr(mod, "QueueFull"):
+            return mod
+    return sys.modules.get("serve.server")
+
+
 def _client_gone(svc) -> Exception:
     """The server module's ClientGone (it may run as __main__, so not imported by name)."""
-    return getattr(sys.modules.get(type(svc).__module__), "ClientGone", RuntimeError)()
+    return getattr(_server_module(svc), "ClientGone", RuntimeError)()
 
 
 def _admit_queue_slot(svc, state: dict[str, bool]) -> None:
     """Take one queue slot via svc._queue_admit and translate QueueFull into ImageQueueFull."""
-    mod = sys.modules.get(type(svc).__module__)
+    mod = _server_module(svc)
     queue_full_cls = getattr(mod, "QueueFull", None)
     take = getattr(mod, "take_queue_slot", None)
     try:
