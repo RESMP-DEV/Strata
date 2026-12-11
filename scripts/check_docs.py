@@ -23,6 +23,7 @@ SCAN_ROOTS = (
     "bench",
     "cmake",
     "data",
+    "docs",
     "include",
     "plugins",
     "ref",
@@ -35,8 +36,18 @@ SCAN_ROOTS = (
 )
 #: Root level files that are scanned for documentation references.
 SCAN_FILES = (
+    "AGENTS.md",
     "CMakeLists.txt",
+    "CONTRIBUTING.md",
     "Dockerfile",
+    "README.de.md",
+    "README.es.md",
+    "README.fr.md",
+    "README.ja.md",
+    "README.md",
+    "README.pt-BR.md",
+    "README.zh-CN.md",
+    "SECURITY.md",
     "chat.py",
     "docker-entrypoint.sh",
     "justfile",
@@ -66,6 +77,7 @@ SCAN_SUFFIXES = frozenset(
         ".inc",
         ".in",
         ".json",
+        ".md",
         ".ps1",
         ".py",
         ".sh",
@@ -101,6 +113,7 @@ EXCLUDED_FILES = frozenset(
 ALLOWED_MISSING_DOCS = (
     "docs/activation-contract.md",
     "docs/capture-format.md",
+    "docs/dspark.md",
     "docs/EXPERTDEC.md",
     "docs/kv-streaming-design.md",
     "docs/native-mmvq.md",
@@ -114,8 +127,11 @@ ALLOWED_MISSING_DOCS = (
 #: Names that other checks assert must never exist. A citation of one of them is a guard
 #: against a parallel authority, not a reference to a contract.
 GUARDED_ABSENT_DOCS = FORBIDDEN_PARALLEL_AUTHORITIES
-#: A plain text citation of a document under docs/, not a markdown link.
-DOC_REFERENCE = re.compile(r"docs/[A-Za-z0-9_./-]+\.md")
+#: A plain text citation of a document under docs/, with optional #anchor suffix.
+DOC_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9_./\\-])docs/[A-Za-z0-9_./-]+\.[mM][dD](?:#[\w-]+)?"
+    r"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_-])"
+)
 
 
 @dataclass(frozen=True)
@@ -264,9 +280,15 @@ def _scan_files() -> list[Path]:
     for name in SCAN_ROOTS:
         root = ROOT / name
         if root.is_dir():
-            candidates.extend((path, False) for path in root.rglob("*") if path.is_file())
+            candidates.extend(
+                (path, False)
+                for path in root.rglob("*")
+                if path.is_file() and not path.is_symlink()
+            )
     for name in SCAN_FILES:
-        candidates.append((ROOT / name, True))
+        path = ROOT / name
+        if path.is_file() and not path.is_symlink():
+            candidates.append((path, True))
     files: list[Path] = []
     for path, explicit in candidates:
         if not explicit and path.suffix not in SCAN_SUFFIXES and path.name != "CMakeLists.txt":
@@ -297,6 +319,22 @@ def _references(path: Path) -> list[tuple[int, str]]:
     return found
 
 
+def _resolve_case_sensitive(root: Path, parts: list[str]) -> Path | None:
+    """Resolve relative path segments against actual directory entries, case-sensitively."""
+    current: Path | None = root
+    for part in parts:
+        if not part or current is None or not current.is_dir():
+            return None
+        try:
+            entries = {entry.name: entry for entry in current.iterdir()}
+        except OSError:
+            return None
+        current = entries.get(part)
+    if current is None or not current.is_file():
+        return None
+    return current
+
+
 def _docs_references() -> tuple[list[DocsReferenceViolation], dict[str, int]]:
     """Check every documentation citation against the tree.
 
@@ -307,27 +345,54 @@ def _docs_references() -> tuple[list[DocsReferenceViolation], dict[str, int]]:
     violations: list[DocsReferenceViolation] = []
     counts: dict[str, int] = {name: 0 for name in ALLOWED_MISSING_DOCS}
     cited_files: dict[str, set[str]] = {name: set() for name in ALLOWED_MISSING_DOCS}
+    slugs_cache: dict[Path, set[str]] = {}
     for path in _scan_files():
         relative = path.relative_to(ROOT).as_posix()
-        for number, target in _references(path):
-            if target in GUARDED_ABSENT_DOCS:
-                continue
-            if target in ALLOWED_MISSING_DOCS:
-                if relative not in cited_files[target]:
-                    cited_files[target].add(relative)
-                continue
-            if (ROOT / target).exists():
-                continue
-            violations.append(
-                DocsReferenceViolation(
-                    location=f"{relative}:{number}",
-                    rule="R1 dangling-reference",
-                    detail=f"referenced document {target} does not exist",
+        for number, match in _references(path):
+            target, _separator, fragment = match.partition("#")
+            parts = target.split("/")
+            if ".." in parts:
+                violations.append(
+                    DocsReferenceViolation(
+                        location=f"{relative}:{number}",
+                        rule="R1 dangling-reference",
+                        detail=f"referenced document {target} escapes docs/",
+                    )
                 )
-            )
+                continue
+            normalized_parts = [part for part in parts if part != "."]
+            normalized = "/".join(normalized_parts)
+            if normalized in GUARDED_ABSENT_DOCS:
+                continue
+            if normalized in ALLOWED_MISSING_DOCS:
+                cited_files[normalized].add(relative)
+                continue
+            resolved = _resolve_case_sensitive(ROOT, normalized_parts)
+            if resolved is None:
+                violations.append(
+                    DocsReferenceViolation(
+                        location=f"{relative}:{number}",
+                        rule="R1 dangling-reference",
+                        detail=f"referenced document {normalized} does not exist",
+                    )
+                )
+                continue
+            if fragment:
+                slugs = slugs_cache.get(resolved)
+                if slugs is None:
+                    slugs = _heading_slugs(resolved)
+                    slugs_cache[resolved] = slugs
+                if fragment not in slugs:
+                    violations.append(
+                        DocsReferenceViolation(
+                            location=f"{relative}:{number}",
+                            rule="R1 dangling-reference",
+                            detail=f"referenced anchor {normalized}#{fragment} does not exist",
+                        )
+                    )
     for name in ALLOWED_MISSING_DOCS:
         counts[name] = len(cited_files[name])
-        if (ROOT / name).exists():
+        if _resolve_case_sensitive(ROOT, name.split("/")) is not None:
             violations.append(
                 DocsReferenceViolation(
                     location=name,
@@ -346,8 +411,26 @@ def _docs_references() -> tuple[list[DocsReferenceViolation], dict[str, int]]:
     return violations, counts
 
 
+def _docs_references_check() -> CheckResult:
+    violations, counts = _docs_references()
+    if violations:
+        lines = [
+            f"{violation.location} {violation.rule} {violation.detail}" for violation in violations
+        ]
+        lines.append(f"{len(violations)} violation(s)")
+        return CheckResult("docs-references", False, "\n".join(lines))
+    summary = ", ".join(f"{name} ({counts[name]} citing file(s))" for name in sorted(counts))
+    return CheckResult("docs-references", True, summary)
+
+
 def check_all() -> list[CheckResult]:
-    return [_readme_contract(), _authority_contract(), _index_covers_docs(), _links_resolve()]
+    return [
+        _readme_contract(),
+        _authority_contract(),
+        _index_covers_docs(),
+        _links_resolve(),
+        _docs_references_check(),
+    ]
 
 
 def main() -> int:
@@ -355,17 +438,12 @@ def main() -> int:
         sys.path.insert(0, str(Path(__file__).parent))
     failed = False
     for result in check_all():
-        print(f"{'PASS' if result.passed else 'FAIL'} {result.name}: {result.detail}")
+        if result.name == "docs-references" and not result.passed:
+            for line in result.detail.splitlines():
+                print(f"FAIL docs-references: {line}")
+        else:
+            print(f"{'PASS' if result.passed else 'FAIL'} {result.name}: {result.detail}")
         failed = failed or not result.passed
-    violations, counts = _docs_references()
-    if violations:
-        for violation in violations:
-            print(f"FAIL docs-references: {violation.location} {violation.rule} {violation.detail}")
-        print(f"FAIL docs-references: {len(violations)} violation(s)")
-        failed = True
-    else:
-        summary = ", ".join(f"{name} ({counts[name]} citing file(s))" for name in sorted(counts))
-        print(f"PASS docs-references: {summary}")
     return 1 if failed else 0
 
 
