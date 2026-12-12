@@ -38,7 +38,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 2018.9,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-boost-pre-a",
@@ -52,7 +53,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1917.9,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-boost-pre",
@@ -66,7 +68,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 2004.5,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1905-pre-repeat",
@@ -80,7 +83,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1005-pre",
@@ -94,7 +98,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1425-pre",
@@ -108,7 +113,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1905-pre",
@@ -122,7 +128,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-boost-pre",
@@ -136,7 +143,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1936.0,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1905-pre-repeat",
@@ -150,7 +158,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1005-pre",
@@ -164,7 +173,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1425-pre",
@@ -178,7 +188,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1905-pre",
@@ -192,7 +203,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-prefillWhileAdecodes-pre",
@@ -206,7 +218,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1937.9,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-mem5001-pre",
@@ -220,7 +233,8 @@
    "mem_clock_mhz": 5001.0,
    "sm_clock_mhz_mean": 1994.5,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-pre-boost",
@@ -234,7 +248,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1929.3,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-pre-boost2",
@@ -248,7 +263,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1931.6,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-pre-f1005",
@@ -262,7 +278,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-pre-f1425",
@@ -276,7 +293,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-pre-f1905",
@@ -290,7 +308,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-mem5001-pre",
@@ -304,7 +323,8 @@
    "mem_clock_mhz": 5001.0,
    "sm_clock_mhz_mean": 1954.5,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-pl350-pre",
@@ -318,7 +338,68 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1886.8,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
+  },
+  {
+   "name": "A-pl300-pre",
+   "card": "A",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 1596.575,
+   "pcie_rx_MB_s_busy": 3070.538,
+   "pcie_MB_per_prefill_token": 1.923203106650173,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1968.8,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 300.0
+  },
+  {
+   "name": "B-pl250-pre",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 3824.304,
+   "pcie_rx_MB_s_busy": 7654.273,
+   "pcie_MB_per_prefill_token": 2.0014813152929265,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1646.9,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 250.0
+  },
+  {
+   "name": "B-pl300-pre",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 4753.893,
+   "pcie_rx_MB_s_busy": 9773.75,
+   "pcie_MB_per_prefill_token": 2.0559465684229745,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1860.0,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 300.0
+  },
+  {
+   "name": "B-pl400-pre",
+   "card": "B",
+   "prompt_tokens": 14487,
+   "prefill_tok_s": 5123.645,
+   "pcie_rx_MB_s_busy": 8849.25,
+   "pcie_MB_per_prefill_token": 1.727139565680292,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1912.2,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 400.0
   }
  ],
  "decode_points": [
@@ -336,7 +417,8 @@
    "mem_clock_mhz": null,
    "sm_clock_mhz_mean": null,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-alone-boost-dec-b",
@@ -352,7 +434,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 2015.4,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-boost-dec-a",
@@ -368,7 +451,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1971.4,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-boost-dec",
@@ -384,7 +468,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1969.9,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1905-dec-repeat",
@@ -400,7 +485,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1005-dec",
@@ -416,7 +502,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1425-dec",
@@ -432,7 +519,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-both-f1905-dec",
@@ -448,7 +536,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-boost-dec",
@@ -464,7 +553,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1979.6,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1905-dec-repeat",
@@ -480,7 +570,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1005-dec",
@@ -496,7 +587,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1425-dec",
@@ -512,7 +604,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-both-f1905-dec",
@@ -528,7 +621,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-alone2-boost-dec",
@@ -544,7 +638,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1951.0,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "A-alone2-boost2-dec",
@@ -560,7 +655,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1956.5,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "A-both2-boost-dec",
@@ -576,7 +672,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1973.3,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-bothBhostmoved-boost-dec",
@@ -592,7 +689,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1949.0,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-whileBprefills-boost-dec",
@@ -608,7 +706,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1968.4,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-alone-f1005-dec",
@@ -624,7 +723,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "A-alone-f1425-dec",
@@ -640,7 +740,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "A-alone-f1905-dec",
@@ -656,7 +757,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone2-boost-dec",
@@ -672,7 +774,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1939.4,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone2-boost2-dec",
@@ -688,7 +791,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1922.5,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-both2-boost-dec",
@@ -704,7 +808,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1961.8,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "B-bothBhostmoved-boost-dec",
@@ -721,6 +826,7 @@
    "sm_clock_mhz_mean": 1976.4,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane B host thread on cpu 15"
   },
   {
@@ -737,7 +843,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1005.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-f1425-dec",
@@ -753,7 +860,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1425.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-f1905-dec",
@@ -769,7 +877,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1905.0,
    "sm_clock_locked": true,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-alone-hostmoved-boost-dec",
@@ -786,6 +895,7 @@
    "sm_clock_mhz_mean": 1959.2,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane B host thread on cpu 15"
   },
   {
@@ -803,6 +913,7 @@
    "sm_clock_mhz_mean": 1959.8,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane A host thread alone on cpu 0"
   },
   {
@@ -820,6 +931,7 @@
    "sm_clock_mhz_mean": 1954.5,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane A host thread alone on cpu 0"
   },
   {
@@ -836,7 +948,8 @@
    "mem_clock_mhz": 5001.0,
    "sm_clock_mhz_mean": 1967.1,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "A-mem810-dec",
@@ -852,7 +965,8 @@
    "mem_clock_mhz": 810.0,
    "sm_clock_mhz_mean": 2065.0,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-iso-alone-dec",
@@ -869,6 +983,7 @@
    "sm_clock_mhz_mean": 1946.1,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane B host thread alone on cpu 15"
   },
   {
@@ -886,6 +1001,7 @@
    "sm_clock_mhz_mean": 1945.6,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane B host thread alone on cpu 15"
   },
   {
@@ -902,7 +1018,8 @@
    "mem_clock_mhz": 5001.0,
    "sm_clock_mhz_mean": 1957.9,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-mem810-dec",
@@ -918,7 +1035,8 @@
    "mem_clock_mhz": 810.0,
    "sm_clock_mhz_mean": 2050.4,
    "sm_clock_locked": false,
-   "fit_two_axis": true
+   "fit_two_axis": true,
+   "power_limit_w": null
   },
   {
    "name": "B-pl350-dec",
@@ -934,7 +1052,8 @@
    "mem_clock_mhz": 10251.0,
    "sm_clock_mhz_mean": 1917.1,
    "sm_clock_locked": false,
-   "fit_two_axis": false
+   "fit_two_axis": false,
+   "power_limit_w": null
   },
   {
    "name": "A-part-alone-dec",
@@ -951,6 +1070,7 @@
    "sm_clock_mhz_mean": 1945.3,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane A host thread alone on cpu 0"
   },
   {
@@ -968,6 +1088,7 @@
    "sm_clock_mhz_mean": 1958.0,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane A host thread alone on cpu 0"
   },
   {
@@ -985,6 +1106,7 @@
    "sm_clock_mhz_mean": 1944.8,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
    "host_core": "lane B host thread alone on cpu 15"
   },
   {
@@ -1002,6 +1124,439 @@
    "sm_clock_mhz_mean": 1932.3,
    "sm_clock_locked": false,
    "fit_two_axis": false,
+   "power_limit_w": null,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "A-part-c24-concurrent-dec",
+   "card": "A",
+   "context_tokens": 521,
+   "decode_ms_tok": 8.816,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 49.269,
+   "power_w_mean": 271.731,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1982.6,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-part-c4-concurrent-dec",
+   "card": "A",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.829,
+   "hit_rate": 0.992,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 52.45,
+   "power_w_mean": 267.1,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1975.8,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-part-c8-concurrent-dec",
+   "card": "A",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.814,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 48.125,
+   "power_w_mean": 269.95,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1998.4,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-ctx16k-dec",
+   "card": "A",
+   "context_tokens": 16001,
+   "decode_ms_tok": 9.189,
+   "hit_rate": 0.994,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 19.621,
+   "power_w_mean": 209.897,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1993.4,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-ctx32k-dec",
+   "card": "A",
+   "context_tokens": 31913,
+   "decode_ms_tok": 8.979,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 18.569,
+   "power_w_mean": 215.529,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 2012.4,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-ctx4k-dec",
+   "card": "A",
+   "context_tokens": 4048,
+   "decode_ms_tok": 9.014,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 15.867,
+   "power_w_mean": 179.8,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1960.5,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-joint1005-5001-dec",
+   "card": "A",
+   "context_tokens": 528,
+   "decode_ms_tok": 16.956,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 61.15,
+   "power_w_mean": 97.95,
+   "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-joint1425-5001-dec",
+   "card": "A",
+   "context_tokens": 528,
+   "decode_ms_tok": 14.881,
+   "hit_rate": 0.988,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 69.0,
+   "power_w_mean": 112.278,
+   "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-joint1905-5001-dec",
+   "card": "A",
+   "context_tokens": 528,
+   "decode_ms_tok": 13.619,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 70.0,
+   "power_w_mean": 167.235,
+   "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "A-pl300-dec",
+   "card": "A",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.983,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 49.917,
+   "power_w_mean": 266.5,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1943.5,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 300.0,
+   "host_core": "lane A host thread alone on cpu 0"
+  },
+  {
+   "name": "B-part-c24-concurrent-dec",
+   "card": "B",
+   "context_tokens": 521,
+   "decode_ms_tok": 8.595,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 62.261,
+   "power_w_mean": 335.565,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1927.2,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-part-c4-concurrent-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.553,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 60.889,
+   "power_w_mean": 320.167,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1933.8,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-part-c8-alone-dec",
+   "card": "B",
+   "context_tokens": 518,
+   "decode_ms_tok": 8.557,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 63.032,
+   "power_w_mean": 331.484,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1955.6,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-part-c8-concurrent-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.583,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "busy",
+   "mem_busy_pct": 61.2,
+   "power_w_mean": 338.9,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1955.8,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-ctx16k-dec",
+   "card": "B",
+   "context_tokens": 16001,
+   "decode_ms_tok": 8.546,
+   "hit_rate": 0.986,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 58.5,
+   "power_w_mean": 377.8,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1932.5,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-ctx32k-dec",
+   "card": "B",
+   "context_tokens": 31913,
+   "decode_ms_tok": 8.395,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 54.5,
+   "power_w_mean": 377.3,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1929.2,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-ctx4k-dec",
+   "card": "B",
+   "context_tokens": 4048,
+   "decode_ms_tok": 8.635,
+   "hit_rate": 0.993,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 52.333,
+   "power_w_mean": 323.667,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1915.6,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-ctx64k-dec",
+   "card": "B",
+   "context_tokens": 63773,
+   "decode_ms_tok": 9.128,
+   "hit_rate": 0.991,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 51.139,
+   "power_w_mean": 391.111,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1933.4,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-joint1005-5001-dec",
+   "card": "B",
+   "context_tokens": 528,
+   "decode_ms_tok": 16.645,
+   "hit_rate": 0.988,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1005.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 65.5,
+   "power_w_mean": 118.889,
+   "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1005.0,
+   "sm_clock_locked": true,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-joint1425-5001-dec",
+   "card": "B",
+   "context_tokens": 528,
+   "decode_ms_tok": 14.283,
+   "hit_rate": 0.986,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1425.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 78.143,
+   "power_w_mean": 132.143,
+   "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1425.0,
+   "sm_clock_locked": true,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-joint1905-5001-dec",
+   "card": "B",
+   "context_tokens": 528,
+   "decode_ms_tok": 13.194,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": 1905.0,
+   "other_lane": "idle",
+   "mem_busy_pct": 85.077,
+   "power_w_mean": 202.077,
+   "mem_clock_mhz": 5001.0,
+   "sm_clock_mhz_mean": 1905.0,
+   "sm_clock_locked": true,
+   "fit_two_axis": false,
+   "power_limit_w": 450.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-pl250-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 9.087,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 58.556,
+   "power_w_mean": 226.778,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1857.3,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 250.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-pl300-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.704,
+   "hit_rate": 0.99,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 59.727,
+   "power_w_mean": 281.455,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1920.9,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 300.0,
+   "host_core": "lane B host thread alone on cpu 15"
+  },
+  {
+   "name": "B-pl400-dec",
+   "card": "B",
+   "context_tokens": 520,
+   "decode_ms_tok": 8.599,
+   "hit_rate": 0.989,
+   "pcie_share": 0.0,
+   "sm_clock_mhz": null,
+   "other_lane": "idle",
+   "mem_busy_pct": 65.111,
+   "power_w_mean": 303.667,
+   "mem_clock_mhz": 10251.0,
+   "sm_clock_mhz_mean": 1940.0,
+   "sm_clock_locked": false,
+   "fit_two_axis": false,
+   "power_limit_w": 400.0,
    "host_core": "lane B host thread alone on cpu 15"
   }
  ],
@@ -1029,6 +1584,30 @@
    "concurrency": 48,
    "output_tok_s": 76.92,
    "notes": "lane A, about 515-token prompts, 9 admitted of 48 offered, queue depth 8"
+  },
+  {
+   "name": "partition-B-C8-alone",
+   "concurrency": 8,
+   "output_tok_s": 97.88,
+   "notes": "lane B alone under the CPU partition: 8 concurrent, 12 timed, TTFT p50 8279 ms and p95 23891 ms, per-request decode p50 8.6 ms, no refusals"
+  },
+  {
+   "name": "partition-both-C4",
+   "concurrency": 8,
+   "output_tok_s": 174.5,
+   "notes": "both lanes, 4 concurrent each: lane A 76.64 tok/s (TTFT p50 7757 ms, decode p50 8.8 ms), lane B 97.86 tok/s (TTFT p50 5691 ms, decode p50 8.5 ms), no refusals"
+  },
+  {
+   "name": "partition-both-C8",
+   "concurrency": 16,
+   "output_tok_s": 173.47,
+   "notes": "both lanes, 8 concurrent each: lane A 77.08 tok/s (TTFT p50 10970 ms, p95 30930 ms), lane B 96.39 tok/s (TTFT p50 8305 ms, p95 25206 ms), decode p50 8.8 and 8.5 ms, p95 8.9 and 8.6 ms, no refusals"
+  },
+  {
+   "name": "partition-both-C24",
+   "concurrency": 48,
+   "output_tok_s": 174.21,
+   "notes": "both lanes, 24 offered each with queue depth 8: 8 admitted and 16 refused per lane, refusals within 5.5 to 5.8 ms at the median, lane A 76.85 and lane B 97.36 tok/s, TTFT p50 11038 and 8370 ms, decode p50 8.8 and 8.5 ms"
   }
  ]
 }

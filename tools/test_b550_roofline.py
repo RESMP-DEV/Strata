@@ -199,9 +199,9 @@ class RooflineEstimatorTest(unittest.TestCase):
 
     def test_f_fixture_validates_and_cli_succeeds(self) -> None:
         validated = ROOFLINE.validate_input(self.fixture)
-        self.assertEqual(len(validated["prefill_points"]), 21)
-        self.assertEqual(len(validated["decode_points"]), 42)
-        self.assertEqual(len(validated["concurrency_points"]), 4)
+        self.assertEqual(len(validated["prefill_points"]), 25)
+        self.assertEqual(len(validated["decode_points"]), 66)
+        self.assertEqual(len(validated["concurrency_points"]), 8)
 
         text_proc = _run_cli(FIXTURE_PATH, as_json=False)
         self.assertEqual(text_proc.returncode, 0, text_proc.stderr)
@@ -211,13 +211,13 @@ class RooflineEstimatorTest(unittest.TestCase):
         json_proc = _run_cli(FIXTURE_PATH, as_json=True)
         self.assertEqual(json_proc.returncode, 0, json_proc.stderr)
         payload = json.loads(json_proc.stdout)
-        self.assertEqual(len(payload["prefill_link"]), 21)
-        self.assertEqual(len(payload["decode_floor"]), 42)
+        self.assertEqual(len(payload["prefill_link"]), 25)
+        self.assertEqual(len(payload["decode_floor"]), 66)
         # (card, other lane): A and B, each alone and with both lanes busy.
         self.assertEqual(len(payload["clock_fit"]), 4)
         # The launch placement, the runtime isolation and the systemd CPU partition each contribute
         # idle/busy pairs for both cards.
-        self.assertEqual(len(payload["contention"]), 45)
+        self.assertEqual(len(payload["contention"]), 117)
         self.assertEqual(len(payload["serial_lane"]), 12)
         fits = {(f["card"], f["other_lane"]): f for f in payload["clock_fit"]}
         self.assertAlmostEqual(fits[("A", "idle")]["a_ms"], 5.9269, places=4)
@@ -287,7 +287,7 @@ class RooflineEstimatorTest(unittest.TestCase):
     def test_serial_lane_and_clock_fit_minimum(self) -> None:
         res = ROOFLINE.serial_lane(8.9, self.fixture["concurrency_points"])
         self.assertAlmostEqual(res["serial_ceiling_tok_s"], 1000.0 / 8.9, places=6)
-        self.assertEqual(len(res["concurrency_points"]), 4)
+        self.assertEqual(len(res["concurrency_points"]), 8)
         for row in res["concurrency_points"]:
             self.assertAlmostEqual(row["serial_ceiling_tok_s"], 1000.0 / 8.9, places=6)
 
@@ -532,6 +532,17 @@ class RooflineEstimatorTest(unittest.TestCase):
         self.assertEqual(json_proc.returncode, 0, json_proc.stderr)
         payload = json.loads(json_proc.stdout)
         self.assertEqual(len(payload["two_axis_fit"]), 3)
+        # The six joint clock cells were held out of both fits: the additive model over-predicts
+        # each by 7.9 to 11.4 percent, so the two scaled terms are not additive.
+        self.assertEqual(len(payload["two_axis_check"]), 6)
+        by_name = {c["name"]: c for c in payload["two_axis_check"]}
+        self.assertAlmostEqual(by_name["A-joint1425-5001-dec"]["predicted_ms"], 16.444, delta=0.01)
+        self.assertAlmostEqual(by_name["A-joint1425-5001-dec"]["residual_ms"], -1.563, delta=0.01)
+        self.assertAlmostEqual(
+            by_name["B-joint1905-5001-dec"]["residual_fraction"], -0.1144, delta=0.001
+        )
+        self.assertTrue(all(c["residual_ms"] < 0 for c in payload["two_axis_check"]))
+        self.assertIn("Held-out decode cells", text_proc.stdout)
         by_group = {(row["card"], row["mode"]): row for row in payload["two_axis_fit"]}
         self.assertEqual(by_group[("A", "decode")]["excluded_points"], 0)
         self.assertEqual(by_group[("B", "decode")]["excluded_points"], 0)

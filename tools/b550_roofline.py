@@ -68,6 +68,7 @@ PREFILL_KEYS: frozenset[str] = PREFILL_REQUIRED_KEYS | {
     "fit_two_axis",
     "sm_clock_mhz_mean",
     "sm_clock_locked",
+    "power_limit_w",
 }
 
 DECODE_REQUIRED_KEYS: frozenset[str] = frozenset(
@@ -90,6 +91,7 @@ DECODE_KEYS: frozenset[str] = DECODE_REQUIRED_KEYS | {
     "fit_two_axis",
     "sm_clock_mhz_mean",
     "sm_clock_locked",
+    "power_limit_w",
 }
 DEFAULT_HOST_CORE = "default"
 
@@ -333,6 +335,13 @@ def _check_optional_clock_fields(pt: dict[str, Any], where: str, name: str) -> N
         )
     if "sm_clock_locked" in pt and not isinstance(pt["sm_clock_locked"], bool):
         raise RooflineError(f"{where} ({name}).sm_clock_locked must be true or false")
+    if "power_limit_w" in pt:
+        _require_number(
+            pt["power_limit_w"],
+            f"{where} ({name}).power_limit_w",
+            strictly_positive=True,
+            allow_none=True,
+        )
 
 
 def decode_floor(
@@ -518,6 +527,14 @@ def _solve_linear_3x3(matrix: list[list[float]], rhs: list[float]) -> list[float
         rem = aug[row][3] - sum(aug[row][col] * sol[col] for col in range(row + 1, 3))
         sol[row] = rem / aug[row][row]
     return sol
+
+
+def _fit_clocks(pt: dict[str, Any]) -> tuple[float | None, float | None]:
+    """The clocks a point's model uses: the locked SM clock, else the mean it ran at."""
+    sm = pt.get("sm_clock_mhz")
+    if sm is None:
+        sm = pt.get("sm_clock_mhz_mean")
+    return sm, pt.get("mem_clock_mhz")
 
 
 def two_axis_fit(
@@ -708,8 +725,13 @@ def estimate_all(
     ]
     decode_results = [decode_floor(pt, geom, vram_gbps) for pt in validated["decode_points"]]
 
+    # The one-axis fit holds the memory clock at the reference: a cell locked to another memory
+    # clock belongs to the two-axis fit, not here.
     grouped_decode: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for pt in validated["decode_points"]:
+        mem = pt.get("mem_clock_mhz")
+        if mem is not None and float(mem) != float(ref_mem_mhz or DEFAULT_REF_MEM_MHZ):
+            continue
         key = (str(pt["card"]), str(pt["other_lane"]))
         grouped_decode.setdefault(key, []).append(pt)
 
@@ -816,6 +838,36 @@ def estimate_all(
                     }
                 )
 
+    # Held-out check: a decode cell with both clocks that the fit did not use is predicted from
+    # its card's fit, so the report shows where the additive model does not hold.
+    decode_fits = {
+        f["card"]: f for f in two_axis_fits if f.get("mode") == "decode" and f.get("status") == "ok"
+    }
+    two_axis_checks: list[dict[str, Any]] = []
+    for pt in validated["decode_points"]:
+        if pt.get("fit_two_axis") is True:
+            continue
+        sm, mem = _fit_clocks(pt)
+        fit = decode_fits.get(str(pt["card"]))
+        if sm is None or mem is None or fit is None:
+            continue
+        if float(mem) == float(fit["ref_mem_mhz"]):
+            continue  # the same memory clock the fit was made at: not a joint point
+        predicted = fit["a_ms"] + fit["b_ms_mhz"] / float(sm) + fit["c_ms_mhz"] / float(mem)
+        measured = float(pt["decode_ms_tok"])
+        two_axis_checks.append(
+            {
+                "name": pt["name"],
+                "card": pt["card"],
+                "sm_clock_mhz": float(sm),
+                "mem_clock_mhz": float(mem),
+                "measured_ms": measured,
+                "predicted_ms": predicted,
+                "residual_ms": measured - predicted,
+                "residual_fraction": (measured - predicted) / predicted,
+            }
+        )
+
     return {
         "hardware": hw,
         "geometry": geom,
@@ -825,6 +877,7 @@ def estimate_all(
         "contention": contention_pairs,
         "serial_lane": serial_baselines,
         "two_axis_fit": two_axis_fits,
+        "two_axis_check": two_axis_checks,
     }
 
 
@@ -957,6 +1010,23 @@ def format_report(report: dict[str, Any]) -> str:
                 f"measured={res['measured_ms']:.3f} ms, "
                 f"predicted={res['predicted_ms']:.3f} ms, "
                 f"residual={res['residual_ms']:+.4f} ms"
+            )
+
+    checks = report.get("two_axis_check") or []
+    if checks:
+        lines.append("  Held-out decode cells against their card's additive fit:")
+        worst = max(abs(c["residual_fraction"]) for c in checks)
+        lines.append(
+            f"    largest absolute residual {worst * 100:.1f} percent; the single-axis fits are "
+            "sensitivities, not budgets that add at joint clock points"
+        )
+        for chk in checks:
+            lines.append(
+                f"    {chk['name']} (sm={chk['sm_clock_mhz']:.0f}MHz, "
+                f"mem={chk['mem_clock_mhz']:.0f}MHz): "
+                f"measured={chk['measured_ms']:.3f} ms, predicted={chk['predicted_ms']:.3f} ms, "
+                f"residual={chk['residual_ms']:+.3f} ms "
+                f"({chk['residual_fraction'] * 100:+.1f} percent)"
             )
 
     return "\n".join(lines)
