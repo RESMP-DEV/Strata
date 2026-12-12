@@ -1,7 +1,7 @@
 {
  "schema": "strata/evidence/v1",
  "task": "Diagnose why the ZeroTier overlay between the M4 and the B550 passes no traffic in either direction while the LAN path works, and whether the WAN's flapping is what breaks it",
- "recorded_at": "2026-12-12T01:20:26Z",
+ "recorded_at": "2026-12-12T01:38:01Z",
  "agent": "Codex parent session; every probe below was run by the parent on both machines, read-only",
  "scope": "Read-only probes of both ZeroTier agents, both kernels' neighbor and route state, packet captures on the B550's overlay and LAN interfaces, a fifteen-minute monitor of this Mac's paths, the WAN witness's existing log, and reachability of every configured lane. Nothing was restarted or reconfigured on either machine, and no ZeroTier setting, controller assignment or network file was changed.",
  "source_revision": "058d03eaf9b1dffec4a2463cb058823c458262a9",
@@ -13,7 +13,7 @@
   "inferred": "statements that need a mechanism that was not directly measured",
   "unknown": "named below with what would settle each"
  },
- "answer": "Not through the B550's own membership as things stand. The overlay to the B550 fails whenever this Mac's ZeroTier agent selects one of the B550's non-primary-port paths, and it stays on that path for minutes whatever the WAN is doing. In the fifteen minutes recorded the WAN witness reported OK for 114 of the 119 failing samples, so the WAN is at most a trigger here, not the cause. ZeroTier still gives a dependable route to the B550 today through strix (the b550-jump lane), and the LAN address works whenever the Wi-Fi link and the router's name resolution hold.",
+ "answer": "Not through the B550's own membership as things stand. The overlay to the B550 fails whenever this Mac's ZeroTier agent selects one of the B550's non-primary-port paths, and it stays on that path for minutes whatever the WAN is doing. In the fifteen minutes recorded the WAN witness reported OK beside 114 of the 119 failing samples under the record's join and beside 116 when none is left out, so the WAN is at most a trigger here, not the cause. ZeroTier still gives a dependable route to the B550 today through strix (the b550-jump lane), and the LAN address works whenever the Wi-Fi link and the router's name resolution hold.",
  "topology_observed": {
   "this_mac": {
    "zerotier_node": "eb39fd31b2",
@@ -80,8 +80,8 @@
   },
   {
    "id": "F10",
-   "fact": "Joined to the monitor by nearest timestamp, the WAN witness reported OK beside 114 failing monitor samples and partial beside 3, and OK beside 448 passing samples; of its own 21 samples in the window 20 were OK and 1 partial (that one at 01:00:31Z, its reference failing after 2638.8 ms), and the reference probe took 147.5 to 2638.8 ms even when it passed",
-   "how": "the WAN witness's log at ~/.local/share/wan-witness/probe.jsonl joined to the monitor by nearest timestamp; its reference is https://www.cloudflare.com/cdn-cgi/trace"
+   "fact": "Joined to the monitor by nearest timestamp within 31 seconds, the WAN witness reported OK beside 114 failing monitor samples and partial beside 3, with 2 failing samples too far from any witness sample to join, and OK beside 448 passing samples with 8 unjoined; with no distance limit 116 of the 119 failing samples are beside an OK verdict and 3 beside a partial one; of its own 21 samples in the window 20 were OK and 1 partial (that one at 01:00:31Z, its reference failing after 2638.8 ms), and the reference probe took 147.5 to 2638.8 ms even when it passed",
+   "how": "the WAN witness's log at ~/.local/share/wan-witness/probe.jsonl joined to the monitor by nearest timestamp within 31 seconds, samples farther from every witness sample counted as unjoined; its reference is https://www.cloudflare.com/cdn-cgi/trace"
   },
   {
    "id": "F11",
@@ -127,6 +127,11 @@
    "id": "F19",
    "fact": "Every other lane answered when tested: the LAN alias B550, the raw LAN address with HostKeyAlias B550, b550-jump (ZeroTier to strix, then strix's LAN), and strix-zt",
    "how": "ssh of each with BatchMode"
+  },
+  {
+   "id": "F21",
+   "fact": "Run again, the generator reads the same 21 witness samples in its window (20 OK and 1 partial) and the same join as the first version of this receipt, which was generated at 01:20:26Z",
+   "how": "make_evidence.py run at 01:20:26Z and again at 2026-12-12T01:38:01Z on ~/.local/share/wan-witness/probe.jsonl; the witness appends one line per sample and rotates the file to probe.jsonl.1 at 5 MiB"
   },
   {
    "id": "F20",
