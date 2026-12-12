@@ -1,10 +1,10 @@
 {
  "schema": "strata/evidence/v1",
  "task": "Estimate the serving rooflines of Qwen4-35B-A3B on the B550 dual RTX 3090 Ti host from measured points: prefill against the PCIe link, decode against VRAM bytes, the SM-clock response of decode and prefill, and the cross-lane cost of two engines decoding at once",
- "recorded_at": "2026-12-11T06:51:42Z",
+ "recorded_at": "2026-12-12T00:05:29Z",
  "agent": "Codex parent session with read-only inventory and byte-model workers (Gemini 4 Hydrogen) and an estimator-tool worker; all live measurements and the tool corrections were executed and verified by the parent",
  "scope": "Live measurements on b550-zt against the two running systemd user lanes (ports 18081 and 18082) with one-second dmon, link and per-thread CPU telemetry; a locked-clock sweep per card with memory fixed at 10251 MHz; one runtime probe of thread placement. No engine code was changed, built or restarted; no lane was restarted; clocks and thread affinities were restored and verified.",
- "source_revision": "f67bf296568f96fc1e8750b779e05c8cdcbbc148",
+ "source_revision": "ef5368984669e0483f68375e09beb4f5f90f80e1",
  "source_dirty": true,
  "source_dirty_note": "The estimator commit is the source revision. The raw telemetry lives in the ignored build/reports/rooflines-20261211/ directory (raw/, raw/clk/, raw/clk2/) and on the host under /home/kearm/strata-scratch/relaunch-20261211/out/{roofline,clk,clk2}; this pass adds this receipt and the architecture work-log entry on top of it.",
  "epistemic_status_of_this_receipt": {
@@ -365,6 +365,274 @@
   "restored 44 lane B thread masks",
   "affinity after restore matches before"
  ],
+ "third_pass": {
+  "why": "the second pass left four things unmeasured: whether the single-axis clock fits add at joint clock points, the context-length term of decode, a power-limit curve with more than one point, and concurrency above one request under the CPU partition",
+  "access_note": "the ZeroTier overlay between the M4 and b550 passed no traffic in either direction while both nodes reported the network OK and saw each other as direct LAN peers (the host's address, route and network file were intact); this pass ran over the LAN alias",
+  "joint_clock_points": {
+   "method": "SM and memory clocks locked together, one card at a time, the other lane idle; compared with the additive model fitted on the single-axis cells",
+   "lane_a": [
+    {
+     "sm_mhz": 1005,
+     "mem_mhz": 5001,
+     "measured_ms": 16.956,
+     "additive_ms": 18.403,
+     "residual_ms": -1.447,
+     "residual_percent": -7.9
+    },
+    {
+     "sm_mhz": 1425,
+     "mem_mhz": 5001,
+     "measured_ms": 14.881,
+     "additive_ms": 16.444,
+     "residual_ms": -1.563,
+     "residual_percent": -9.5
+    },
+    {
+     "sm_mhz": 1905,
+     "mem_mhz": 5001,
+     "measured_ms": 13.619,
+     "additive_ms": 15.263,
+     "residual_ms": -1.644,
+     "residual_percent": -10.8
+    }
+   ],
+   "lane_b": [
+    {
+     "sm_mhz": 1005,
+     "mem_mhz": 5001,
+     "measured_ms": 16.645,
+     "additive_ms": 18.072,
+     "residual_ms": -1.427,
+     "residual_percent": -7.9
+    },
+    {
+     "sm_mhz": 1425,
+     "mem_mhz": 5001,
+     "measured_ms": 14.283,
+     "additive_ms": 16.092,
+     "residual_ms": -1.809,
+     "residual_percent": -11.2
+    },
+    {
+     "sm_mhz": 1905,
+     "mem_mhz": 5001,
+     "measured_ms": 13.194,
+     "additive_ms": 14.899,
+     "residual_ms": -1.705,
+     "residual_percent": -11.4
+    }
+   ],
+   "what_it_means": "with both clocks lowered a token takes 1.4 to 1.8 ms less than the sum of the two single-axis effects, so the SM-scaled and memory-scaled terms share about 1.5 ms per token; a combined-norm refit over every cell of a card did not remove the bias (its joint residuals stayed at -0.6 to -1.5 ms), so the interaction is not a simple power norm"
+  },
+  "power_limit_curve": {
+   "method": "power limit set with the clocks free, one card at a time, the other lane idle, restored to 450 W afterwards",
+   "references_at_450_w": {
+    "lane_a": {
+     "decode_ms": 8.92,
+     "prefill_tok_s": 1575.7
+    },
+    "lane_b": {
+     "decode_ms": 8.61,
+     "prefill_tok_s": 5161.6
+    }
+   },
+   "lane_b": [
+    {
+     "limit_w": 400,
+     "decode_ms": 8.599,
+     "prefill_tok_s": 5123.6,
+     "power_draw_max_w": 394.07
+    },
+    {
+     "limit_w": 350,
+     "decode_ms": 8.584,
+     "prefill_tok_s": 5003.0,
+     "power_draw_max_w": 348.0
+    },
+    {
+     "limit_w": 300,
+     "decode_ms": 8.704,
+     "prefill_tok_s": 4753.9,
+     "power_draw_max_w": 301.17
+    },
+    {
+     "limit_w": 250,
+     "decode_ms": 9.087,
+     "prefill_tok_s": 3824.3,
+     "power_draw_max_w": 253.29
+    }
+   ],
+   "lane_a": [
+    {
+     "limit_w": 300,
+     "decode_ms": 8.983,
+     "prefill_tok_s": 1596.6,
+     "power_draw_max_w": 302.51
+    }
+   ],
+   "what_it_means": "card B keeps its prefill within 1 percent of the 450 W rate at a 400 W cap and loses 3 percent at 350 W, 8 percent at 300 W and 26 percent at 250 W; its decode is unchanged to 300 W and loses 5.6 percent at 250 W; card A, bound by its link, is insensitive at 300 W"
+  },
+  "context_sweep": {
+   "method": "decode of 128 output tokens after prompts of about 4k, 16k, 32k and 64k tokens, one card at a time, the other lane idle; two timed requests after one warmup",
+   "lane_a": [
+    {
+     "prompt_tokens": 4048,
+     "decode_ms": 9.014,
+     "prefill_tok_s": 931.1
+    },
+    {
+     "prompt_tokens": 16001,
+     "decode_ms": 9.189,
+     "prefill_tok_s": 1737.2
+    },
+    {
+     "prompt_tokens": 31913,
+     "decode_ms": 8.979,
+     "prefill_tok_s": 1861.5
+    }
+   ],
+   "lane_b": [
+    {
+     "prompt_tokens": 4048,
+     "decode_ms": 8.635,
+     "prefill_tok_s": 4046.0
+    },
+    {
+     "prompt_tokens": 16001,
+     "decode_ms": 8.546,
+     "prefill_tok_s": 5310.4
+    },
+    {
+     "prompt_tokens": 31913,
+     "decode_ms": 8.395,
+     "prefill_tok_s": 5425.0
+    },
+    {
+     "prompt_tokens": 63773,
+     "decode_ms": 9.128,
+     "prefill_tok_s": 5347.3
+    }
+   ],
+   "what_it_means": "decode is flat in context: about 8 ns per token of context on card B from 4k to 64k tokens and nothing measurable on card A to 32k, which is what the byte model's capped KV window and 1,280 B per context token of indexer predict; the prefill rate per request is what changes with length, because each request carries a fixed cost",
+   "prefill_marginal_rates": {
+    "method": "straight line through time-to-first-token against prompt tokens",
+    "lane_a": {
+     "marginal_ms_per_prompt_token": 0.4613,
+     "marginal_tok_s": 2168,
+     "fixed_s_per_request": 2.244,
+     "points": "4k, 16k and 32k"
+    },
+    "lane_b": {
+     "marginal_ms_per_prompt_token": 0.187,
+     "marginal_tok_s": 5347,
+     "fixed_s_per_request": -0.022,
+     "points": "16k, 32k and 64k"
+    }
+   }
+  },
+  "concurrency_under_partition": {
+   "method": "both lanes loaded at once, about 520-token prompts, 256 output tokens, queue depth 8 per lane, one warmup; an x2 cell ran with the other lane's cell at the same time",
+   "cells": [
+    {
+     "cell": "clk5-B-c8-dec",
+     "lanes": "B alone",
+     "offered_per_lane": 8,
+     "admitted": 12,
+     "refused": 0,
+     "output_tok_s": 97.88,
+     "ttft_p50_ms": 8279.4,
+     "ttft_p95_ms": 23891.4,
+     "decode_p50_ms": 8.6,
+     "decode_p95_ms": 8.6
+    },
+    {
+     "cell": "clk5-A-c4x2-dec",
+     "lanes": "both",
+     "offered_per_lane": 4,
+     "admitted": 6,
+     "refused": 0,
+     "output_tok_s": 76.64,
+     "ttft_p50_ms": 7757.4,
+     "ttft_p95_ms": 7826.1,
+     "decode_p50_ms": 8.8,
+     "decode_p95_ms": 8.9
+    },
+    {
+     "cell": "clk5-B-c4x2-dec",
+     "lanes": "both",
+     "offered_per_lane": 4,
+     "admitted": 6,
+     "refused": 0,
+     "output_tok_s": 97.86,
+     "ttft_p50_ms": 5691.1,
+     "ttft_p95_ms": 8293.9,
+     "decode_p50_ms": 8.5,
+     "decode_p95_ms": 8.5
+    },
+    {
+     "cell": "clk5-A-c8x2-dec",
+     "lanes": "both",
+     "offered_per_lane": 8,
+     "admitted": 12,
+     "refused": 0,
+     "output_tok_s": 77.08,
+     "ttft_p50_ms": 10970.1,
+     "ttft_p95_ms": 30929.5,
+     "decode_p50_ms": 8.8,
+     "decode_p95_ms": 8.9
+    },
+    {
+     "cell": "clk5-B-c8x2-dec",
+     "lanes": "both",
+     "offered_per_lane": 8,
+     "admitted": 12,
+     "refused": 0,
+     "output_tok_s": 96.39,
+     "ttft_p50_ms": 8305.1,
+     "ttft_p95_ms": 25205.9,
+     "decode_p50_ms": 8.5,
+     "decode_p95_ms": 8.6
+    },
+    {
+     "cell": "clk5-A-c24x2-dec",
+     "lanes": "both",
+     "offered_per_lane": 24,
+     "admitted": 8,
+     "refused": 16,
+     "refusal_p50_ms": 5.8,
+     "output_tok_s": 76.85,
+     "ttft_p50_ms": 11037.8,
+     "ttft_p95_ms": 21062.4,
+     "decode_p50_ms": 8.8,
+     "decode_p95_ms": 8.9
+    },
+    {
+     "cell": "clk5-B-c24x2-dec",
+     "lanes": "both",
+     "offered_per_lane": 24,
+     "admitted": 8,
+     "refused": 16,
+     "refusal_p50_ms": 5.5,
+     "output_tok_s": 97.36,
+     "ttft_p50_ms": 8369.7,
+     "ttft_p95_ms": 16228.5,
+     "decode_p50_ms": 8.5,
+     "decode_p95_ms": 8.7
+    }
+   ],
+   "combined_output_tok_s": {
+    "4_each": 174.5,
+    "8_each": 173.47,
+    "24_offered_each": 174.21
+   },
+   "engine_decode_ms_per_token": {
+    "lane_a": "8.814 to 8.829",
+    "lane_b": "8.553 to 8.595"
+   },
+   "host_thread_cpu_percent": "94.3 to 98.8 on both lanes in every concurrency cell",
+   "what_it_means": "each lane holds its full decode rate at every concurrency, so per-token latency does not move with load; time to first token grows with queue position, and excess requests are refused before any prompt work within about 6 ms"
+  }
+ },
  "cells": [
   {
    "cell": "out/roofline/A-c1-decode",
@@ -2619,6 +2887,1144 @@
     "proc_pct_mean": 667.727,
     "proc_pct_max": 803.0
    }
+  },
+  {
+   "cell": "clk5/clk5-A-c24x2-dec",
+   "requests_in_record": 9,
+   "busy_seconds": 26,
+   "prefill_burst_seconds": 6,
+   "steady_decode_seconds": 20,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0,
+    2070.0
+   ],
+   "power_w_mean_over_busy_seconds": 271.731,
+   "power_w_max": 324.0,
+   "memory_controller_busy_pct_mean": 49.269,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 702.385,
+   "mode": "decode",
+   "prompt_tokens": 521.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.816,
+    "min": 8.488,
+    "max": 9.01,
+    "n": 8
+   },
+   "engine_tok_s": 113.43,
+   "ttft_ms_timed_mean": 1062.037,
+   "pcie_rx_steady_decode_MB_s": 140.35,
+   "pcie_MB_per_decoded_token_steady": 1.2373,
+   "drafts_offered": 183,
+   "drafts_accepted": 68,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 30,
+    "main_pct_mean": 96.3,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 704.367,
+    "proc_pct_max": 798.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-c4x2-dec",
+   "requests_in_record": 7,
+   "busy_seconds": 20,
+   "prefill_burst_seconds": 6,
+   "steady_decode_seconds": 14,
+   "hit_rate_mean": 0.992,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0,
+    2070.0
+   ],
+   "power_w_mean_over_busy_seconds": 267.1,
+   "power_w_max": 320.0,
+   "memory_controller_busy_pct_mean": 52.45,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 783.5,
+   "mode": "decode",
+   "prompt_tokens": 520.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.829,
+    "min": 8.732,
+    "max": 8.935,
+    "n": 6
+   },
+   "engine_tok_s": 113.26,
+   "ttft_ms_timed_mean": 1070.617,
+   "pcie_rx_steady_decode_MB_s": 37.857,
+   "pcie_MB_per_decoded_token_steady": 0.3342,
+   "drafts_offered": 132,
+   "drafts_accepted": 40,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 24,
+    "main_pct_mean": 94.333,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 692.583,
+    "proc_pct_max": 801.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-c8x2-dec",
+   "requests_in_record": 13,
+   "busy_seconds": 40,
+   "prefill_burst_seconds": 11,
+   "steady_decode_seconds": 29,
+   "hit_rate_mean": 0.993,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0,
+    2070.0
+   ],
+   "power_w_mean_over_busy_seconds": 269.95,
+   "power_w_max": 326.0,
+   "memory_controller_busy_pct_mean": 48.125,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 759.075,
+   "mode": "decode",
+   "prompt_tokens": 520.231,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.814,
+    "min": 8.7,
+    "max": 8.998,
+    "n": 12
+   },
+   "engine_tok_s": 113.46,
+   "ttft_ms_timed_mean": 1054.258,
+   "pcie_rx_steady_decode_MB_s": 52.793,
+   "pcie_MB_per_decoded_token_steady": 0.4653,
+   "drafts_offered": 264,
+   "drafts_accepted": 83,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 44,
+    "main_pct_mean": 94.841,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 689.273,
+    "proc_pct_max": 795.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-ctx16k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 29,
+   "prefill_burst_seconds": 24,
+   "steady_decode_seconds": 5,
+   "hit_rate_mean": 0.994,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2055.0,
+    2070.0
+   ],
+   "power_w_mean_over_busy_seconds": 209.897,
+   "power_w_max": 304.0,
+   "memory_controller_busy_pct_mean": 19.621,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 2479.448,
+   "mode": "decode",
+   "prompt_tokens": 16001.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 9.189,
+    "min": 9.188,
+    "max": 9.191,
+    "n": 2
+   },
+   "engine_tok_s": 108.83,
+   "ttft_ms_timed_mean": 9211.05,
+   "pcie_rx_steady_decode_MB_s": 114.4,
+   "pcie_MB_per_decoded_token_steady": 1.0512,
+   "drafts_offered": 6,
+   "drafts_accepted": 0,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 6,
+    "main_pct_mean": 87.5,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 476.5,
+    "proc_pct_max": 703.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-ctx32k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 51,
+   "prefill_burst_seconds": 46,
+   "steady_decode_seconds": 5,
+   "hit_rate_mean": 0.989,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0,
+    2070.0
+   ],
+   "power_w_mean_over_busy_seconds": 215.529,
+   "power_w_max": 295.0,
+   "memory_controller_busy_pct_mean": 18.569,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 2755.824,
+   "mode": "decode",
+   "prompt_tokens": 31913.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.979,
+    "min": 8.662,
+    "max": 9.295,
+    "n": 2
+   },
+   "engine_tok_s": 111.38,
+   "ttft_ms_timed_mean": 17143.95,
+   "pcie_rx_steady_decode_MB_s": 135.6,
+   "pcie_MB_per_decoded_token_steady": 1.2175,
+   "drafts_offered": 27,
+   "drafts_accepted": 16,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 5,
+    "main_pct_mean": 98.2,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 562.4,
+    "proc_pct_max": 783.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-ctx4k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 15,
+   "prefill_burst_seconds": 12,
+   "steady_decode_seconds": 3,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 179.8,
+   "power_w_max": 264.0,
+   "memory_controller_busy_pct_mean": 15.867,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 2461.733,
+   "mode": "decode",
+   "prompt_tokens": 4048.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 9.014,
+    "min": 8.855,
+    "max": 9.173,
+    "n": 2
+   },
+   "engine_tok_s": 110.93,
+   "ttft_ms_timed_mean": 4347.7,
+   "pcie_rx_steady_decode_MB_s": 47.667,
+   "pcie_MB_per_decoded_token_steady": 0.4297,
+   "drafts_offered": 27,
+   "drafts_accepted": 15,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 5,
+    "main_pct_mean": 92.4,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 552.0,
+    "proc_pct_max": 770.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-joint-1005-5001-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 20,
+   "prefill_burst_seconds": 5,
+   "steady_decode_seconds": 15,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1005.0
+   ],
+   "power_w_mean_over_busy_seconds": 97.95,
+   "power_w_max": 105.0,
+   "memory_controller_busy_pct_mean": 61.15,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 691.65,
+   "mode": "decode",
+   "prompt_tokens": 528.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 16.956,
+    "min": 16.846,
+    "max": 17.065,
+    "n": 3
+   },
+   "engine_tok_s": 58.98,
+   "ttft_ms_timed_mean": 1232.533,
+   "pcie_rx_steady_decode_MB_s": 39.733,
+   "pcie_MB_per_decoded_token_steady": 0.6737,
+   "drafts_offered": 60,
+   "drafts_accepted": 13,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 23,
+    "main_pct_mean": 95.348,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 683.087,
+    "proc_pct_max": 787.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-joint-1425-5001-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 18,
+   "prefill_burst_seconds": 5,
+   "steady_decode_seconds": 13,
+   "hit_rate_mean": 0.988,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1425.0
+   ],
+   "power_w_mean_over_busy_seconds": 112.278,
+   "power_w_max": 122.0,
+   "memory_controller_busy_pct_mean": 69.0,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 677.333,
+   "mode": "decode",
+   "prompt_tokens": 528.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 14.881,
+    "min": 14.842,
+    "max": 14.933,
+    "n": 3
+   },
+   "engine_tok_s": 67.2,
+   "ttft_ms_timed_mean": 1196.733,
+   "pcie_rx_steady_decode_MB_s": 44.538,
+   "pcie_MB_per_decoded_token_steady": 0.6628,
+   "drafts_offered": 60,
+   "drafts_accepted": 15,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 20,
+    "main_pct_mean": 97.3,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 708.7,
+    "proc_pct_max": 787.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-joint-1905-5001-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 17,
+   "prefill_burst_seconds": 4,
+   "steady_decode_seconds": 13,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1905.0
+   ],
+   "power_w_mean_over_busy_seconds": 167.235,
+   "power_w_max": 188.0,
+   "memory_controller_busy_pct_mean": 70.0,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 659.941,
+   "mode": "decode",
+   "prompt_tokens": 528.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 13.619,
+    "min": 13.549,
+    "max": 13.654,
+    "n": 3
+   },
+   "engine_tok_s": 73.43,
+   "ttft_ms_timed_mean": 1172.167,
+   "pcie_rx_steady_decode_MB_s": 9.308,
+   "pcie_MB_per_decoded_token_steady": 0.1268,
+   "drafts_offered": 54,
+   "drafts_accepted": 18,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 19,
+    "main_pct_mean": 95.632,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 695.421,
+    "proc_pct_max": 791.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-pl300-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 12,
+   "prefill_burst_seconds": 4,
+   "steady_decode_seconds": 8,
+   "hit_rate_mean": 0.991,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1995.0,
+    2010.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 266.5,
+   "power_w_max": 302.0,
+   "memory_controller_busy_pct_mean": 49.917,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 793.25,
+   "mode": "decode",
+   "prompt_tokens": 520.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.983,
+    "min": 8.952,
+    "max": 9.001,
+    "n": 3
+   },
+   "engine_tok_s": 111.32,
+   "ttft_ms_timed_mean": 1099.167,
+   "pcie_rx_steady_decode_MB_s": 38.5,
+   "pcie_MB_per_decoded_token_steady": 0.3458,
+   "drafts_offered": 0,
+   "drafts_accepted": 0,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 14,
+    "main_pct_mean": 94.357,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 698.357,
+    "proc_pct_max": 794.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-A-pl300-pre",
+   "requests_in_record": 3,
+   "busy_seconds": 26,
+   "prefill_burst_seconds": 26,
+   "steady_decode_seconds": 0,
+   "hit_rate_mean": 0.993,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1875.0,
+    1905.0,
+    2010.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 189.231,
+   "power_w_max": 225.0,
+   "memory_controller_busy_pct_mean": 16.346,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 3070.538,
+   "mode": "prefill",
+   "prompt_tokens": 14487.0,
+   "prefill_tok_s_timed": {
+    "mean": 1596.575,
+    "min": 1596.3,
+    "max": 1596.8,
+    "n": 2
+   },
+   "pcie_MB_per_prefill_token": 1.9232,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 3,
+    "main_pct_mean": 92.0,
+    "main_pct_max": 96.0,
+    "proc_pct_mean": 226.0,
+    "proc_pct_max": 232.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-c24x2-dec",
+   "requests_in_record": 9,
+   "busy_seconds": 23,
+   "prefill_burst_seconds": 1,
+   "steady_decode_seconds": 22,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 335.565,
+   "power_w_max": 363.0,
+   "memory_controller_busy_pct_mean": 62.261,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 669.391,
+   "mode": "decode",
+   "prompt_tokens": 521.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.595,
+    "min": 8.496,
+    "max": 8.714,
+    "n": 8
+   },
+   "engine_tok_s": 116.34,
+   "ttft_ms_timed_mean": 417.3,
+   "pcie_rx_steady_decode_MB_s": 120.864,
+   "pcie_MB_per_decoded_token_steady": 1.0389,
+   "drafts_offered": 285,
+   "drafts_accepted": 51,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 24,
+    "main_pct_mean": 98.167,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 681.75,
+    "proc_pct_max": 799.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-c4x2-dec",
+   "requests_in_record": 7,
+   "busy_seconds": 18,
+   "prefill_burst_seconds": 4,
+   "steady_decode_seconds": 14,
+   "hit_rate_mean": 0.991,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 320.167,
+   "power_w_max": 357.0,
+   "memory_controller_busy_pct_mean": 60.889,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 2704.111,
+   "mode": "decode",
+   "prompt_tokens": 520.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.553,
+    "min": 8.507,
+    "max": 8.645,
+    "n": 6
+   },
+   "engine_tok_s": 116.92,
+   "ttft_ms_timed_mean": 417.017,
+   "pcie_rx_steady_decode_MB_s": 36.786,
+   "pcie_MB_per_decoded_token_steady": 0.3146,
+   "drafts_offered": 195,
+   "drafts_accepted": 41,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 19,
+    "main_pct_mean": 96.263,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 658.526,
+    "proc_pct_max": 796.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-c8-dec",
+   "requests_in_record": 13,
+   "busy_seconds": 31,
+   "prefill_burst_seconds": 8,
+   "steady_decode_seconds": 23,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 331.484,
+   "power_w_max": 357.0,
+   "memory_controller_busy_pct_mean": 63.032,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 3217.419,
+   "mode": "decode",
+   "prompt_tokens": 518.231,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.557,
+    "min": 8.209,
+    "max": 8.688,
+    "n": 12
+   },
+   "engine_tok_s": 116.87,
+   "ttft_ms_timed_mean": 415.417,
+   "pcie_rx_steady_decode_MB_s": 42.87,
+   "pcie_MB_per_decoded_token_steady": 0.3668,
+   "drafts_offered": 415,
+   "drafts_accepted": 88,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 34,
+    "main_pct_mean": 98.824,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 692.382,
+    "proc_pct_max": 803.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-c8x2-dec",
+   "requests_in_record": 13,
+   "busy_seconds": 30,
+   "prefill_burst_seconds": 2,
+   "steady_decode_seconds": 28,
+   "hit_rate_mean": 0.989,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 338.9,
+   "power_w_max": 360.0,
+   "memory_controller_busy_pct_mean": 61.2,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 218.5,
+   "mode": "decode",
+   "prompt_tokens": 520.231,
+   "output_tokens": 242.385,
+   "decode_ms_per_token_timed": {
+    "mean": 8.583,
+    "min": 8.378,
+    "max": 8.782,
+    "n": 12
+   },
+   "engine_tok_s": 116.51,
+   "ttft_ms_timed_mean": 424.258,
+   "pcie_rx_steady_decode_MB_s": 119.25,
+   "pcie_MB_per_decoded_token_steady": 1.0235,
+   "drafts_offered": 410,
+   "drafts_accepted": 89,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 33,
+    "main_pct_mean": 97.424,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 699.879,
+    "proc_pct_max": 796.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-ctx16k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 10,
+   "prefill_burst_seconds": 8,
+   "steady_decode_seconds": 2,
+   "hit_rate_mean": 0.986,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1980.0,
+    2010.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 377.8,
+   "power_w_max": 417.0,
+   "memory_controller_busy_pct_mean": 58.5,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 8906.0,
+   "mode": "decode",
+   "prompt_tokens": 16001.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.546,
+    "min": 8.309,
+    "max": 8.784,
+    "n": 2
+   },
+   "engine_tok_s": 117.01,
+   "ttft_ms_timed_mean": 3013.15,
+   "pcie_rx_steady_decode_MB_s": 327.0,
+   "pcie_MB_per_decoded_token_steady": 2.7946,
+   "drafts_offered": 85,
+   "drafts_accepted": 28,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 6,
+    "main_pct_mean": 90.0,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 486.5,
+    "proc_pct_max": 705.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-ctx32k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 20,
+   "prefill_burst_seconds": 13,
+   "steady_decode_seconds": 7,
+   "hit_rate_mean": 0.993,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1965.0,
+    1980.0,
+    1995.0,
+    2010.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 377.3,
+   "power_w_max": 415.0,
+   "memory_controller_busy_pct_mean": 54.5,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 6949.55,
+   "mode": "decode",
+   "prompt_tokens": 31913.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.395,
+    "min": 7.908,
+    "max": 8.881,
+    "n": 2
+   },
+   "engine_tok_s": 119.13,
+   "ttft_ms_timed_mean": 5882.6,
+   "pcie_rx_steady_decode_MB_s": 151.0,
+   "pcie_MB_per_decoded_token_steady": 1.2675,
+   "drafts_offered": 80,
+   "drafts_accepted": 34,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 4,
+    "main_pct_mean": 98.25,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 624.0,
+    "proc_pct_max": 771.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-ctx4k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 6,
+   "prefill_burst_seconds": 0,
+   "steady_decode_seconds": 6,
+   "hit_rate_mean": 0.993,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 323.667,
+   "power_w_max": 377.0,
+   "memory_controller_busy_pct_mean": 52.333,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 97.0,
+   "mode": "decode",
+   "prompt_tokens": 4048.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.635,
+    "min": 8.409,
+    "max": 8.86,
+    "n": 2
+   },
+   "engine_tok_s": 115.81,
+   "ttft_ms_timed_mean": 1000.5,
+   "pcie_rx_steady_decode_MB_s": 97.0,
+   "pcie_MB_per_decoded_token_steady": 0.8376,
+   "drafts_offered": 30,
+   "drafts_accepted": 9,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 6,
+    "main_pct_mean": 90.667,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 485.667,
+    "proc_pct_max": 701.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-ctx64k-dec",
+   "requests_in_record": 3,
+   "busy_seconds": 36,
+   "prefill_burst_seconds": 29,
+   "steady_decode_seconds": 7,
+   "hit_rate_mean": 0.991,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1935.0,
+    1950.0,
+    1965.0,
+    1980.0,
+    1995.0,
+    2010.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 391.111,
+   "power_w_max": 423.0,
+   "memory_controller_busy_pct_mean": 51.139,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 9033.972,
+   "mode": "decode",
+   "prompt_tokens": 63773.0,
+   "output_tokens": 128.0,
+   "decode_ms_per_token_timed": {
+    "mean": 9.128,
+    "min": 8.994,
+    "max": 9.262,
+    "n": 2
+   },
+   "engine_tok_s": 109.56,
+   "ttft_ms_timed_mean": 11926.25,
+   "pcie_rx_steady_decode_MB_s": 31.143,
+   "pcie_MB_per_decoded_token_steady": 0.2843,
+   "drafts_offered": 50,
+   "drafts_accepted": 8,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 6,
+    "main_pct_mean": 88.833,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 505.833,
+    "proc_pct_max": 800.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-joint-1005-5001-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 18,
+   "prefill_burst_seconds": 2,
+   "steady_decode_seconds": 16,
+   "hit_rate_mean": 0.988,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1005.0
+   ],
+   "power_w_mean_over_busy_seconds": 118.889,
+   "power_w_max": 121.0,
+   "memory_controller_busy_pct_mean": 65.5,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 311.222,
+   "mode": "decode",
+   "prompt_tokens": 528.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 16.645,
+    "min": 16.486,
+    "max": 16.743,
+    "n": 3
+   },
+   "engine_tok_s": 60.08,
+   "ttft_ms_timed_mean": 689.667,
+   "pcie_rx_steady_decode_MB_s": 31.75,
+   "pcie_MB_per_decoded_token_steady": 0.5285,
+   "drafts_offered": 65,
+   "drafts_accepted": 19,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 20,
+    "main_pct_mean": 97.1,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 744.65,
+    "proc_pct_max": 793.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-joint-1425-5001-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 14,
+   "prefill_burst_seconds": 0,
+   "steady_decode_seconds": 14,
+   "hit_rate_mean": 0.986,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1425.0
+   ],
+   "power_w_mean_over_busy_seconds": 132.143,
+   "power_w_max": 138.0,
+   "memory_controller_busy_pct_mean": 78.143,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 121.071,
+   "mode": "decode",
+   "prompt_tokens": 528.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 14.283,
+    "min": 14.16,
+    "max": 14.477,
+    "n": 3
+   },
+   "engine_tok_s": 70.01,
+   "ttft_ms_timed_mean": 596.233,
+   "pcie_rx_steady_decode_MB_s": 121.071,
+   "pcie_MB_per_decoded_token_steady": 1.7293,
+   "drafts_offered": 66,
+   "drafts_accepted": 23,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 18,
+    "main_pct_mean": 93.944,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 690.222,
+    "proc_pct_max": 803.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-joint-1905-5001-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 13,
+   "prefill_burst_seconds": 2,
+   "steady_decode_seconds": 11,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1905.0
+   ],
+   "power_w_mean_over_busy_seconds": 202.077,
+   "power_w_max": 209.0,
+   "memory_controller_busy_pct_mean": 85.077,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 1430.769,
+   "mode": "decode",
+   "prompt_tokens": 528.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 13.194,
+    "min": 13.023,
+    "max": 13.327,
+    "n": 3
+   },
+   "engine_tok_s": 75.79,
+   "ttft_ms_timed_mean": 532.967,
+   "pcie_rx_steady_decode_MB_s": 31.909,
+   "pcie_MB_per_decoded_token_steady": 0.421,
+   "drafts_offered": 54,
+   "drafts_accepted": 19,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 16,
+    "main_pct_mean": 96.938,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 739.125,
+    "proc_pct_max": 789.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-pl250-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 9,
+   "prefill_burst_seconds": 2,
+   "steady_decode_seconds": 7,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1395.0,
+    1740.0,
+    1770.0,
+    1785.0,
+    1800.0,
+    1815.0,
+    1830.0,
+    1860.0,
+    2025.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 226.778,
+   "power_w_max": 249.0,
+   "memory_controller_busy_pct_mean": 58.556,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 4614.778,
+   "mode": "decode",
+   "prompt_tokens": 520.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 9.087,
+    "min": 9.076,
+    "max": 9.095,
+    "n": 3
+   },
+   "engine_tok_s": 110.05,
+   "ttft_ms_timed_mean": 438.733,
+   "pcie_rx_steady_decode_MB_s": 76.143,
+   "pcie_MB_per_decoded_token_steady": 0.6919,
+   "drafts_offered": 0,
+   "drafts_accepted": 0,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 11,
+    "main_pct_mean": 97.091,
+    "main_pct_max": 101.0,
+    "proc_pct_mean": 722.909,
+    "proc_pct_max": 796.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-pl250-pre",
+   "requests_in_record": 3,
+   "busy_seconds": 11,
+   "prefill_burst_seconds": 8,
+   "steady_decode_seconds": 3,
+   "hit_rate_mean": 0.991,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    930.0,
+    1020.0,
+    1035.0,
+    1095.0,
+    1125.0,
+    1155.0,
+    1230.0,
+    1485.0,
+    1500.0,
+    1530.0,
+    1650.0,
+    1860.0,
+    1995.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 237.182,
+   "power_w_max": 253.0,
+   "memory_controller_busy_pct_mean": 41.091,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 7654.273,
+   "mode": "prefill",
+   "prompt_tokens": 14487.0,
+   "prefill_tok_s_timed": {
+    "mean": 3824.304,
+    "min": 3818.2,
+    "max": 3830.4,
+    "n": 2
+   },
+   "pcie_MB_per_prefill_token": 2.0015,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 3,
+    "main_pct_mean": 95.0,
+    "main_pct_max": 98.0,
+    "proc_pct_mean": 222.667,
+    "proc_pct_max": 231.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-pl300-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 11,
+   "prefill_burst_seconds": 1,
+   "steady_decode_seconds": 10,
+   "hit_rate_mean": 0.99,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1875.0,
+    1935.0,
+    1950.0,
+    1965.0,
+    1980.0,
+    2010.0,
+    2025.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 281.455,
+   "power_w_max": 300.0,
+   "memory_controller_busy_pct_mean": 59.727,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 1604.091,
+   "mode": "decode",
+   "prompt_tokens": 520.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.704,
+    "min": 8.65,
+    "max": 8.739,
+    "n": 3
+   },
+   "engine_tok_s": 114.9,
+   "ttft_ms_timed_mean": 418.767,
+   "pcie_rx_steady_decode_MB_s": 64.2,
+   "pcie_MB_per_decoded_token_steady": 0.5587,
+   "drafts_offered": 10,
+   "drafts_accepted": 6,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 11,
+    "main_pct_mean": 96.273,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 668.364,
+    "proc_pct_max": 797.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-pl300-pre",
+   "requests_in_record": 3,
+   "busy_seconds": 8,
+   "prefill_burst_seconds": 6,
+   "steady_decode_seconds": 2,
+   "hit_rate_mean": 0.992,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1635.0,
+    1680.0,
+    1725.0,
+    1755.0,
+    1815.0,
+    1860.0,
+    2010.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 278.75,
+   "power_w_max": 301.0,
+   "memory_controller_busy_pct_mean": 46.125,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 9773.75,
+   "mode": "prefill",
+   "prompt_tokens": 14487.0,
+   "prefill_tok_s_timed": {
+    "mean": 4753.893,
+    "min": 4749.4,
+    "max": 4758.4,
+    "n": 2
+   },
+   "pcie_MB_per_prefill_token": 2.0559,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 2,
+    "main_pct_mean": 96.0,
+    "main_pct_max": 97.0,
+    "proc_pct_mean": 229.0,
+    "proc_pct_max": 229.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-pl400-dec",
+   "requests_in_record": 4,
+   "busy_seconds": 9,
+   "prefill_burst_seconds": 2,
+   "steady_decode_seconds": 7,
+   "hit_rate_mean": 0.989,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    2040.0,
+    2055.0
+   ],
+   "power_w_mean_over_busy_seconds": 303.667,
+   "power_w_max": 350.0,
+   "memory_controller_busy_pct_mean": 65.111,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 2926.778,
+   "mode": "decode",
+   "prompt_tokens": 520.0,
+   "output_tokens": 256.0,
+   "decode_ms_per_token_timed": {
+    "mean": 8.599,
+    "min": 8.575,
+    "max": 8.623,
+    "n": 3
+   },
+   "engine_tok_s": 116.29,
+   "ttft_ms_timed_mean": 414.767,
+   "pcie_rx_steady_decode_MB_s": 35.571,
+   "pcie_MB_per_decoded_token_steady": 0.3059,
+   "drafts_offered": 10,
+   "drafts_accepted": 3,
+   "host_thread_cpu_while_engine_active": {
+    "active_seconds": 11,
+    "main_pct_mean": 95.091,
+    "main_pct_max": 100.0,
+    "proc_pct_mean": 667.727,
+    "proc_pct_max": 803.0
+   }
+  },
+  {
+   "cell": "clk5/clk5-B-pl400-pre",
+   "requests_in_record": 3,
+   "busy_seconds": 8,
+   "prefill_burst_seconds": 5,
+   "steady_decode_seconds": 3,
+   "hit_rate_mean": 0.993,
+   "pcie_share_mean": 0.0,
+   "sm_clock_mhz_observed_while_active": [
+    1860.0,
+    1950.0,
+    1965.0,
+    1980.0,
+    1995.0,
+    2040.0
+   ],
+   "power_w_mean_over_busy_seconds": 367.75,
+   "power_w_max": 394.0,
+   "memory_controller_busy_pct_mean": 47.875,
+   "pcie_rx_mean_over_busy_seconds_MB_s": 8849.25,
+   "mode": "prefill",
+   "prompt_tokens": 14487.0,
+   "prefill_tok_s_timed": {
+    "mean": 5123.645,
+    "min": 5109.7,
+    "max": 5137.6,
+    "n": 2
+   },
+   "pcie_MB_per_prefill_token": 1.7271,
+   "host_thread_cpu_while_engine_active": null
   }
  ],
  "not_done": [
@@ -2626,6 +4032,9 @@
   "The memory-clock axis was measured on both cards at 5001 and 810 MHz with the SM clock free; the SM axis was measured separately at 1005, 1425 and 1905 MHz with the memory clock free, and the two-axis fit combines the two sets.",
   "The power limit was tested at one point (350 W of 450 W) on card B only.",
   "The partition halves each lane's pool workers (7 cores instead of 15); the cost of that at a low expert hit rate, where the CPU pool does real work, was not measured.",
+  "The additive two-axis model fails at joint clock points by 8 to 11 percent; the estimator reports those held-out residuals instead of predicting joint points.",
+  "The context sweep measured decode only to 64k tokens on card B and 32k on card A, and with 128 output tokens per request.",
+  "The ZeroTier overlay between the M4 and b550 was down for this pass; the cause on the network side was not diagnosed.",
   "No lane was restarted and no engine code was changed; the clean two-lane placement (each lane's host thread on a core that carries no pool worker from either lane) is not reachable with the current flags, because the worker pool takes no CPU list and places one worker on every physical core.",
   "Achieved VRAM bandwidth during inference was not measured: the memory-controller busy share is the percent of time a controller was active, not bytes per second, and no hardware counter was collected.",
   "No kernel or phase timing: the engine has no NVTX ranges and its CUDA events are created without timing.",
