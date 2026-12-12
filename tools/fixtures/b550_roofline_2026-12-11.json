@@ -1589,25 +1589,25 @@
    "name": "partition-B-C8-alone",
    "concurrency": 8,
    "output_tok_s": 97.88,
-   "notes": "lane B alone under the CPU partition: 8 concurrent, 12 timed, TTFT p50 8279 ms and p95 23891 ms, per-request decode p50 8.6 ms, no refusals"
+   "notes": "lane B alone under the CPU partition: 8 concurrent, 12 timed, TTFT p50 8294 ms and p95 25081 ms, inter-token p50 8.6 ms and p95 9.3 ms, no refusals"
   },
   {
    "name": "partition-both-C4",
    "concurrency": 8,
    "output_tok_s": 174.5,
-   "notes": "both lanes, 4 concurrent each: lane A 76.64 tok/s (TTFT p50 7757 ms, decode p50 8.8 ms), lane B 97.86 tok/s (TTFT p50 5691 ms, decode p50 8.5 ms), no refusals"
+   "notes": "both lanes, 4 concurrent each: lane A 76.64 tok/s (TTFT p50 7773 ms and p95 15317 ms, inter-token p50 8.9 ms and p95 12.5 ms), lane B 97.86 tok/s (TTFT p50 6978 ms and p95 8303 ms, inter-token p50 8.6 ms and p95 9.3 ms), no refusals"
   },
   {
    "name": "partition-both-C8",
    "concurrency": 16,
    "output_tok_s": 173.47,
-   "notes": "both lanes, 8 concurrent each: lane A 77.08 tok/s (TTFT p50 10970 ms, p95 30930 ms), lane B 96.39 tok/s (TTFT p50 8305 ms, p95 25206 ms), decode p50 8.8 and 8.5 ms, p95 8.9 and 8.6 ms, no refusals"
+   "notes": "both lanes, 8 concurrent each: lane A 77.08 tok/s (TTFT p50 14345 ms and p95 32436 ms, inter-token p50 8.9 ms and p95 12.3 ms), lane B 96.39 tok/s (TTFT p50 8326 ms and p95 25891 ms, inter-token p50 8.6 ms and p95 9.3 ms), no refusals"
   },
   {
    "name": "partition-both-C24",
    "concurrency": 48,
    "output_tok_s": 174.21,
-   "notes": "both lanes, 24 offered each with queue depth 8: 8 admitted and 16 refused per lane, refusals within 5.5 to 5.8 ms at the median, lane A 76.85 and lane B 97.36 tok/s, TTFT p50 11038 and 8370 ms, decode p50 8.8 and 8.5 ms"
+   "notes": "both lanes, 24 offered each with queue depth 8: 8 admitted and 16 refused per lane, refusal medians 5.8 ms on A and 5.6 ms on B, lane A 76.85 and lane B 97.36 tok/s, TTFT p50 12715 and 9671 ms, inter-token p50 8.9 and 8.6 ms"
   }
  ]
 }

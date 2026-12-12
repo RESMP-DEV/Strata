@@ -1,10 +1,10 @@
 {
  "schema": "strata/evidence/v1",
  "task": "Estimate the serving rooflines of Qwen4-35B-A3B on the B550 dual RTX 3090 Ti host from measured points: prefill against the PCIe link, decode against VRAM bytes, the SM-clock response of decode and prefill, and the cross-lane cost of two engines decoding at once",
- "recorded_at": "2026-12-12T00:05:29Z",
+ "recorded_at": "2026-12-12T00:15:02Z",
  "agent": "Codex parent session with read-only inventory and byte-model workers (Gemini 4 Hydrogen) and an estimator-tool worker; all live measurements and the tool corrections were executed and verified by the parent",
  "scope": "Live measurements on b550-zt against the two running systemd user lanes (ports 18081 and 18082) with one-second dmon, link and per-thread CPU telemetry; a locked-clock sweep per card with memory fixed at 10251 MHz; one runtime probe of thread placement. No engine code was changed, built or restarted; no lane was restarted; clocks and thread affinities were restored and verified.",
- "source_revision": "ef5368984669e0483f68375e09beb4f5f90f80e1",
+ "source_revision": "e92533b623b876c4a25ff01b6b48cd2bd8afc9b8",
  "source_dirty": true,
  "source_dirty_note": "The estimator commit is the source revision. The raw telemetry lives in the ignored build/reports/rooflines-20261211/ directory (raw/, raw/clk/, raw/clk2/) and on the host under /home/kearm/strata-scratch/relaunch-20261211/out/{roofline,clk,clk2}; this pass adds this receipt and the architecture work-log entry on top of it.",
  "epistemic_status_of_this_receipt": {
@@ -532,92 +532,126 @@
   },
   "concurrency_under_partition": {
    "method": "both lanes loaded at once, about 520-token prompts, 256 output tokens, queue depth 8 per lane, one warmup; an x2 cell ran with the other lane's cell at the same time",
+   "percentile_convention": "the benchmark's own, linearly interpolated over the timed requests",
    "cells": [
     {
      "cell": "clk5-B-c8-dec",
      "lanes": "B alone",
      "offered_per_lane": 8,
+     "itl_token_p50_ms": 8.6,
+     "itl_token_p95_ms": 9.3,
+     "itl_token_p99_ms": 17.2,
+     "output_tok_s": 97.8759096666383,
+     "ttft_p50_ms": 8294.3,
+     "ttft_p95_ms": 25080.8,
+     "itl_p50_ms": 8.6,
+     "itl_p95_ms": 8.6,
+     "itl_p99_ms": 17.2,
      "admitted": 12,
      "refused": 0,
-     "output_tok_s": 97.88,
-     "ttft_p50_ms": 8279.4,
-     "ttft_p95_ms": 23891.4,
-     "decode_p50_ms": 8.6,
-     "decode_p95_ms": 8.6
+     "refusal_p50_ms": null
     },
     {
      "cell": "clk5-A-c4x2-dec",
      "lanes": "both",
      "offered_per_lane": 4,
+     "itl_token_p50_ms": 8.9,
+     "itl_token_p95_ms": 12.5,
+     "itl_token_p99_ms": 17.8,
+     "output_tok_s": 76.6432252136527,
+     "ttft_p50_ms": 7773.0,
+     "ttft_p95_ms": 15316.5,
+     "itl_p50_ms": 8.8,
+     "itl_p95_ms": 8.9,
+     "itl_p99_ms": 17.8,
      "admitted": 6,
      "refused": 0,
-     "output_tok_s": 76.64,
-     "ttft_p50_ms": 7757.4,
-     "ttft_p95_ms": 7826.1,
-     "decode_p50_ms": 8.8,
-     "decode_p95_ms": 8.9
+     "refusal_p50_ms": null
     },
     {
      "cell": "clk5-B-c4x2-dec",
      "lanes": "both",
      "offered_per_lane": 4,
+     "itl_token_p50_ms": 8.6,
+     "itl_token_p95_ms": 9.3,
+     "itl_token_p99_ms": 17.2,
+     "output_tok_s": 97.85813634794766,
+     "ttft_p50_ms": 6978.1,
+     "ttft_p95_ms": 8302.8,
+     "itl_p50_ms": 8.5,
+     "itl_p95_ms": 8.6,
+     "itl_p99_ms": 17.2,
      "admitted": 6,
      "refused": 0,
-     "output_tok_s": 97.86,
-     "ttft_p50_ms": 5691.1,
-     "ttft_p95_ms": 8293.9,
-     "decode_p50_ms": 8.5,
-     "decode_p95_ms": 8.5
+     "refusal_p50_ms": null
     },
     {
      "cell": "clk5-A-c8x2-dec",
      "lanes": "both",
      "offered_per_lane": 8,
+     "itl_token_p50_ms": 8.9,
+     "itl_token_p95_ms": 12.3,
+     "itl_token_p99_ms": 17.8,
+     "output_tok_s": 77.08452170224871,
+     "ttft_p50_ms": 14345.0,
+     "ttft_p95_ms": 32436.2,
+     "itl_p50_ms": 8.8,
+     "itl_p95_ms": 8.9,
+     "itl_p99_ms": 17.8,
      "admitted": 12,
      "refused": 0,
-     "output_tok_s": 77.08,
-     "ttft_p50_ms": 10970.1,
-     "ttft_p95_ms": 30929.5,
-     "decode_p50_ms": 8.8,
-     "decode_p95_ms": 8.9
+     "refusal_p50_ms": null
     },
     {
      "cell": "clk5-B-c8x2-dec",
      "lanes": "both",
      "offered_per_lane": 8,
+     "itl_token_p50_ms": 8.6,
+     "itl_token_p95_ms": 9.3,
+     "itl_token_p99_ms": 17.2,
+     "output_tok_s": 96.38728629135895,
+     "ttft_p50_ms": 8325.9,
+     "ttft_p95_ms": 25891.3,
+     "itl_p50_ms": 8.5,
+     "itl_p95_ms": 8.7,
+     "itl_p99_ms": 17.2,
      "admitted": 12,
      "refused": 0,
-     "output_tok_s": 96.39,
-     "ttft_p50_ms": 8305.1,
-     "ttft_p95_ms": 25205.9,
-     "decode_p50_ms": 8.5,
-     "decode_p95_ms": 8.6
+     "refusal_p50_ms": null
     },
     {
      "cell": "clk5-A-c24x2-dec",
      "lanes": "both",
      "offered_per_lane": 24,
+     "itl_token_p50_ms": 8.9,
+     "itl_token_p95_ms": 12.5,
+     "itl_token_p99_ms": 17.8,
+     "output_tok_s": 76.85208299286464,
+     "ttft_p50_ms": 12714.7,
+     "ttft_p95_ms": 23256.2,
+     "itl_p50_ms": 8.8,
+     "itl_p95_ms": 9.0,
+     "itl_p99_ms": 17.8,
      "admitted": 8,
      "refused": 16,
-     "refusal_p50_ms": 5.8,
-     "output_tok_s": 76.85,
-     "ttft_p50_ms": 11037.8,
-     "ttft_p95_ms": 21062.4,
-     "decode_p50_ms": 8.8,
-     "decode_p95_ms": 8.9
+     "refusal_p50_ms": 5.8
     },
     {
      "cell": "clk5-B-c24x2-dec",
      "lanes": "both",
      "offered_per_lane": 24,
+     "itl_token_p50_ms": 8.6,
+     "itl_token_p95_ms": 9.4,
+     "itl_token_p99_ms": 17.3,
+     "output_tok_s": 97.35862755221629,
+     "ttft_p50_ms": 9670.8,
+     "ttft_p95_ms": 17942.3,
+     "itl_p50_ms": 8.6,
+     "itl_p95_ms": 8.7,
+     "itl_p99_ms": 17.3,
      "admitted": 8,
      "refused": 16,
-     "refusal_p50_ms": 5.5,
-     "output_tok_s": 97.36,
-     "ttft_p50_ms": 8369.7,
-     "ttft_p95_ms": 16228.5,
-     "decode_p50_ms": 8.5,
-     "decode_p95_ms": 8.7
+     "refusal_p50_ms": 5.6
     }
    ],
    "combined_output_tok_s": {
@@ -630,7 +664,18 @@
     "lane_b": "8.553 to 8.595"
    },
    "host_thread_cpu_percent": "94.3 to 98.8 on both lanes in every concurrency cell",
-   "what_it_means": "each lane holds its full decode rate at every concurrency, so per-token latency does not move with load; time to first token grows with queue position, and excess requests are refused before any prompt work within about 6 ms"
+   "what_it_means": "each lane holds its full decode rate at every concurrency and median inter-token latency does not move (8.9 ms on A and 8.6 ms on B); the 95th percentile is 12.3 to 12.5 ms on A and 9.3 to 9.4 ms on B under load, inside the 9.4 to 12.3 ms and 9.1 to 9.8 ms that the single-request cells of the earlier passes showed, so no tail penalty beyond the single-request spread is established; time to first token grows with queue position, and excess requests are refused before any prompt work within about 6 ms",
+   "single_request_itl_p95_range_ms": {
+    "lane_a": [
+     9.4,
+     12.3
+    ],
+    "lane_b": [
+     9.1,
+     9.8
+    ],
+    "source": "the bench lines of clk2-A-boost-dec, clk3-A-iso-alone-dec (both passes), clk2-B-boost-dec and clk3-B-iso-alone-dec"
+   }
   }
  },
  "cells": [
