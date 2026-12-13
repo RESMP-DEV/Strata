@@ -7,8 +7,11 @@ packed int32 words plus one e8m0 scale byte per 32-element group, and fused
 expert parameters are costed per expert.  The model is instantiated on the
 ``meta`` device, so no checkpoint weight is read into RAM.
 
-The output JSON is the ``cost_artifact`` + ``tensor_costs`` input that
-``tools/quant_candidate_plan.py`` requires for a W4A16-only plan.
+The output JSON carries a top-level ``rows`` array of per-module deployment
+costs.  A planner input is assembled from it by giving
+``tools/quant_candidate_plan.py`` a ``cost_artifact`` descriptor (``path``,
+``sha256``, ``bytes``) plus a ``tensor_costs`` map built from those rows; this
+script emits neither wrapper by itself.
 """
 
 from __future__ import annotations
@@ -73,7 +76,11 @@ def build_cost(model_dir: Path) -> dict[str, Any]:
                     "bytes": packed + scales,
                 }
             )
-        elif name.endswith(".experts") and hasattr(module, "gate_up_proj"):
+        elif name.endswith(".experts"):
+            if not hasattr(module, "gate_up_proj") or not hasattr(module, "down_proj"):
+                raise CostError(
+                    f"{name}: expected fused gate_up_proj and down_proj expert parameters"
+                )
             expert_modules += 1
             gate_up = module.gate_up_proj
             down = module.down_proj

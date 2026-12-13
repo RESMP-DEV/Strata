@@ -81,6 +81,8 @@ def verify(
     *,
     max_experts: int | None = None,
 ) -> dict[str, Any]:
+    if max_experts is not None and max_experts <= 0:
+        raise VerificationError("--max-experts must be positive when given")
     config = json.loads((linearized / "config.json").read_text(encoding="utf-8"))
     scheme = build_scheme(config)
     linear_map = read_index(linearized)
@@ -116,6 +118,12 @@ def verify(
         fused_gate_up_scale = load_tensor(fused, fused_map, f"{gate_up}.weight_scale")
         fused_down_packed = load_tensor(fused, fused_map, f"{down}.weight_packed")
         fused_down_scale = load_tensor(fused, fused_map, f"{down}.weight_scale")
+        fused_experts = int(fused_gate_up_packed.shape[0])
+        if fused_experts != len(stacks[prefix]):
+            raise VerificationError(
+                f"{fused}: {gate_up} carries {fused_experts} expert slices but the "
+                f"linearized artifact has {len(stacks[prefix])}; refusing to compare a subset"
+            )
         for index in indices:
             gate = decompress(
                 {
@@ -183,6 +191,8 @@ def verify(
                 raise VerificationError(f"{prefix}: expert {index} down_proj mismatch after fusion")
             compared += 2
         checked += len(indices)
+    if not stacks:
+        raise VerificationError("no expert stacks were discovered in the linearized artifact")
     return {
         "format": VERIFY_FORMAT,
         "linearized": str(linearized),
@@ -224,20 +234,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    # A failed run must not leave an earlier passing receipt on disk: remove it
+    # before verification starts, and write the failure payload in its place.
     try:
+        if args.receipt:
+            args.receipt.parent.mkdir(parents=True, exist_ok=True)
+            args.receipt.unlink(missing_ok=True)
         payload = verify(args.linearized, args.fused, max_experts=args.max_experts)
     except Exception as error:  # noqa: BLE001 - the verifier reports every failure
-        print(
-            json.dumps(
-                {
-                    "format": VERIFY_FORMAT,
-                    "passed": False,
-                    "error": f"{type(error).__name__}: {error}",
-                },
-                indent=2,
-                sort_keys=True,
+        failure = {
+            "format": VERIFY_FORMAT,
+            "passed": False,
+            "error": f"{type(error).__name__}: {error}",
+        }
+        if args.receipt:
+            args.receipt.write_text(
+                json.dumps(failure, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
-        )
+        print(json.dumps(failure, indent=2, sort_keys=True))
         return 2
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     if args.receipt:

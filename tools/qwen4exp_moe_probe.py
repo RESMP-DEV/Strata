@@ -2,8 +2,9 @@
 """Probe the llmcompressor MoE path on a tiny random Qwen4Exp model.
 
 This runs on the compute host inside the pinned quantization environment.  It
-uses no checkpoint, no corpus, and no GPU: every weight is randomly
-initialized, so the probe proves machinery, never quality.  Stages:
+uses no checkpoint and no corpus: every weight is randomly initialized, so the
+probe proves machinery, never quality.  Forwards run on ``--device`` (CPU by
+default), and the receipt names that device.  Stages:
 
 1. protocol  - are ``Qwen4ExpTextExperts`` instances recognized as fused experts?
 2. linearize- does llmcompressor's MoE linearization split them per expert?
@@ -102,6 +103,32 @@ def expert_modules(model: Any) -> list[tuple[str, Any]]:
 def expected_expert_linear_count(num_layers: int, num_experts: int) -> int:
     """Three quantized linears per routed expert per layer."""
     return num_layers * num_experts * 3
+
+
+def non_claims(device_type: str) -> list[str]:
+    """State what the probe did not use, naming where its forwards ran."""
+    if device_type == "cpu":
+        compute = "No Flash-Next checkpoint, calibration corpus, GPU, or benchmark was used."
+    else:
+        compute = (
+            "Model forwards ran on the selected "
+            f"{device_type} device; no Flash-Next checkpoint, calibration corpus, "
+            "or benchmark was used."
+        )
+    return [
+        "Every weight is randomly initialized; the probe proves machinery, not quality.",
+        compute,
+        "A passing probe does not prove that a full 288-expert checkpoint fits in RAM.",
+    ]
+
+
+def unique_parameter_bytes(modules: list[Any]) -> int:
+    """Sum bytes of each parameter once, even when a parent and child both match."""
+    parameters: dict[int, Any] = {}
+    for module in modules:
+        for parameter in module.parameters(recurse=False):
+            parameters[id(parameter)] = parameter
+    return sum(parameter.numel() * parameter.element_size() for parameter in parameters.values())
 
 
 def _environment() -> dict[str, str]:
@@ -216,13 +243,10 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         stages["quantize"] = _quantize_stage(config, dtype, args)
     return {
         "format": PROBE_FORMAT,
+        "device": str(device),
         "stages": stages,
         "environment": _environment(),
-        "non_claims": [
-            "Every weight is randomly initialized; the probe proves machinery, not quality.",
-            "No Flash-Next checkpoint, calibration corpus, GPU, or benchmark was used.",
-            "A passing probe does not prove that a full 288-expert checkpoint fits in RAM.",
-        ],
+        "non_claims": non_claims(device.type),
     }
 
 
@@ -244,11 +268,9 @@ def _ple_structure_stage(args: argparse.Namespace, dtype: Any) -> dict[str, Any]
         for name, module in model.named_modules()
         if "ngram_embedding" in name and hasattr(module, "weight")
     ]
-    ple_bytes = sum(
-        parameter.numel() * parameter.element_size()
-        for _, module in ple_modules
-        for parameter in module.parameters(recurse=True)
-    )
+    # ``ple.ple_embedding`` and its ``ngram_embedding`` children both match the
+    # name filter, so each parameter is counted by identity, once.
+    ple_bytes = unique_parameter_bytes([module for _, module in ple_modules])
     return {
         "format": PROBE_FORMAT,
         "stages": {
@@ -320,7 +342,16 @@ def _quantize_stage(config: Any, dtype: Any, args: argparse.Namespace) -> dict[s
         shuffle_calibration_samples=False,
     )
     elapsed = time.perf_counter() - started
-    output = Path(args.output or tempfile.mkdtemp(prefix="qwen4exp-moe-probe-"))
+    # Ownership is decided before anything is created: a directory this run
+    # created (including an automatic temp dir) may be removed afterwards, while
+    # a caller-supplied --output path is never deleted.
+    if args.output:
+        output = Path(args.output)
+        args.owned_output = not output.exists()
+    else:
+        output = Path(tempfile.mkdtemp(prefix="qwen4exp-moe-probe-"))
+        args.owned_output = True
+    args.output = output
     output.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(output, save_compressed=True)
     files = sorted(path.name for path in output.iterdir() if path.is_file())
@@ -400,8 +431,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 2
-    if not args.keep_output and args.output:
-        shutil.rmtree(args.output, ignore_errors=True)
+    finally:
+        # An owned directory is removed whether the probe succeeded or raised.
+        if not args.keep_output and getattr(args, "owned_output", False):
+            shutil.rmtree(args.output, ignore_errors=True)
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     if args.receipt:
         args.receipt.parent.mkdir(parents=True, exist_ok=True)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -40,6 +41,11 @@ DTYPE_SIZES = {
     "U8": 1,
     "BOOL": 1,
 }
+# Only out-feature-major suffixes may be concatenated per expert; a per-tensor
+# suffix (a global scale or zero point) would be duplicated into one slice per
+# expert and silently corrupt the fused tensor.
+FUSABLE_SUFFIXES = {"weight_packed", "weight_scale", "weight_bias"}
+
 EXPERT_PATTERN = re.compile(
     r"^(?P<prefix>.+\.experts)\.(?P<index>\d+)\.(?P<proj>gate_proj|up_proj|down_proj)"
     r"\.(?P<suffix>[A-Za-z0-9_]+)$"
@@ -59,6 +65,23 @@ PASSTHROUGH_FILES = (
 
 class RepackError(ValueError):
     """Raised when the source artifact does not match the fused MoE contract."""
+
+
+def require_distinct_directories(source: Path, output: Path) -> None:
+    """Refuse an output directory that names the source directory itself.
+
+    A shared directory would let the first flushed shard overwrite
+    ``model-00001.safetensors`` before its later tensors were read, damaging the
+    source.  Symlinks are resolved; an existing directory pair is also compared
+    by file identity.
+    """
+    try:
+        same_directory = source.resolve() == output.resolve() or os.path.samefile(source, output)
+    except OSError:
+        # At least one directory does not exist yet, so only the names apply.
+        same_directory = source.resolve() == output.resolve()
+    if same_directory:
+        raise RepackError(f"--source {source} and --output {output} name one directory")
 
 
 def sha256_file(path: Path) -> str:
@@ -98,8 +121,16 @@ def element_size(dtype: str) -> int:
     return size
 
 
-def tensor_bytes(directory: Path, shard: str, name: str) -> tuple[bytes, dict[str, Any]]:
-    header, data_start = read_safetensors_header(directory / shard)
+def tensor_bytes(
+    directory: Path,
+    shard: str,
+    name: str,
+    header_cache: dict[str, tuple[dict[str, Any], int]] | None = None,
+) -> tuple[bytes, dict[str, Any]]:
+    cache = {} if header_cache is None else header_cache
+    if shard not in cache:
+        cache[shard] = read_safetensors_header(directory / shard)
+    header, data_start = cache[shard]
     entry = header.get(name)
     if entry is None:
         raise RepackError(f"{shard}: tensor {name} is not present")
@@ -150,9 +181,17 @@ def plan_stack(prefix: str, stack: dict[str, dict[str, str]]) -> list[dict[str, 
     unknown = projections - {"gate_proj", "up_proj", "down_proj"}
     if unknown:
         raise RepackError(f"{prefix}: unexpected projections {sorted(unknown)}")
-    if "gate_proj" in projections and "up_proj" not in projections:
-        raise RepackError(f"{prefix}: gate_proj is present without up_proj")
+    if ("gate_proj" in projections) != ("up_proj" in projections):
+        raise RepackError(
+            f"{prefix}: gate_proj and up_proj must appear together, got {sorted(projections)}"
+        )
     suffixes = sorted({suffix for entry in stack.values() for suffix in entry})
+    unsupported = sorted(set(suffixes) - FUSABLE_SUFFIXES)
+    if unsupported:
+        raise RepackError(
+            f"{prefix}: suffixes {unsupported} are not out-feature-major, so they cannot "
+            f"be fused per expert; only {sorted(FUSABLE_SUFFIXES)} are supported"
+        )
     plan: list[dict[str, Any]] = []
     for suffix in suffixes:
         if "gate_proj" in projections and "up_proj" in projections:
@@ -199,6 +238,7 @@ def fuse_stack_tensor(
     directory: Path,
     weight_map: dict[str, str],
     entry: dict[str, Any],
+    header_cache: dict[str, tuple[dict[str, Any], int]] | None = None,
 ) -> tuple[bytes, str, list[int]]:
     """Concatenate gate/up and stack experts into one fused byte block."""
     kind = entry["kind"]
@@ -207,7 +247,7 @@ def fuse_stack_tensor(
     dtypes: set[str] = set()
     for name in entry["sources"]:
         shard = weight_map[name]
-        payload, info = tensor_bytes(directory, shard, name)
+        payload, info = tensor_bytes(directory, shard, name, header_cache)
         blocks.append(payload)
         shapes.append(list(info["shape"]))
         dtypes.add(info["dtype"])
@@ -281,8 +321,11 @@ class ShardWriter:
         self.shards: list[str] = []
         self.weight_map: dict[str, str] = {}
         self.total_size = 0
+        self.oversized: list[str] = []
 
     def add(self, name: str, payload: bytes, dtype: str, shape: list[int]) -> None:
+        if len(payload) > self.max_shard_bytes:
+            self.oversized.append(name)
         if self.buffer and self.buffer_bytes + len(payload) > self.max_shard_bytes:
             self.flush()
         self.buffer.append((name, payload, dtype, shape))
@@ -302,7 +345,9 @@ class ShardWriter:
 
 
 def repack(source: Path, output: Path, *, max_shard_bytes: int) -> dict[str, Any]:
+    require_distinct_directories(source, output)
     weight_map = read_safetensors_index(source)
+    header_cache: dict[str, tuple[dict[str, Any], int]] = {}
     groups, plain = group_experts(weight_map)
     if not groups:
         raise RepackError(f"{source}: no per-expert compressed tensors found")
@@ -327,7 +372,7 @@ def repack(source: Path, output: Path, *, max_shard_bytes: int) -> dict[str, Any
             continue
         emitted_stacks.add(prefix)
         for entry in plan_stack(prefix, groups[prefix]):
-            payload, dtype, shape = fuse_stack_tensor(source, weight_map, entry)
+            payload, dtype, shape = fuse_stack_tensor(source, weight_map, entry, header_cache)
             writer.add(entry["target"], payload, dtype, shape)
             fused_rows.append(
                 {
@@ -344,6 +389,7 @@ def repack(source: Path, output: Path, *, max_shard_bytes: int) -> dict[str, Any
     index = {
         "metadata": {"total_size": writer.total_size},
         "weight_map": writer.weight_map,
+        "oversized_tensors": writer.oversized,
     }
     (output / "model.safetensors.index.json").write_text(
         json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8"
