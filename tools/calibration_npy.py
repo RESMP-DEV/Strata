@@ -42,6 +42,10 @@ def require_distinct_paths(path: Path, other: Path, *, role: str) -> None:
     except OSError:
         # At least one path does not exist yet, so only the resolved names apply.
         same_file = path.resolve() == other.resolve()
+    except RuntimeError as error:
+        # A self-referencing symlink cannot be resolved; report it as a refused
+        # path instead of a traceback.
+        raise CalibrationError(f"--{role} path cannot be resolved: {error}") from error
     if same_file:
         raise CalibrationError(f"--{role} {path} and {other} name one file; use distinct paths")
 
@@ -245,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
             require_distinct_paths(args.receipt, args.output, role="receipt")
             if args.source_receipt is not None:
                 require_distinct_paths(args.receipt, args.source_receipt, role="receipt")
+        if args.source_receipt is not None:
+            require_distinct_paths(args.source_receipt, args.raw, role="source-receipt")
+            require_distinct_paths(args.source_receipt, args.output, role="source-receipt")
         receipt = build_matrix(
             args.raw,
             args.output,

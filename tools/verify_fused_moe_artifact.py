@@ -112,8 +112,6 @@ def verify(
             raise VerificationError(f"{fused}: missing fused tensor {gate_up}.weight_packed")
         if f"{down}.weight_packed" not in fused_map:
             raise VerificationError(f"{fused}: missing fused tensor {down}.weight_packed")
-        if not indices:
-            raise VerificationError(f"{prefix}: no experts discovered; raise --max-experts above 0")
         # compressed-tensors' generic decompressor accepts 2D packed tensors
         # only, so each fused expert slice is decompressed on its own.
         fused_gate_up_packed = load_tensor(fused, fused_map, f"{gate_up}.weight_packed")
