@@ -236,10 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # A failed run must not leave an earlier passing receipt on disk: remove it
     # before verification starts, and write the failure payload in its place.
-    if args.receipt:
-        args.receipt.parent.mkdir(parents=True, exist_ok=True)
-        args.receipt.unlink(missing_ok=True)
     try:
+        if args.receipt:
+            args.receipt.parent.mkdir(parents=True, exist_ok=True)
+            args.receipt.unlink(missing_ok=True)
         payload = verify(args.linearized, args.fused, max_experts=args.max_experts)
     except Exception as error:  # noqa: BLE001 - the verifier reports every failure
         failure = {

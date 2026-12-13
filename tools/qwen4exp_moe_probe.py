@@ -431,8 +431,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 2
-    if not args.keep_output and getattr(args, "owned_output", False):
-        shutil.rmtree(args.output, ignore_errors=True)
+    finally:
+        # An owned directory is removed whether the probe succeeded or raised.
+        if not args.keep_output and getattr(args, "owned_output", False):
+            shutil.rmtree(args.output, ignore_errors=True)
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     if args.receipt:
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
