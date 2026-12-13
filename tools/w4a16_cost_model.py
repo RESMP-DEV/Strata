@@ -76,7 +76,11 @@ def build_cost(model_dir: Path) -> dict[str, Any]:
                     "bytes": packed + scales,
                 }
             )
-        elif name.endswith(".experts") and hasattr(module, "gate_up_proj"):
+        elif name.endswith(".experts"):
+            if not hasattr(module, "gate_up_proj") or not hasattr(module, "down_proj"):
+                raise CostError(
+                    f"{name}: expected fused gate_up_proj and down_proj expert parameters"
+                )
             expert_modules += 1
             gate_up = module.gate_up_proj
             down = module.down_proj

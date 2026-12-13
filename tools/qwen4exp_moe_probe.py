@@ -342,10 +342,15 @@ def _quantize_stage(config: Any, dtype: Any, args: argparse.Namespace) -> dict[s
         shuffle_calibration_samples=False,
     )
     elapsed = time.perf_counter() - started
-    output = Path(args.output or tempfile.mkdtemp(prefix="qwen4exp-moe-probe-"))
-    # Only a directory that did not exist before this run may be removed after
-    # it; an existing ``--output`` directory belongs to the caller.
-    args.owned_output = not output.exists()
+    # Ownership is decided before anything is created: a directory this run
+    # created (including an automatic temp dir) may be removed afterwards, while
+    # a caller-supplied --output path is never deleted.
+    if args.output:
+        output = Path(args.output)
+        args.owned_output = not output.exists()
+    else:
+        output = Path(tempfile.mkdtemp(prefix="qwen4exp-moe-probe-"))
+        args.owned_output = True
     args.output = output
     output.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(output, save_compressed=True)

@@ -72,7 +72,7 @@
       "quantize_elapsed_seconds": 4.217,
       "quantize_output_tensors": 192,
       "remote_receipt": "/home/kearm/strata-scratch/own-coder-run/w4a16/probe/probe-ple-gpu.json",
-      "repack_max_abs_abs_logit_delta_vs_fused": 0.0
+      "repack_max_abs_logit_delta_vs_fused": 0.0
     },
     "tool": "tools/qwen4exp_moe_probe.py"
   },

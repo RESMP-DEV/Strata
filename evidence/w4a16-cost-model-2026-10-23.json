@@ -1,6 +1,4 @@
 {
-  "artifact_path": "evidence/w4a16-cost-model-2026-10-23.json",
-  "artifact_sha256": "62def5dc9811b1d0112d048525e2ee9c180461f28b45dcd22449f6fa1ecf5db8",
   "deployment_weight_bytes": 38015481600,
   "environment": {
     "platform": "Linux-7.0.0-38-generic-x86_64-with-glibc2.43",

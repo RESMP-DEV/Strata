@@ -125,6 +125,33 @@ def read_npy_matrix(path: Path) -> tuple[tuple[int, int], list[int]]:
         return (dimensions[0], dimensions[1]), list(values)
 
 
+def validate_source_receipt(
+    path: Path | None,
+    *,
+    raw_sha256: str,
+    sequences: int,
+    sequence_length: int,
+) -> dict[str, Any] | None:
+    """Return a validated source receipt, or None when none was supplied."""
+    if path is None:
+        return None
+    source = json.loads(path.read_text(encoding="utf-8"))
+    if source.get("format") != RAW_FORMAT:
+        observed_format = source.get("format")
+        raise CalibrationError(
+            f"{path}: expected source format {RAW_FORMAT}, got {observed_format!r}"
+        )
+    declared = source.get("raw_output_sha256")
+    if declared != raw_sha256:
+        raise CalibrationError(f"{path}: raw stream SHA-256 {declared} != observed {raw_sha256}")
+    if (
+        int(source.get("sequences", -1)) != sequences
+        or int(source.get("sequence_length", -1)) != sequence_length
+    ):
+        raise CalibrationError(f"{path}: sequence geometry mismatch")
+    return source
+
+
 def build_matrix(
     raw_path: Path,
     output_path: Path,
@@ -138,6 +165,8 @@ def build_matrix(
     if sequences <= 0 or sequence_length <= 0:
         raise CalibrationError("sequences and sequence_length must be positive")
     require_distinct_paths(output_path, raw_path, role="output")
+    if source_receipt is not None:
+        require_distinct_paths(output_path, source_receipt, role="output")
     tokens = read_raw_tokens(raw_path)
     expected = sequences * sequence_length
     if len(tokens) != expected:
@@ -145,6 +174,14 @@ def build_matrix(
             f"{raw_path}: expected {expected} tokens for {sequences}x{sequence_length}, "
             f"got {len(tokens)}"
         )
+    # The receipt is checked before the matrix is written, so a refused run
+    # leaves an existing output matrix untouched.
+    source = validate_source_receipt(
+        source_receipt,
+        raw_sha256=sha256_file(raw_path),
+        sequences=sequences,
+        sequence_length=sequence_length,
+    )
     write_npy_int32(output_path, tokens, (sequences, sequence_length))
     shape, roundtrip = read_npy_matrix(output_path)
     if shape != (sequences, sequence_length):
@@ -178,24 +215,7 @@ def build_matrix(
             "No model forward, quantization, calibration, or measurement ran.",
         ],
     }
-    if source_receipt is not None:
-        source = json.loads(source_receipt.read_text(encoding="utf-8"))
-        if source.get("format") != RAW_FORMAT:
-            observed_format = source.get("format")
-            raise CalibrationError(
-                f"{source_receipt}: expected source format {RAW_FORMAT}, got {observed_format!r}"
-            )
-        declared = source.get("raw_output_sha256")
-        observed = receipt["source"]["sha256"]
-        if declared != observed:
-            raise CalibrationError(
-                f"{source_receipt}: raw stream SHA-256 {declared} != observed {observed}"
-            )
-        if (
-            int(source.get("sequences", -1)) != sequences
-            or int(source.get("sequence_length", -1)) != sequence_length
-        ):
-            raise CalibrationError(f"{source_receipt}: sequence geometry mismatch")
+    if source is not None:
         receipt["source"]["receipt"] = str(source_receipt)
         receipt["source"]["receipt_sha256"] = sha256_file(source_receipt)
         receipt["source"]["dataset_name"] = source.get("dataset_name")
