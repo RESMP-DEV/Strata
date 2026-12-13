@@ -212,6 +212,7 @@ def quality() -> int:
                         "tools.test_qwen4exp_qdq_method_compare",
                         "tools.test_iq3_qdq",
                         "tools.test_qwen4exp_iq_arm_measure",
+                        "tools.test_disaggregated_handoff_bench",
                     ],
                 ),
                 run_logged(
@@ -271,6 +272,8 @@ def quality() -> int:
                         "tools/test_qwen4exp_iq_arm_measure.py",
                         "tools/bench_iq3.py",
                         "tools/bench_iq3_scale.py",
+                        "tools/disaggregated_handoff_bench.py",
+                        "tools/test_disaggregated_handoff_bench.py",
                     ],
                 ),
                 run_logged(
@@ -327,6 +330,8 @@ def quality() -> int:
                         "tools/test_qwen4exp_iq_arm_measure.py",
                         "tools/bench_iq3.py",
                         "tools/bench_iq3_scale.py",
+                        "tools/disaggregated_handoff_bench.py",
+                        "tools/test_disaggregated_handoff_bench.py",
                     ],
                 ),
                 run_logged(
