@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
@@ -59,6 +60,23 @@ PASSTHROUGH_FILES = (
 
 class RepackError(ValueError):
     """Raised when the source artifact does not match the fused MoE contract."""
+
+
+def require_distinct_directories(source: Path, output: Path) -> None:
+    """Refuse an output directory that names the source directory itself.
+
+    A shared directory would let the first flushed shard overwrite
+    ``model-00001.safetensors`` before its later tensors were read, damaging the
+    source.  Symlinks are resolved; an existing directory pair is also compared
+    by file identity.
+    """
+    try:
+        same_directory = source.resolve() == output.resolve() or os.path.samefile(source, output)
+    except OSError:
+        # At least one directory does not exist yet, so only the names apply.
+        same_directory = source.resolve() == output.resolve()
+    if same_directory:
+        raise RepackError(f"--source {source} and --output {output} name one directory")
 
 
 def sha256_file(path: Path) -> str:
@@ -302,6 +320,7 @@ class ShardWriter:
 
 
 def repack(source: Path, output: Path, *, max_shard_bytes: int) -> dict[str, Any]:
+    require_distinct_directories(source, output)
     weight_map = read_safetensors_index(source)
     groups, plain = group_experts(weight_map)
     if not groups:

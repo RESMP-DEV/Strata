@@ -14,6 +14,7 @@ import argparse
 import array
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,22 @@ DTYPE_DESCR = "<i4"
 
 class CalibrationError(ValueError):
     """Raised when a calibration stream or output matrix violates its contract."""
+
+
+def require_distinct_paths(path: Path, other: Path, *, role: str) -> None:
+    """Refuse two argument paths that name one file, through any alias.
+
+    A shared path would let one write truncate or replace the other before its
+    hash is recorded.  Symlinks are caught by resolving both paths; hard links
+    are caught by comparing file identity once both files exist.
+    """
+    try:
+        same_file = path.resolve() == other.resolve() or os.path.samefile(path, other)
+    except OSError:
+        # At least one path does not exist yet, so only the resolved names apply.
+        same_file = path.resolve() == other.resolve()
+    if same_file:
+        raise CalibrationError(f"--{role} {path} and {other} name one file; use distinct paths")
 
 
 def sha256_file(path: Path) -> str:
@@ -120,6 +137,7 @@ def build_matrix(
 ) -> dict[str, Any]:
     if sequences <= 0 or sequence_length <= 0:
         raise CalibrationError("sequences and sequence_length must be positive")
+    require_distinct_paths(output_path, raw_path, role="output")
     tokens = read_raw_tokens(raw_path)
     expected = sequences * sequence_length
     if len(tokens) != expected:
@@ -202,6 +220,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
+        if args.receipt is not None:
+            require_distinct_paths(args.receipt, args.raw, role="receipt")
+            require_distinct_paths(args.receipt, args.output, role="receipt")
+            if args.source_receipt is not None:
+                require_distinct_paths(args.receipt, args.source_receipt, role="receipt")
         receipt = build_matrix(
             args.raw,
             args.output,

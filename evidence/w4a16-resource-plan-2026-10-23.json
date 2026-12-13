@@ -13,7 +13,7 @@
     },
     {
       "id": "fused-loader",
-      "required_change": "an inference-path decision: vLLM fused MoE loader, or a custom CPU gather path for PLE",
+      "required_change": "an inference-path decision that keeps two changes separate: (a) fused-expert loading proof in the serving path, such as the vLLM fused MoE loader, and (b) a CPU-resident PLE decision tracked under ple-bulk, not folded into this entry",
       "statement": "compressed-tensors 0.19.0 cannot decompress 3D fused packed expert tensors, so a transformers-side dequantized load of the fused artifact is not proven."
     }
   ],

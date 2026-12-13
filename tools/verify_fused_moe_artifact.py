@@ -81,6 +81,8 @@ def verify(
     *,
     max_experts: int | None = None,
 ) -> dict[str, Any]:
+    if max_experts is not None and max_experts <= 0:
+        raise VerificationError("--max-experts must be positive when given")
     config = json.loads((linearized / "config.json").read_text(encoding="utf-8"))
     scheme = build_scheme(config)
     linear_map = read_index(linearized)
@@ -110,12 +112,20 @@ def verify(
             raise VerificationError(f"{fused}: missing fused tensor {gate_up}.weight_packed")
         if f"{down}.weight_packed" not in fused_map:
             raise VerificationError(f"{fused}: missing fused tensor {down}.weight_packed")
+        if not indices:
+            raise VerificationError(f"{prefix}: no experts discovered; raise --max-experts above 0")
         # compressed-tensors' generic decompressor accepts 2D packed tensors
         # only, so each fused expert slice is decompressed on its own.
         fused_gate_up_packed = load_tensor(fused, fused_map, f"{gate_up}.weight_packed")
         fused_gate_up_scale = load_tensor(fused, fused_map, f"{gate_up}.weight_scale")
         fused_down_packed = load_tensor(fused, fused_map, f"{down}.weight_packed")
         fused_down_scale = load_tensor(fused, fused_map, f"{down}.weight_scale")
+        fused_experts = int(fused_gate_up_packed.shape[0])
+        if fused_experts != len(stacks[prefix]):
+            raise VerificationError(
+                f"{fused}: {gate_up} carries {fused_experts} expert slices but the "
+                f"linearized artifact has {len(stacks[prefix])}; refusing to compare a subset"
+            )
         for index in indices:
             gate = decompress(
                 {
@@ -183,6 +193,8 @@ def verify(
                 raise VerificationError(f"{prefix}: expert {index} down_proj mismatch after fusion")
             compared += 2
         checked += len(indices)
+    if not stacks:
+        raise VerificationError("no expert stacks were discovered in the linearized artifact")
     return {
         "format": VERIFY_FORMAT,
         "linearized": str(linearized),
