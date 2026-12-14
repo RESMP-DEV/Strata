@@ -7,6 +7,7 @@ Type a message and press Enter.  /image <path> attaches a picture to your next m
 with images), /think <none|low|medium|high> sets how long the model thinks first, /reset starts a new conversation,
 /quit leaves.  Standard library only.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -20,9 +21,16 @@ import urllib.request
 
 
 def stream(url, messages, think, max_tokens):
-    body = {"model": "strata", "messages": messages, "stream": True, "max_tokens": max_tokens,
-            "reasoning_effort": think}
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    body = {
+        "model": "strata",
+        "messages": messages,
+        "stream": True,
+        "max_tokens": max_tokens,
+        "reasoning_effort": think,
+    }
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=3600) as r:
         for raw in r:
             line = raw.decode("utf-8", "replace").strip()
@@ -33,11 +41,17 @@ def stream(url, messages, think, max_tokens):
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--think", default="medium", choices=["none", "low", "medium", "high"],
-                    help="how long the model thinks before answering (none = answer directly)")
+    ap.add_argument(
+        "--think",
+        default="medium",
+        choices=["none", "low", "medium", "high"],
+        help="how long the model thinks before answering (none = answer directly)",
+    )
     ap.add_argument("--no-think", action="store_true", help="same as --think none")
     ap.add_argument("--max-tokens", type=int, default=4096)
     a = ap.parse_args()
@@ -45,8 +59,10 @@ def main() -> int:
     gray, reset = ("\033[90m", "\033[0m") if sys.stdout.isatty() else ("", "")
     messages, pending = [], []
     think = "none" if a.no_think else a.think
-    print(f"Strata chat ({url}).  /image <path> = attach a picture, /think none|low|medium|high (now: {think}), "
-          f"/reset = new conversation, /quit = leave.")
+    print(
+        f"Strata chat ({url}).  /image <path> = attach a picture, /think none|low|medium|high (now: {think}), "
+        f"/reset = new conversation, /quit = leave."
+    )
     while True:
         try:
             user = input("\nyou> ").strip()
@@ -74,7 +90,9 @@ def main() -> int:
                 continue
             mime = mimetypes.guess_type(path)[0] or "image/jpeg"
             data = base64.b64encode(open(path, "rb").read()).decode()
-            pending.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
+            pending.append(
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+            )
             print(f"(picture attached: {os.path.basename(path)} - now type your question)")
             continue
         if not user:

@@ -1,10 +1,25 @@
 {
   "schema_version": 1,
   "tool": "cleanup-desk",
-  "measured_at": "2026-12-14T05:00:01+00:00",
-  "source_revision": "ebc94eb2607a646420ac28a81bb66b1461336f81",
+  "measured_at": "2026-12-14T12:20:37+00:00",
+  "source_revision": "a63894b2749b771fc1a8d3b513ec657d60b52fe5",
   "settings": {
-    "loc_threshold": 680
+    "loc_threshold": 680,
+    "ignore": {
+      "pep": [
+        "bench/results/"
+      ],
+      "pep8": [
+        "bench/results/"
+      ],
+      "hygiene": [
+        "bench/results/"
+      ],
+      "loc": [
+        "bench/results/"
+      ]
+    },
+    "ignore_reason": "bench/results/ holds the scripts of recorded benchmark runs: they are historical evidence, so their lint, format and duplicate findings are records rather than slop to clean"
   },
   "contract": {
     "required": [
@@ -152,64 +167,37 @@
     "tools/test_prefiller_plan.py": 963
   },
   "ceilings": {
-    "hygiene.duplicate-block": 200,
+    "hygiene.duplicate-block": 77,
     "hygiene.marker": 11,
     "hygiene.orphan-script": 1,
     "hygiene.stale-reference": 5,
-    "hygiene.unused-symbol": 6,
-    "pep.B007": 9,
-    "pep.B008": 1,
-    "pep.B023": 20,
-    "pep.B904": 2,
-    "pep.B905": 27,
-    "pep.E401": 35,
-    "pep.E402": 9,
-    "pep.E501": 275,
-    "pep.E701": 23,
-    "pep.E702": 28,
-    "pep.E713": 2,
-    "pep.E731": 12,
-    "pep.E741": 20,
-    "pep.F401": 24,
-    "pep.F541": 2,
-    "pep.F811": 1,
-    "pep.F841": 7,
-    "pep.I001": 139,
-    "pep.SIM101": 1,
-    "pep.SIM102": 3,
-    "pep.SIM105": 20,
-    "pep.SIM112": 5,
-    "pep.SIM115": 45,
-    "pep.SIM117": 11,
-    "pep.SIM222": 1,
-    "pep.SIM300": 1,
-    "pep.SIM905": 3,
-    "pep.UP006": 1,
-    "pep.UP015": 2,
-    "pep.UP024": 1,
-    "pep.UP031": 33,
-    "pep.UP034": 1,
-    "pep.UP035": 2,
-    "pep.UP036": 1,
-    "pep.UP037": 2,
-    "pep.format": 291,
-    "pep8.E401": 35,
-    "pep8.E402": 18,
-    "pep8.E501": 275,
-    "pep8.E701": 23,
-    "pep8.E702": 28,
+    "hygiene.unused-symbol": 4,
+    "pep.B007": 2,
+    "pep.B905": 1,
+    "pep.E401": 1,
+    "pep.E501": 5,
+    "pep.E731": 1,
+    "pep.F401": 1,
+    "pep.I001": 2,
+    "pep.SIM105": 1,
+    "pep.SIM115": 2,
+    "pep.UP031": 2,
+    "pep8.E401": 11,
+    "pep8.E402": 15,
+    "pep8.E501": 5,
+    "pep8.E701": 8,
+    "pep8.E702": 8,
     "pep8.E713": 2,
-    "pep8.E731": 12,
-    "pep8.E741": 20,
-    "pep8.F401": 24,
-    "pep8.F541": 2,
+    "pep8.E731": 10,
+    "pep8.E741": 9,
+    "pep8.F401": 14,
     "pep8.F811": 1,
-    "pep8.F841": 7,
-    "pep8.N801": 2,
+    "pep8.F841": 2,
+    "pep8.N801": 1,
     "pep8.N802": 4,
     "pep8.N803": 1,
-    "pep8.N806": 26,
-    "pep8.N812": 35,
+    "pep8.N806": 19,
+    "pep8.N812": 32,
     "pep8.N818": 7
   }
 }
