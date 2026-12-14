@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "tool": "cleanup-desk",
-  "measured_at": "2026-12-14T12:20:37+00:00",
-  "source_revision": "a63894b2749b771fc1a8d3b513ec657d60b52fe5",
+  "measured_at": "2026-12-14T15:21:28+00:00",
+  "source_revision": "a9087f580d0c7a6f12d6ebd43e6a236f17f98960",
   "settings": {
     "loc_threshold": 680,
     "ignore": {
@@ -19,7 +19,10 @@
         "bench/results/"
       ]
     },
-    "ignore_reason": "bench/results/ holds the scripts of recorded benchmark runs: they are historical evidence, so their lint, format and duplicate findings are records rather than slop to clean"
+    "ignore_reason": "bench/results/ holds the scripts of recorded benchmark runs: they are historical evidence, so their lint, format and duplicate findings are records rather than slop to clean",
+    "ceiling_notes": {
+      "serve/test_parallel.py": "raised from 891 to 893 on 2026-12-14: splitting the combined import lines the PEP standard reports (E401) costs a line per split; the test bodies are unchanged"
+    }
   },
   "contract": {
     "required": [
@@ -71,10 +74,10 @@
     "scripts/check_deepseek.py": 748,
     "serve/frontend.py": 1462,
     "serve/responses.py": 690,
-    "serve/server.py": 7160,
-    "serve/test_parallel.py": 891,
+    "serve/server.py": 7159,
+    "serve/test_parallel.py": 893,
     "serve/test_responses.py": 735,
-    "serve/test_server.py": 5980,
+    "serve/test_server.py": 5979,
     "serve/web/app.js": 1130,
     "setup.py": 5843,
     "src/core/conversation_file.cpp": 1256,
@@ -182,7 +185,7 @@
     "pep.SIM105": 1,
     "pep.SIM115": 2,
     "pep.UP031": 2,
-    "pep8.E401": 11,
+    "pep8.E401": 9,
     "pep8.E402": 15,
     "pep8.E501": 5,
     "pep8.E701": 8,
@@ -190,7 +193,7 @@
     "pep8.E713": 2,
     "pep8.E731": 10,
     "pep8.E741": 9,
-    "pep8.F401": 14,
+    "pep8.F401": 11,
     "pep8.F811": 1,
     "pep8.F841": 2,
     "pep8.N801": 1,
