@@ -3,7 +3,11 @@
 
   STRATA_KEY=... python3 tools/early_close_test.py http://127.0.0.1:8090
 """
-import json, os, sys, threading, urllib.request
+import json
+import os
+import sys
+import threading
+import urllib.request
 
 URL = sys.argv[1].rstrip("/") + "/v1/chat/completions"
 KEY = os.environ.get("STRATA_KEY", "")

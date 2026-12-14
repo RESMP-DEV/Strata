@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "tool": "cleanup-desk",
-  "measured_at": "2026-12-14T15:21:28+00:00",
-  "source_revision": "a9087f580d0c7a6f12d6ebd43e6a236f17f98960",
+  "measured_at": "2026-12-14T15:21:42+00:00",
+  "source_revision": "875146b3988767181b8b4a48b17df588db301e6e",
   "settings": {
     "loc_threshold": 680,
     "ignore": {
@@ -159,7 +159,7 @@
     "tests/core/file_expert_source_test.cpp": 944,
     "tests/cuda/prefill_fused_iq_test.cpp": 719,
     "third_party/ggml/ggml-common.h": 1911,
-    "tools/canonical_xcheck.py": 799,
+    "tools/canonical_xcheck.py": 797,
     "tools/deepseek_rco_plan.py": 877,
     "tools/iq_pack.py": 896,
     "tools/prefiller_plan.py": 1101,
@@ -185,7 +185,7 @@
     "pep.SIM105": 1,
     "pep.SIM115": 2,
     "pep.UP031": 2,
-    "pep8.E401": 9,
+    "pep8.E401": 4,
     "pep8.E402": 15,
     "pep8.E501": 5,
     "pep8.E701": 8,
@@ -193,7 +193,7 @@
     "pep8.E713": 2,
     "pep8.E731": 10,
     "pep8.E741": 9,
-    "pep8.F401": 11,
+    "pep8.F401": 2,
     "pep8.F811": 1,
     "pep8.F841": 2,
     "pep8.N801": 1,
