@@ -30,7 +30,6 @@ from typing import Any
 
 import qwen4exp_partial_load as partial
 import qwen4exp_quant_aware_rco as rco
-from holo4_mxfp4_quant_aware_rco import mxfp4_dequant
 
 SWEEP_FORMAT = "strata-qwen4exp-chunked-rco-sweep-v1"
 ALLOCATION_FORMAT = "strata-expert-width-allocation-v1"
@@ -215,10 +214,7 @@ def measure_layer(
             original_down = down[index].detach().clone()
             try:
                 for bits in rco.CANDIDATE_BITS:
-                    if bits == 4:
-                        gate, down_deq = mxfp4_dequant(original_gate), mxfp4_dequant(original_down)
-                    else:
-                        gate, down_deq = rco.quantize_expert(original_gate, original_down, bits)
+                    gate, down_deq = rco.quantize_expert(original_gate, original_down, bits)
                     gate_up[index].copy_(gate.to(gate_up.dtype))
                     down[index].copy_(down_deq.to(down.dtype))
                     args = list(block_captured["args"])
