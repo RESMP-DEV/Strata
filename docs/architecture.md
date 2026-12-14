@@ -3050,6 +3050,17 @@ that run. The source-to-replay mapping, the meaning of the first run's dirty sou
 boundary between historical artifact validation and the current host guard are recorded in
 [native collector consolidation provenance](../evidence/native-collector-consolidation-provenance-2026-10-24.json).
 
+### Lock scope and formatter, 2026-12-14
+
+The cleanup desk's lock now reads `bench/results/` as historical evidence: the
+scripts of recorded benchmark runs keep their lint, format and duplicate
+findings as records, with the reason in `cleanup-desk.json`, so the lock fails
+on a first-party regression instead of being permanently red on frozen runs.
+The five first-party files the formatter reported are formatted (`chat.py`,
+`bench/bench_vs_llama.py`, `docs/media/make_figures.py`, `ref/load.py`,
+`sycl/setup_intel.py`), and the lock's ceilings follow the measured tree. The
+repository's own gate is unchanged and green.
+
 ## 2026-12-07 - Layer-wise weight streaming rules for oversized checkpoints
 
 The Qwen4-35B-A3B RCO search does not fit resident on B550: 105.8 GiB BF16 against
