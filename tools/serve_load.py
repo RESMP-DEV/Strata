@@ -11,7 +11,14 @@ byte with `--compare DIR` (greedy answers of a request must not depend on who el
 
 Standard library only.  The prompts are fixed texts, so two runs of the tool send the same requests.
 """
-import argparse, json, os, statistics, sys, threading, time, urllib.request
+import argparse
+import json
+import os
+import statistics
+import sys
+import threading
+import time
+import urllib.request
 
 TOPICS = [
     "the history of lighthouses and how their lenses worked",

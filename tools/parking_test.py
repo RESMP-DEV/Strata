@@ -6,7 +6,11 @@ parks A, then the follow-up).  Greedy; run with --extra "--pcie-frac 0 --adapt-e
   python3 tools/parking_test.py --exe engine/strata --config strata-<model>.json \
       --extra "--layer-split 12,24,36 --conversation-cache-mib 8192 --conversation-cache-slots 4 --pcie-frac 0"
 """
-import argparse, json, re, sys, time
+import argparse
+import json
+import re
+import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
