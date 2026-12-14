@@ -18,19 +18,9 @@ import check_structure
 
 
 class CheckStructureTest(unittest.TestCase):
-    def test_required_authorities_are_unique(self) -> None:
-        self.assertEqual(
-            len(check_structure.REQUIRED_FILES), len(set(check_structure.REQUIRED_FILES))
-        )
-
-    def test_rejects_non_relative_claude_link(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "CLAUDE.md").symlink_to(root / "AGENTS.md")
-            with mock.patch.object(check_structure, "ROOT", root):
-                result = check_structure._claude_symlink()
-        self.assertFalse(result.passed)
-        self.assertIn("relative", result.detail)
+    def test_cleanup_contract_passes_on_this_repository(self) -> None:
+        result = check_structure._cleanup_contract()
+        self.assertTrue(result.passed, result.detail)
 
     def test_rejects_evidence_without_a_revision(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -92,22 +82,14 @@ class ArchitectureContractTest(unittest.TestCase):
         self.assertIn("ROADMAP", result.detail)
 
 
-class IgnoreAndWorkflowTest(unittest.TestCase):
-    def test_missing_ignore_entries_fail(self) -> None:
+class CleanupContractTest(unittest.TestCase):
+    def test_a_bare_tree_fails_the_contract(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / ".gitignore").write_text("*.log\n", encoding="utf-8")
             with mock.patch.object(check_structure, "ROOT", root):
-                result = check_structure._ignore_contract()
+                result = check_structure._cleanup_contract()
         self.assertFalse(result.passed)
-
-    def test_a_workflow_directory_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / ".github" / "workflows").mkdir(parents=True)
-            with mock.patch.object(check_structure, "ROOT", root):
-                result = check_structure._workflow_contract()
-        self.assertFalse(result.passed)
+        self.assertTrue(result.detail)
 
 
 if __name__ == "__main__":
