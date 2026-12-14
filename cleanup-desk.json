@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "tool": "cleanup-desk",
-  "measured_at": "2026-12-14T15:21:42+00:00",
-  "source_revision": "875146b3988767181b8b4a48b17df588db301e6e",
+  "measured_at": "2026-12-14T15:16:48+00:00",
+  "source_revision": "a9087f580d0c7a6f12d6ebd43e6a236f17f98960",
   "settings": {
     "loc_threshold": 680,
     "ignore": {
@@ -17,9 +17,12 @@
       ],
       "loc": [
         "bench/results/"
+      ],
+      "hygiene.duplicate-block": [
+        "sycl/"
       ]
     },
-    "ignore_reason": "bench/results/ holds the scripts of recorded benchmark runs: they are historical evidence, so their lint, format and duplicate findings are records rather than slop to clean",
+    "ignore_reason": "bench/results/ holds the scripts of recorded benchmark runs, and sycl/ is the separately qualified SYCL backend port that mirrors src/ and include/ by design: the shared-block signal measures that mirror, not copy-paste, so neither is slop to clean",
     "ceiling_notes": {
       "serve/test_parallel.py": "raised from 891 to 893 on 2026-12-14: splitting the combined import lines the PEP standard reports (E401) costs a line per split; the test bodies are unchanged"
     }
@@ -170,7 +173,7 @@
     "tools/test_prefiller_plan.py": 963
   },
   "ceilings": {
-    "hygiene.duplicate-block": 77,
+    "hygiene.duplicate-block": 5,
     "hygiene.marker": 11,
     "hygiene.orphan-script": 1,
     "hygiene.stale-reference": 5,
