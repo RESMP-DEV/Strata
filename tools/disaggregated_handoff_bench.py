@@ -14,12 +14,14 @@ import argparse
 import concurrent.futures as cf
 import json
 import queue
-import statistics
+import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_harness import percentile, streamed_chat  # noqa: E402
 
 TOPICS = (
     "Inspect this module and report the smallest correctness risk.",
@@ -50,21 +52,6 @@ def shared_context(words: int) -> str:
     )
 
 
-def percentile(values: list[float], fraction: float) -> float:
-    if not values:
-        return float("nan")
-    ordered = sorted(values)
-    position = (len(ordered) - 1) * fraction
-    lower = int(position)
-    upper = min(lower + 1, len(ordered) - 1)
-    weight = position - lower
-    return ordered[lower] * (1 - weight) + ordered[upper] * weight
-
-
-def median(values: list[float]) -> float:
-    return statistics.median(values) if values else float("nan")
-
-
 def request_messages(context: str, worker: int, round_index: int) -> list[dict[str, str]]:
     turn = TOPICS[round_index % len(TOPICS)]
     return [
@@ -82,60 +69,14 @@ def stream_chat(
     reasoning_effort: str,
 ) -> dict[str, Any]:
     """Stream one OpenAI chat request and retain usage and Strata timings."""
-    body: dict[str, Any] = {
-        "model": model,
-        "stream": True,
-        "temperature": 0,
-        "max_tokens": max_tokens,
-        "messages": messages,
-        "strata_prefix": {"messages": 1},
-    }
-    if reasoning_effort:
-        body["reasoning_effort"] = reasoning_effort
-        body["chat_template_kwargs"] = {"enable_thinking": False}
-    request = urllib.request.Request(
-        url.rstrip("/") + "/v1/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    started = time.perf_counter()
-    first_token = None
-    pieces: list[str] = []
-    usage: dict[str, Any] = {}
-    timings: dict[str, Any] = {}
-    error = None
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            for raw in response:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                payload = line[5:].strip()
-                if payload == "[DONE]":
-                    break
-                try:
-                    event = json.loads(payload)
-                except ValueError:
-                    continue
-                for choice in event.get("choices", []):
-                    delta = choice.get("delta") or {}
-                    piece = (delta.get("content") or "") + (delta.get("reasoning_content") or "")
-                    if piece:
-                        pieces.append(piece)
-                        if first_token is None:
-                            first_token = time.perf_counter() - started
-                if event.get("usage"):
-                    usage = event["usage"]
-                if event.get("timings"):
-                    timings = event["timings"]
-    except Exception as exc:  # noqa: BLE001 - a benchmark reports every request failure
-        error = f"{type(exc).__name__}: {exc}"
+    raw = streamed_chat(url, model, messages, max_tokens, timeout, reasoning_effort, 1)
+    usage, timings, pieces = raw["usage"], raw["timings"], raw["pieces"]
     prompt_tokens = int(usage.get("prompt_tokens") or 0)
     cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
     completion = int(usage.get("completion_tokens") or 0)
     return {
-        "wall_s": time.perf_counter() - started,
-        "first_token_s": first_token,
+        "wall_s": raw["wall_s"],
+        "first_token_s": raw["first_token_s"],
         "prompt_tokens": prompt_tokens,
         "cached_tokens": cached,
         "fresh_tokens": max(0, prompt_tokens - cached),
@@ -143,7 +84,7 @@ def stream_chat(
         "completion_tokens": completion,
         "timings": timings,
         "text": "".join(pieces),
-        "error": error,
+        "error": raw["error"],
     }
 
 
