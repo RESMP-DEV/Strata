@@ -26,15 +26,12 @@ from typing import Any
 
 import qwen4exp_partial_load as partial
 import qwen4exp_quant_aware_rco as rco
-from holo4_mxfp4_quant_aware_rco import mxfp4_dequant
 
 COMPARE_FORMAT = "strata-qwen4exp-qdq-method-compare-v1"
 SIGNALS = ("weight", "router", "qdq")
 
 
 def candidate(width: int, gate_up: Any, down: Any) -> tuple[Any, Any]:
-    if width == 4:
-        return mxfp4_dequant(gate_up), mxfp4_dequant(down)
     return rco.quantize_expert(gate_up, down, width)
 
 

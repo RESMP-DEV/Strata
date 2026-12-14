@@ -2778,7 +2778,7 @@ reader. The receipt is
 
 ### Holo4 MXFP4 W4A16 quant-aware RCO on Strix, 2026-10-23
 
-`tools/holo4_mxfp4_quant_aware_rco.py` extends the layer-scope RCO measurement to
+The removed `tools/holo4_mxfp4_quant_aware_rco.py` extended the layer-scope RCO measurement to
 Holo4's fused-expert MoE block with the serving shape held at W4A16: MXFP4 E2M1
 expert weights with one E8M0 power-of-two scale per 32 weights, BF16 activations,
 and every non-expert module in BF16. The fake quantizer, after correcting its E8M0 exponent to the smallest power of two that keeps a block maximum within E2M1's 6, matched MLX 0.32.4's
@@ -2814,8 +2814,13 @@ frozen, followed by GRPO on deterministic app-state reward.
 
 This is layer-scope reconstruction, not full-model RCO, vLLM serving, or Ampere
 kernel evidence. A full MXFP4A16 artifact and a SM86 serving probe that records
-the selected W4A16 kernel remain the promotion gates. The receipt is
-[Holo4 MXFP4 W4A16 quant-aware RCO](../evidence/holo4-mxfp4-quant-aware-rco-2026-10-23.json).
+the selected W4A16 kernel remain the promotion gates. The receipt was removed
+with the tool in `e8b7db7a1`.
+
+Retired 2026-12-14: Holo4 is outdated for our use cases. The MXFP4 W4A16 lane
+is gone, its tool and evidence with it, and the two QDQ consumers no longer
+carry the MXFP4 4-bit candidate. Every width now uses the int group-32 RTN path,
+so nothing in this repository imports the removed module.
 
 ### Full-depth quantization-aware RCO allocation, 2026-10-23
 
