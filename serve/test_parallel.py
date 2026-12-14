@@ -195,7 +195,9 @@ class ParallelArgs(unittest.TestCase):
         self.assertEqual(parallel_args({"parallel": True}, []), [])
         self.assertEqual(parallel_args({"parallel": 12}, []), ["--batch", "12"])     # the engine warns and caps
     def test_parallel_above_the_window_says_so_unless_batch_mtp(self):
-        import contextlib, io, os
+        import contextlib
+        import io
+        import os
         def said(args, env):
             buf = io.StringIO()
             old = os.environ.get("STRATA_BATCH_MTP")
