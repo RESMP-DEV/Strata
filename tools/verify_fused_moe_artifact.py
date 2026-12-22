@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -232,13 +233,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def receipt_names_input(receipt: Path, *inputs: Path) -> bool:
+    """Return True when the receipt path is one of the input artifact files."""
+    try:
+        resolved = receipt.expanduser().resolve()
+        input_files = {
+            path.resolve() for root in inputs for path in root.rglob("*") if path.is_file()
+        }
+    except (OSError, RuntimeError):
+        return False
+    return resolved in input_files
+
+
+def write_receipt(path: Path, text: str) -> OSError | None:
+    """Write a receipt, returning the OSError instead of raising it."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        return error
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # A failed run must not leave an earlier passing receipt on disk: remove it
     # before verification starts, and write the failure payload in its place.
     try:
         if args.receipt:
-            args.receipt.parent.mkdir(parents=True, exist_ok=True)
+            if receipt_names_input(args.receipt, args.linearized, args.fused):
+                raise VerificationError(f"--receipt {args.receipt} names an input artifact file")
             args.receipt.unlink(missing_ok=True)
         payload = verify(args.linearized, args.fused, max_experts=args.max_experts)
     except Exception as error:  # noqa: BLE001 - the verifier reports every failure
@@ -247,16 +271,25 @@ def main(argv: list[str] | None = None) -> int:
             "passed": False,
             "error": f"{type(error).__name__}: {error}",
         }
-        if args.receipt:
-            args.receipt.write_text(
-                json.dumps(failure, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-            )
         print(json.dumps(failure, indent=2, sort_keys=True))
+        if args.receipt:
+            write_error = write_receipt(
+                args.receipt, json.dumps(failure, indent=2, sort_keys=True) + "\n"
+            )
+            if write_error is not None:
+                print(
+                    f"warning: could not write failure receipt {args.receipt}: {write_error}",
+                    file=sys.stderr,
+                )
         return 2
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     if args.receipt:
-        args.receipt.parent.mkdir(parents=True, exist_ok=True)
-        args.receipt.write_text(text, encoding="utf-8")
+        write_error = write_receipt(args.receipt, text)
+        if write_error is not None:
+            print(
+                f"warning: could not write receipt {args.receipt}: {write_error}",
+                file=sys.stderr,
+            )
     print(text, end="")
     return 0
 

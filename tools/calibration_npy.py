@@ -148,10 +148,14 @@ def validate_source_receipt(
     declared = source.get("raw_output_sha256")
     if declared != raw_sha256:
         raise CalibrationError(f"{path}: raw stream SHA-256 {declared} != observed {raw_sha256}")
-    if (
-        int(source.get("sequences", -1)) != sequences
-        or int(source.get("sequence_length", -1)) != sequence_length
-    ):
+    try:
+        source_sequences = int(source.get("sequences", -1))
+        source_sequence_length = int(source.get("sequence_length", -1))
+    except (TypeError, ValueError) as error:
+        raise CalibrationError(
+            f"{path}: source receipt sequences and sequence_length must be integers"
+        ) from error
+    if source_sequences != sequences or source_sequence_length != sequence_length:
         raise CalibrationError(f"{path}: sequence geometry mismatch")
     return source
 

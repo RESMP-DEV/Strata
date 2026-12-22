@@ -10,7 +10,7 @@ expert parameters are costed per expert.  The model is instantiated on the
 The output JSON carries a top-level ``rows`` array of per-module deployment
 costs.  A planner input is assembled from it by giving
 ``tools/quant_candidate_plan.py`` a ``cost_artifact`` descriptor (``path``,
-``sha256``, ``bytes``) plus a ``tensor_costs`` map built from those rows; this
+``sha256``, ``bytes``) plus a ``tensor_costs`` array built from those rows; this
 script emits neither wrapper by itself.
 """
 

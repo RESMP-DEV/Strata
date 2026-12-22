@@ -346,10 +346,10 @@ def _quantize_stage(config: Any, dtype: Any, args: argparse.Namespace) -> dict[s
     # created (including an automatic temp dir) may be removed afterwards, while
     # a caller-supplied --output path is never deleted.
     if args.output:
-        output = Path(args.output)
+        output = Path(args.output).expanduser().resolve()
         args.owned_output = not output.exists()
     else:
-        output = Path(tempfile.mkdtemp(prefix="qwen4exp-moe-probe-"))
+        output = Path(tempfile.mkdtemp(prefix="qwen4exp-moe-probe-")).resolve()
         args.owned_output = True
     args.output = output
     output.mkdir(parents=True, exist_ok=True)

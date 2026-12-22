@@ -19,6 +19,7 @@ directly, so the control host needs no torch, numpy, or safetensors.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -76,10 +77,17 @@ def require_distinct_directories(source: Path, output: Path) -> None:
     by file identity.
     """
     try:
-        same_directory = source.resolve() == output.resolve() or os.path.samefile(source, output)
-    except OSError:
-        # At least one directory does not exist yet, so only the names apply.
-        same_directory = source.resolve() == output.resolve()
+        source_resolved = source.expanduser().resolve()
+        output_resolved = output.expanduser().resolve()
+        same_directory = source_resolved == output_resolved
+        if not same_directory:
+            with contextlib.suppress(OSError):
+                # At least one directory may not exist yet; only the names apply.
+                same_directory = os.path.samefile(source, output)
+    except (OSError, RuntimeError) as error:
+        raise RepackError(
+            f"could not resolve --source {source} or --output {output}: {error}"
+        ) from error
     if same_directory:
         raise RepackError(f"--source {source} and --output {output} name one directory")
 
