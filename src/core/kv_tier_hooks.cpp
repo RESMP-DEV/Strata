@@ -4,6 +4,7 @@
 #include "strata/core/kv_tier_session.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"
+#include "strata/kernels/kv_fp8.hpp"
 #include "strata/kernels/kv_stream.hpp"
 
 #include <algorithm>
@@ -33,6 +34,12 @@ std::vector<KvBlockRun> block_runs(const QsaState& st, const ModelGeometry& g) {
     } else if (fmt == strata::kernels::kKvQ4) {
         runs.push_back(KvBlockRun{q4});
         runs.push_back(KvBlockRun{q4});
+    } else if (fmt == strata::kernels::kKvFp8) {
+        const uint64_t fp8_scales = rows * (uint64_t) (s.head_dim / strata::kernels::KV_FP8_GROUP) * 2;
+        runs.push_back(KvBlockRun{rows * (uint64_t) s.head_dim});
+        runs.push_back(KvBlockRun{rows * (uint64_t) s.head_dim});
+        runs.push_back(KvBlockRun{fp8_scales});
+        runs.push_back(KvBlockRun{fp8_scales});
     } else if (fmt == strata::kernels::kKvInt8) {
         runs.push_back(KvBlockRun{rows * (uint64_t) s.head_dim});
         runs.push_back(KvBlockRun{rows * (uint64_t) s.head_dim});
@@ -75,6 +82,13 @@ HostRuns host_runs(const QsaState& st, const ModelGeometry& g) {
         runs.sources[0] = (const uint8_t*) st.host.k_q4; runs.lengths[0] = q4;
         runs.sources[1] = (const uint8_t*) st.host.v_q4; runs.lengths[1] = q4;
         runs.count = 2;
+    } else if (fmt == strata::kernels::kKvFp8) {
+        const uint64_t fp8_scales = rows * (uint64_t) (s.head_dim / strata::kernels::KV_FP8_GROUP) * 2;
+        runs.sources[0] = (const uint8_t*) st.host.k_fp8;   runs.lengths[0] = rows * (uint64_t) s.head_dim;
+        runs.sources[1] = (const uint8_t*) st.host.v_fp8;   runs.lengths[1] = runs.lengths[0];
+        runs.sources[2] = (const uint8_t*) st.host.k_scale; runs.lengths[2] = fp8_scales;
+        runs.sources[3] = (const uint8_t*) st.host.v_scale; runs.lengths[3] = fp8_scales;
+        runs.count = 4;
     } else if (fmt == strata::kernels::kKvInt8) {
         runs.sources[0] = (const uint8_t*) st.host.k_q;     runs.lengths[0] = rows * (uint64_t) s.head_dim;
         runs.sources[1] = (const uint8_t*) st.host.v_q;     runs.lengths[1] = runs.lengths[0];

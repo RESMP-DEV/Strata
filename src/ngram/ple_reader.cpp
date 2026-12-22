@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
@@ -17,6 +18,23 @@ namespace strata::ngram {
 using platform::Completion;
 using platform::DirectFile;
 using platform::now_us;
+
+namespace {
+
+/// The deadline of a table read.  STRATA_IO_TIMEOUT_MS: how long a read may take before the reader calls it a
+/// wedge.  Default 180 s, the repository's own direct-read chunk deadline on the drive that wedged
+/// (docs/architecture.md, 2026-10-13): a healthy page read is milliseconds and the table's pages are read at a
+/// depth, so a healthy run never reaches the default.  The same knob bounds DirectFile's own unbounded wait
+/// (src/platform/direct_file.cpp) and the KV tier's store waits (src/core/kv_coordinator.cpp).
+constexpr int kIoTimeoutMs = 180000;
+int io_timeout_ms() {
+    const char* v = std::getenv("STRATA_IO_TIMEOUT_MS");
+    if (v == nullptr || *v == 0) return kIoTimeoutMs;
+    const int n = std::atoi(v);
+    return n > 0 ? n : kIoTimeoutMs;
+}
+
+}  // namespace
 
 double ReaderStats::percentile(double q) const {
     if (read_us.empty()) return 0.0;
@@ -114,6 +132,7 @@ struct PleReader::Impl {
     size_t ring_pos = 0;
     double delay_us = 0;
     std::string error;
+    bool timed_out = false;             // a read did not land inside its deadline (the storage did not answer)
     // the keep-alive (`set_keepalive`), steady-clock microseconds; `keep_us` 0 = off
     double keep_us = 0;
     double keep_window_us = 0;
@@ -293,6 +312,12 @@ struct PleReader::Impl {
             timeout_ms = 0;                        // keep polling the held completions
         }
         const int n = file.wait(got, 64, timeout_ms);
+        if (n == 0 && timeout_ms > 0 && busy()) {   // the deadline passed with a read still in flight
+            timed_out = true;
+            error = "PleReader: a table read did not finish within " + std::to_string(timeout_ms) +
+                    " ms (the storage did not answer)";
+            return false;
+        }
         return process(got, n);
     }
 
@@ -315,12 +340,18 @@ struct PleReader::Impl {
                 if (!busy()) { cv_work.wait(lk, [&] { return stop; }); break; }
             }
             if (!busy()) { cv_done.notify_all(); continue; }
-            // Block in the port WITHOUT the lock, so `issue` can queue work; `issue` wakes us with a packet.
-            const int timeout = delayed.empty() ? -1 : 0;
+            // Block in the port WITHOUT the lock, so `issue` can queue work; `issue` wakes us with a packet.  The
+            // wait is bounded: a read that never lands (a wedged drive) must fail the reader, not hang it.
+            const int timeout = delayed.empty() ? io_timeout_ms() : 0;
             lk.unlock();
             Completion got[64];
             const int n = file.wait(got, 64, timeout);
             lk.lock();
+            if (n == 0 && timeout > 0 && busy() && error.empty()) {
+                timed_out = true;
+                error = "PleReader: a table read did not finish within " + std::to_string(timeout) +
+                        " ms (the storage did not answer)";
+            }
             if (!process(got, n) && error.empty()) error = "PleReader: read failed";
             cv_done.notify_all();
         }
@@ -395,7 +426,7 @@ void PleReader::close() {
     if (m.file.is_open()) {
         while (m.free_slots.size() < m.max_inflight) {
             Completion c[64];
-            const int n = m.file.wait(c, 64, -1);
+            const int n = m.file.wait(c, 64, io_timeout_ms());   // bounded: the drain must not hang either
             if (n == 0) break;
             for (int i = 0; i < n; ++i)
                 if (c[i].tag != DirectFile::WAKE_TAG) m.free_slots.push_back((uint32_t) c[i].tag);
@@ -503,8 +534,9 @@ bool PleReader::collect(Ticket t, std::string& err) {
     auto it = m.tickets.find(t.id);
     if (it == m.tickets.end()) { err = "PleReader: unknown ticket"; return false; }
     while (it->second.pending > 0) {
-        const bool drained = m.drain(-1);
+        const bool drained = m.drain(io_timeout_ms());
         if (!drained && m.error.empty()) m.error = "PleReader: read failed";
+        if (m.timed_out) break;   // the read is not coming: the ticket fails instead of waiting for it forever
         it = m.tickets.find(t.id);
         if (it == m.tickets.end()) { err = "PleReader: unknown ticket"; return false; }
     }

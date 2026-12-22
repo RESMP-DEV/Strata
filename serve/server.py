@@ -263,8 +263,98 @@ try:
 except ValueError:
     ADMIT_SHORT_FIRST = 0
 ADMIT_MAX_WAIT_S = _timeout_env("STRATA_ADMIT_MAX_WAIT_S", 30.0) or 0.0
+# The single turn's queue bound.  Unbounded (0) was the old behaviour and stays the default, so the default runtime
+# path is unchanged; set STRATA_MAX_QUEUE_DEPTH to refuse the (bound + 1)th waiting request with 429 and Retry-After
+# instead of parking it.  Measured on B550 with Qwen4-35B-A3B: at C=24 the median wait is already 23 to 30 s and the
+# 20th percentile of served requests keeps full decode speed, so a bound near the number of requests that can be
+# served inside one interactive wait is the useful setting, and the exact number is a per-deployment choice.
+MAX_QUEUE_DEPTH = max(0, int(os.environ.get("STRATA_MAX_QUEUE_DEPTH") or 0))
+QUEUE_RETRY_AFTER_S = _timeout_env("STRATA_QUEUE_RETRY_AFTER_S", 1.0) or 1.0
+# One line per refusal burst: a full queue refuses a run of requests in a row, and one line per refused request
+# would fill the console with the same fact.  The counters keep the count; the line says the depth and the bound.
+QUEUE_REFUSAL_LOG_INTERVAL_S = 10.0
+# #1608: the bounds that keep a stalled client, a wedged engine or a dead request thread from pinning a thread or a
+# console for good.  Each one is an environment variable with a generous default, so a healthy request, a healthy
+# stream and a healthy build never reach them.
+
+# The response phase is bounded per write, not per response: an SSE stream is idle between tokens by design, so a
+# total deadline would end healthy streams.  One write may wait this long for the client to read it; a client that
+# stopped reading fills the socket buffer, the write blocks and this fires (a client disconnect, not a server
+# error).  STRATA_WRITE_IDLE_S overrides it (0 = off).  The default is above the engine's own stall bound
+# (ENGINE_STALL_S = 90 s): a client that read nothing for two minutes is not reading.
+WRITE_IDLE_S = _timeout_env("STRATA_WRITE_IDLE_S", 120.0)
+
+# Whole-request deadline (opt-in; 0 = off, the default).  A request that keeps making a little progress can hold a
+# queue slot and a batch slot indefinitely, so STRATA_REQUEST_DEADLINE_S > 0 bounds the whole request from route
+# entry through generation via the request's existing cancel event.  Off by default so healthy streams are untouched.
+REQUEST_DEADLINE_S = _timeout_env("STRATA_REQUEST_DEADLINE_S", 0.0)
+
+# Bounded drain on SIGTERM (opt-in; 0 = off, the default).  When > 0, SIGTERM stops admitting new requests
+# (answering 503 like an engine that is starting or stopping) and waits up to STRATA_DRAIN_S seconds for
+# in-flight requests to finish before closing.
+DRAIN_S = _timeout_env("STRATA_DRAIN_S", 0.0)
+
+# The read side of the same bound: a client that opens a connection and then says nothing holds a request thread
+# for good.  The socket's read timeout ends it: the handler sees the timeout, closes the connection and the thread
+# is free.  STRATA_HTTP_TIMEOUT_S overrides it (0 = off, the old behaviour).  The default is 30 s: a real client
+# sends its request line and headers at once, so half a minute of silence is not a slow client, it is a client that
+# is gone or is not talking to us.
+HTTP_TIMEOUT_S = _timeout_env("STRATA_HTTP_TIMEOUT_S", 30.0) or 0.0
+# How many connections the server serves at once.  Unbounded (0) is the old behaviour and stays the default, so the
+# default runtime path is unchanged; set STRATA_HTTP_MAX_CONNECTIONS to refuse a connection above the cap instead of
+# starting another request thread.  A refused connection is closed at once, not queued.
+try:
+    HTTP_MAX_CONNECTIONS = max(0, int(os.environ.get("STRATA_HTTP_MAX_CONNECTIONS") or 0))
+except ValueError:
+    HTTP_MAX_CONNECTIONS = 0
+
+# The engine's turn (the FIFO) and its control lines: a request that waits longer than either ends with a loud
+# error instead of waiting for good.  STRATA_FIFO_WAIT_S and STRATA_CONTROL_WAIT_S override them (0 = off).  The
+# default is the repo's longest engine step (ENGINE_READY_S = 900 s).
+FIFO_WAIT_S = _timeout_env("STRATA_FIFO_WAIT_S", 900.0)
+CONTROL_WAIT_S = _timeout_env("STRATA_CONTROL_WAIT_S", 900.0)
+
+# The engine's line queues are bounded: a request thread that died (its reader is gone) cannot let them grow
+# without limit.  STRATA_ENGINE_QUEUE_MAX changes the bound (0 = the default).  The engine writes a line per prompt
+# chunk (PP) and a handful more per request, so 4096 is far above a healthy request's line count (a 100k-token
+# prompt read is a few hundred lines) and caps what a dead reader can hold at a few MiB.
+try:
+    ENGINE_QUEUE_MAX = int(os.environ.get("STRATA_ENGINE_QUEUE_MAX") or 4096)
+except ValueError:
+    ENGINE_QUEUE_MAX = 4096
+if ENGINE_QUEUE_MAX <= 0:
+    ENGINE_QUEUE_MAX = 4096
+# How long the engine's reader may hold up its output before the queue counts as stuck: backpressure first (the
+# producer waits for room), then a loud failure.  STRATA_QUEUE_BACKPRESSURE_S overrides it (0 = do not wait).  The
+# default is under the engine's stall bound (ENGINE_STALL_S = 90 s): a reader that takes a minute to take a line
+# is gone, not slow.
+QUEUE_BACKPRESSURE_S = _timeout_env("STRATA_QUEUE_BACKPRESSURE_S", 60.0)
 STALL_CPU_EPS_S = 0.5       # CPU seconds the engine may use in the whole stall window and still count as frozen
 STALL_IO_EPS_B = 1 << 20    # bytes read or written in that window
+
+
+def engine_queue() -> queue.Queue:
+    """The engine's line queue: bounded (ENGINE_QUEUE_MAX), so a request thread that died - its reader is gone -
+ cannot let it grow without limit."""
+    return queue.Queue(maxsize=ENGINE_QUEUE_MAX)
+
+
+def queue_put(q: queue.Queue, item, wait_s: float | None) -> bool:
+    """Put a line into a bounded queue with backpressure: the producer waits (up to wait_s) for room, so a slow
+    reader slows the engine down instead of losing its output.  False when the queue stays full: its reader is
+    gone, and the caller says so out loud instead of waiting for good."""
+    try:
+        q.put_nowait(item)
+        return True
+    except queue.Full:
+        pass
+    if not wait_s:
+        return False
+    try:
+        q.put(item, timeout=wait_s)
+        return True
+    except queue.Full:
+        return False
 
 
 def engine_frozen(base: tuple[float, int], now: tuple[float, int]) -> bool:
@@ -325,6 +415,30 @@ class ClientGone(Exception):
 
 class ModelBusy(RuntimeError):
     """Explicit model controls must not interrupt active or queued requests."""
+
+
+class EngineBusy(RuntimeError):
+    """#1608: the engine's control lines did not free up in time: the request that waited for them ends with a loud
+    error instead of waiting for good.  The engine itself may be fine - it is the turn that did not come."""
+
+
+class QueueFull(RuntimeError):
+    """The single turn's queue is at its bound, so the request is refused at once rather than parked for minutes.
+    `retry_after` carries the seconds for the Retry-After header.  Unbounded queueing was the old behaviour: at
+    concurrency 24 to 96 every request waited and the median wait reached 103 s, so a caller stacking requests got
+    no signal that the server was already saturated."""
+
+
+def take_queue_slot(svc: Service, state: dict) -> None:
+    """Take one queue slot for a request and record it in `state`.
+
+    The slot is taken before any prompt work (tokenizing, fetching the tool images), so a
+    queue at its bound refuses the request before the engine is asked to do anything.
+    `state` is filled only once the slot was really taken: a refused request leaves it
+    empty and gives nothing back.  Service._queue_release gives the slot back exactly
+    once, whichever path ends the request."""
+    svc._queue_admit()
+    state["queued"] = True
 
 
 class EngineSilent(EngineDied):
@@ -916,8 +1030,9 @@ class StrataEngine:
         if self.info.get("engine"):
             self.info["version"] = str(self.info["engine"])
         self.ended = False                              # READY: alive from here (restart() set it True, #344)
+        self.overflow = None                            # #1608: why the engine's output queue stayed full (once)
         # the engine's stdout on a thread, so a request can wait with a timeout (heartbeats, cancel checks)
-        self.lines: queue.Queue = queue.Queue()
+        self.lines: queue.Queue = engine_queue()          # #1608: bounded, so a dead reader cannot grow it for good
         # --batch: concurrent requests in the engine's batch slots (see generate_batched).  The engine says how many
         # it runs (INFO batch_slots=N: it may have fewer than asked, or none, when they do not fit)
         asked = next((int(args[args.index(k) + 1]) for k in ("--batch", "--slots") if k in args), 0)
@@ -940,7 +1055,7 @@ class StrataEngine:
         # conversation cache - see pick_slot
         groups_run = int(self.info.get("batch_groups") or groups)
         self.slot_gs = gs if groups > 1 and groups_run > 1 else 0
-        self.slot_q = [queue.Queue() for _ in range(self.batch)]
+        self.slot_q = [engine_queue() for _ in range(self.batch)]
         self.slot_busy = [False] * self.batch
         # #1603: who owns a busy flag.  slot_claims: slots a request of this server picked or reserved and has not
         # given back; slot_releasing: slots handed to the background BDONE wait.  A busy slot in neither has no owner
@@ -990,18 +1105,38 @@ class StrataEngine:
                 break                           # publish EOF, never the trailing DONE
             if line.startswith(("BT ", "BDONE ")) and slot_q:   # --batch: a batch slot's own lines
                 try:
-                    slot_q[int(line.split()[1])].put(line)
-                    continue
+                    q = slot_q[int(line.split()[1])]
                 except (IndexError, ValueError):
-                    pass
-            lines.put(line)
+                    q = None
+                if q is not None:
+                    if queue_put(q, line, QUEUE_BACKPRESSURE_S):
+                        continue
+                    self._overflow(q)                   # that slot's reader is gone: its lines cannot be read
+                    break
+            if not queue_put(lines, line, QUEUE_BACKPRESSURE_S):
+                self._overflow(lines)                   # the reader is gone: the engine's output cannot be read
+                break
         if self.proc is proc:                           # a killed engine's pump must not mark its successor dead
             self.ended = True                           # its output closed: it is gone, even before the OS says so
             if line and line.startswith("ERR"):         # #997 #890: why it exited, though no request may read it
                 self.last_err = line[4:].strip()        # (a failed batch window: every request reads its slot)
-        lines.put(None)
+        queue_put(lines, None, 1.0)                      # the EOF: a full queue means the reader is gone (it timed out)
         for q in slot_q:
-            q.put(None)
+            queue_put(q, None, 1.0)
+
+    def _overflow(self, q) -> None:
+        """#1608: the engine's line queue stayed full: its reader is gone (a request thread that died), so the output
+        cannot be delivered.  The engine is ended (as a frozen one is) and the fact is said out loud: the request
+        ends with an error instead of waiting for a line nobody will read."""
+        if not getattr(self, "overflow", None):
+            self.overflow = "the engine's output queue stayed full: its reader is gone"
+            print(f"[strata] {self.overflow}; the engine is ended", flush=True)
+        proc = self.proc
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
 
     def death_note(self) -> str:
         """Why the engine most likely ended, from the end of its log: its own watchdog (issue #29), else RAM."""
@@ -1458,6 +1593,7 @@ class StrataEngine:
             self.waiting += 1
             self.wait_lens.append(entry)
         beat = time.monotonic()
+        waited = time.monotonic()
         try:
             while True:
                 if not self.alive() and not getattr(self, "starting", False):
@@ -1487,6 +1623,10 @@ class StrataEngine:
                         self.slot_cv.wait(timeout=0.5)
                 if cancel.is_set():
                     return False
+                if CONTROL_WAIT_S and time.monotonic() - waited >= CONTROL_WAIT_S:
+                    # #1608: the control lines did not free up (the engine is alive but never gives them): this
+                    # request ends with a loud error instead of waiting for good.
+                    raise EngineBusy(f"the engine's control lines did not free up in {CONTROL_WAIT_S:g} s")
                 if time.monotonic() - beat >= 10.0:     # a heartbeat every 10 s, as the engine's own wait
                     beat = time.monotonic()
                     yield None
@@ -1660,7 +1800,7 @@ class StrataEngine:
                                                   f"ending: {sorted(self.slot_releasing)}) (issue #1603)", flush=True)
                                     self._reap_orphan_slots()
                                 if self.pick_slot(prompt) is None:
-                                    self.slot_cv.wait(timeout=1.0)
+                                    self.slot_cv.wait(timeout=0.1 if REQUEST_DEADLINE_S else 1.0)
                             if cancel.is_set():
                                 return
                             if not holding:
@@ -1746,14 +1886,18 @@ class StrataEngine:
                 live.update(state="decoding", first_token=time.time(), generated=len(out))
                 gen0 = len(out) - 1                         # the admission's own token: the slot feeds it first
                 going_solo = False
+                slot_beat = time.monotonic() if REQUEST_DEADLINE_S else 0.0
                 while True:
                     try:
-                        line = self.slot_q[slot].get(timeout=10.0)
+                        line = self.slot_q[slot].get(timeout=0.5 if REQUEST_DEADLINE_S else 10.0)
                     except queue.Empty:
                         if cancel.is_set() and not stop_sent:
                             self._send(f"BSTOP {slot}")
                             stop_sent = True
-                        yield None
+                        if not REQUEST_DEADLINE_S or time.monotonic() - slot_beat >= 10.0:
+                            if REQUEST_DEADLINE_S:
+                                slot_beat = time.monotonic()
+                            yield None
                         continue
                     if line is None:
                         phase = "none"
@@ -2820,7 +2964,143 @@ def gpu_vram_mib(indices: list[int], hip: bool = False) -> dict[int, int] | None
     return out
 
 
-def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
+_PCIE_GEN_BY_GTS = {2.5: 1, 5.0: 2, 8.0: 3, 16.0: 4, 32.0: 5, 64.0: 6}
+_PCIE_GBPS_PER_LANE = {1: 0.25, 2: 0.5, 3: 0.985, 4: 1.97, 5: 3.94, 6: 7.56}
+
+
+def _is_pci_bdf(name: str) -> bool:
+    return (len(name) == 12 and name[4] == ":" and name[7] == ":" and name[10] == "."
+            and name[11] in "01234567"
+            and all(c in "0123456789abcdefABCDEF" for c in name[:4] + name[5:7] + name[8:10]))
+
+
+def _sysfs_pcie_score(dev_dir: str) -> float:
+    real = os.path.realpath(dev_dir)
+    hops, prefix = [], []
+    for part in real.split(os.sep):
+        prefix.append(part)
+        if _is_pci_bdf(part):
+            hops.append(os.sep.join(prefix) or os.sep)
+    if not hops:
+        hops = [dev_dir]
+    gens, widths = [], []
+    for d in hops:
+        try:
+            with open(os.path.join(d, "max_link_speed"), encoding="utf-8") as f:
+                gts = float(f.read().strip().split()[0])
+            gen = _PCIE_GEN_BY_GTS.get(gts)
+            if gen:
+                gens.append(gen)
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            with open(os.path.join(d, "max_link_width"), encoding="utf-8") as f:
+                w = int(f.read().strip())
+            if w > 0:
+                widths.append(w)
+        except (OSError, ValueError):
+            pass
+    if not gens or not widths:
+        return 0.0
+    rate = _PCIE_GBPS_PER_LANE.get(min(gens), 0.0)
+    return round(rate * min(widths), 4) if rate > 0.0 else 0.0
+
+
+def gpu_pcie_scores(gpus: list[int], sysfs_root: str = "/sys/bus/pci/devices") -> dict[int, float]:
+    """PCIe link capability score (approx. unidirectional GB/s) per GPU index.
+    Reads Linux sysfs max_link_speed/max_link_width or nvidia-smi pcie.link.gen.max/width.max;
+    returns empty/zeros on non-Linux, mock GPUs, or errors."""
+    want = [int(i) for i in gpus]
+    if not want:
+        return {}
+    out: dict[int, float] = {i: 0.0 for i in want}
+    try:
+        r = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,pcie.link.gen.max,pcie.link.width.max",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode == 0:
+            for line in r.stdout.splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 3:
+                    continue
+                try:
+                    idx, gen, width = int(parts[0]), int(parts[1]), int(parts[2])
+                except ValueError:
+                    continue
+                if idx in out and gen in _PCIE_GBPS_PER_LANE and width > 0:
+                    out[idx] = round(_PCIE_GBPS_PER_LANE[gen] * width, 4)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if os.path.isdir(sysfs_root):
+        bus_map: dict[int, str] = {}
+        if sysfs_root == "/sys/bus/pci/devices":
+            try:
+                rb = subprocess.run(
+                    ["nvidia-smi", "--query-gpu=index,pci.bus_id", "--format=csv,noheader"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if rb.returncode == 0:
+                    for line in rb.stdout.splitlines():
+                        parts = [p.strip() for p in line.split(",")]
+                        if len(parts) < 2:
+                            continue
+                        try:
+                            idx = int(parts[0])
+                        except ValueError:
+                            continue
+                        bdf = parts[1].lower()
+                        if len(bdf) == 16 and bdf.startswith("00000000:"):
+                            bdf = bdf[4:]
+                        if _is_pci_bdf(bdf):
+                            bus_map[idx] = os.path.join(sysfs_root, bdf)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            if not bus_map:
+                try:
+                    from serve.telemetry import amd_device_dir
+                    for i in want:
+                        d = amd_device_dir(i)
+                        if d:
+                            bus_map[i] = d
+                except Exception:
+                    pass
+        else:
+            gpu_bdfs = []
+            for e in sorted(os.listdir(sysfs_root)):
+                if not _is_pci_bdf(e):
+                    continue
+                p = os.path.join(sysfs_root, e)
+                cls_path = os.path.join(p, "class")
+                vnd_path = os.path.join(p, "vendor")
+                if os.path.isfile(cls_path):
+                    try:
+                        with open(cls_path, encoding="utf-8") as f:
+                            if not f.read().strip().lower().startswith("0x03"):
+                                continue
+                    except OSError:
+                        continue
+                if os.path.isfile(vnd_path):
+                    try:
+                        with open(vnd_path, encoding="utf-8") as f:
+                            if f.read().strip().lower() not in ("0x10de", "0x1002"):
+                                continue
+                    except OSError:
+                        continue
+                gpu_bdfs.append(p)
+            for idx, p in enumerate(gpu_bdfs):
+                bus_map[idx] = p
+        for i in want:
+            dev_dir = bus_map.get(i)
+            if dev_dir and os.path.isdir(dev_dir):
+                s = _sysfs_pcie_score(dev_dir)
+                if s > 0.0:
+                    out[i] = min(out[i], s) if out[i] > 0.0 else s
+    return out
+
+
+def ordered_gpus(cfg: dict, scores=None, vrams=None, pcie_scores=None) -> list[int]:
     """#1352: the cards of a layer split in the order the engine stages them.  With "layer_split": "auto" (the
     default) the faster card goes LAST - the last stage runs the head, the draft layer and the verify, and a prompt
     chunk waits on it (the reporter's 4070 Ti SUPER + 5060 Ti: a 6K prompt took 50 s one way round and 15 s the
@@ -2829,7 +3109,10 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     manual "layer_split" ("24") also keeps it: the user placed the layers.  #1576: the reorder is skipped when it
     would land the last stage on a card with less total VRAM than the one the config put there - that stage's head,
     draft and verify have a floor the smaller card cannot afford.  scores/vrams: {index: value} (tests); None asks
-    the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam)."""
+    the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam).
+    Two-tier PCIe tie-break: when cards are within the 5% compute/VRAM tie band and have unequal PCIe link scores,
+    the higher-link GPU (Tier 1) orders ahead of the slower-link GPU (Tier 2) unless STRATA_GPU_TIER_SORT=0 or
+    "tier_order": "explicit"."""
     gl = gpu_list(cfg)
     if len(gl) < 2 or cfg.get("gpu_order") == "as_given":
         return gl
@@ -2841,7 +3124,23 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None) -> list[int]:
     if not sc or any(i not in sc for i in gl):
         return gl
     if max(sc[i] for i in gl) < 1.05 * min(sc[i] for i in gl):
-        return gl     # #1760: cards within 5% of each other are the same card (two 5070 Ti read 1.2% apart on the clock): keep the order
+        tier_sort = os.environ.get("STRATA_GPU_TIER_SORT") != "0" and cfg.get("tier_order") != "explicit"
+        if not tier_sort:
+            return gl
+        pcie = pcie_scores if pcie_scores is not None else (None if scores is not None else gpu_pcie_scores(gl))
+        if not pcie or any(pcie.get(i, 0) <= 0 for i in gl):
+            return gl
+        if max(pcie[i] for i in gl) <= min(pcie[i] for i in gl):
+            return gl
+        out = sorted(gl, key=lambda i: pcie[i], reverse=True)
+        if out != gl:
+            vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl, hip))
+            if vram is not None and all(i in vram and vram[i] > 0 for i in gl) and \
+                    max(vram[i] for i in gl) >= 1.05 * min(vram[i] for i in gl):
+                return gl
+            print(f"[strata] two-tier GPU order: {','.join(map(str, out))} (higher PCIe link first; "
+                  f'"tier_order": "explicit" or STRATA_GPU_TIER_SORT=0 keeps {",".join(map(str, gl))})', flush=True)
+        return out    # #1760: symmetric cards keep the config's order
     out = sorted(gl, key=lambda i: sc[i])
     if out != gl:
         vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl, hip))
@@ -3154,6 +3453,10 @@ class Service:
         # since the server started (the Monitor's totals, issue #35)
         self.totals = {"since": time.time(), "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
                        "prompt_ms": 0.0, "decode_ms": 0.0,
+                       # the queue's refusals and the turn's outcomes: what the Prometheus counters read (a
+                       # request that reached the turn is one of the two, an error being neither refused nor
+                       # a success)
+                       "refused": 0, "succeeded": 0, "failed": 0,
                        "drafts_offered": 0, "drafts_accepted": 0}   # #457: the MTP drafts, summed where reported
         self.last_timings = None                         # the last finished request's, llama.cpp's names (/v1/status)
         # /metrics/prometheus' two throughput gauges need the totals as they stood at the last scrape, because
@@ -3164,6 +3467,10 @@ class Service:
         self.last_request_at = None                      # when a request last started or finished
         self.started_at = time.time()
         self.status_lock = threading.Lock()
+        self.in_flight = 0
+        self.draining = False
+        self._drain_cond = threading.Condition(self.status_lock)
+        self._last_refusal_log = 0.0                   # when the queue-full line was last printed (one per burst)
         self.mcp = None                                  # serve/mcp.py's McpHub when MCP servers are configured
         # sharing the GPU with other programs (all off by default): unload the engine after this many idle seconds,
         # only start it again when this much VRAM is free, and run this command first (e.g. to unload another
@@ -3203,68 +3510,166 @@ class Service:
     def loaded(self) -> bool:
         return not hasattr(self.engine, "alive") or self.engine.alive()
 
+    def _begin_inflight(self) -> None:
+        """Count an admitted inference request, or refuse it when draining on SIGTERM."""
+        with self.status_lock:
+            if self.draining:
+                raise EngineStarting("the server is stopping; try again shortly")
+            self.in_flight += 1
+
+    def _end_inflight(self) -> None:
+        """Release one in-flight inference request and wake a waiting drain when none remain."""
+        with self._drain_cond:
+            if self.in_flight > 0:
+                self.in_flight -= 1
+            if self.in_flight == 0:
+                self._drain_cond.notify_all()
+
+    def begin_drain(self) -> None:
+        """Stop admitting new requests while draining in-flight ones."""
+        with self._drain_cond:
+            self.draining = True
+            self._drain_cond.notify_all()
+
+    def wait_drain(self, timeout_s: float) -> bool:
+        """Wait up to `timeout_s` seconds for in-flight requests to finish."""
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        with self._drain_cond:
+            while self.in_flight > 0:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return False
+                self._drain_cond.wait(timeout=min(1.0, rem))
+            return True
+
+    def _queue_admit_locked(self) -> None:
+        """Count a request into the single turn's queue, or refuse it when draining or at the bound (status_lock held)."""
+        if self.draining:
+            raise EngineStarting("the server is stopping; try again shortly")
+        depth = self.status.get("queued", 0)
+        if MAX_QUEUE_DEPTH and depth >= MAX_QUEUE_DEPTH:
+            self.totals["refused"] = self.totals.get("refused", 0) + 1
+            why = QueueFull(
+                f"the engine's queue is full ({depth} waiting, the bound is {MAX_QUEUE_DEPTH}); "
+                f"retry in {QUEUE_RETRY_AFTER_S:g} s")
+            why.retry_after = QUEUE_RETRY_AFTER_S
+            self._log_refusal(depth)
+            raise why
+        self.status["queued"] = depth + 1
+
+    def _queue_admit(self) -> None:
+        """Count a request into the single turn's queue, or refuse it while the queue is at its bound.
+
+        The bound is STRATA_MAX_QUEUE_DEPTH (0 = unbounded, the old behaviour).  Without a bound a caller that
+        stacks requests gets no signal: at C=24 to 96 on B550 every request was accepted and the median one waited
+        23 to 103 s.  With a bound the excess is refused at once with 429 and Retry-After, so the caller can queue
+        on its own side where it can see the depth.  A refusal is counted (totals.refused) and said once per burst."""
+        with self.status_lock:
+            self._queue_admit_locked()
+
+    def _queue_requeue(self) -> None:
+        """Re-queue a later round of an already in-flight request (e.g. MCP round 2+): skip refusal only while draining."""
+        with self.status_lock:
+            if self.draining:
+                self.status["queued"] = int(self.status.get("queued", 0) or 0) + 1
+                return
+            self._queue_admit_locked()
+
+    def _log_refusal(self, depth: int) -> None:
+        """The queue-full line: one per burst, not one per refused request, because a full queue refuses a run of
+        them in a row and the console would only repeat the same fact.  Called with the status lock held."""
+        now = time.time()
+        if now - self._last_refusal_log < QUEUE_REFUSAL_LOG_INTERVAL_S:
+            return
+        self._last_refusal_log = now
+        print(f"[strata] the queue is full: {depth} waiting, the bound is {MAX_QUEUE_DEPTH}; refusing requests "
+              f"(one line per {QUEUE_REFUSAL_LOG_INTERVAL_S:g} s)", flush=True)
+
+    def _queue_release(self, state) -> None:
+        """Give back the queue slot a request reserved.
+
+        `state` is the reservation the caller holds ({"queued": True} while the request is counted).  It is given
+        back exactly once, so the streaming routes (which take the slot before the first SSE byte, so a full queue
+        is still refused with a 429 instead of a stream that cannot start) and the run path (which takes it when the
+        request starts) never count the same request twice, and never leave the depth stuck."""
+        if not state:
+            return
+        with self.status_lock:
+            if not state.get("queued"):
+                return
+            state["queued"] = False
+            depth = int(self.status.get("queued", 0) or 0)
+            if depth > 0:
+                self.status["queued"] = depth - 1
+
     def slot_action(self, slot: str, action: str, filename) -> tuple[int, dict]:
         """llama-server's POST /slots/{id}?action=save|restore {"filename": ...}: the conversation the engine holds,
         to or from a file in slot_save_path.  -> (HTTP status, body)."""
         def error(code, message):
             return code, {"error": {"code": code, "message": message,
                                     "type": "invalid_request_error" if code < 500 else "server_error"}}
-        if not self.slot_save_path or not hasattr(self.engine, "session_file"):
-            return error(501, "slot save/restore is disabled (start the server with --slot-save-path DIR)")
-        if getattr(self.engine, "batch", 0):
-            # #465 parallel requests do not hold the FIFO and share the engine's control lines: a session file
-            # could interleave with a request being admitted, so the two are not combined (the engine refuses too)
-            return error(501, "slot save/restore is not available with parallel requests (\"parallel\" / --batch)")
-        if slot != "0":
-            return error(400, "this server has one slot: 0")
-        if action not in ("save", "restore"):
-            return error(400, "action must be save or restore")
-        why = slot_filename_problem(filename)
-        if why:
-            return error(400, f"filename {why}")
-        path = os.path.join(self.slot_save_path, filename)
-        if action == "restore":
-            try:
-                os.lstat(path)                              # the engine opens it without following a link
-            except OSError:
-                return error(404, f"no saved session named {filename}")
-        self.last_request_at = time.time()                  # the idle unload counts this as activity
-        with self.status_lock:
-            self.status["queued"] += 1
-        waiting = True
+        entered = False
         try:
-            with self.fifo:
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                waiting = False
-                if not self.loaded():
-                    return error(503, "the model is not loaded")
-                with self.status_lock:
-                    self.status.update(busy=True, phase="saving the session" if action == "save"
-                                       else "restoring a session", started=time.time(), first_token=None,
-                                       prompt_tokens=None, generated=None, max_tokens=None)
+            self._begin_inflight()
+            entered = True
+            if not self.slot_save_path or not hasattr(self.engine, "session_file"):
+                return error(501, "slot save/restore is disabled (start the server with --slot-save-path DIR)")
+            if getattr(self.engine, "batch", 0):
+                # #465 parallel requests do not hold the FIFO and share the engine's control lines: a session file
+                # could interleave with a request being admitted, so the two are not combined (the engine refuses too)
+                return error(501, "slot save/restore is not available with parallel requests (\"parallel\" / --batch)")
+            if slot != "0":
+                return error(400, "this server has one slot: 0")
+            if action not in ("save", "restore"):
+                return error(400, "action must be save or restore")
+            why = slot_filename_problem(filename)
+            if why:
+                return error(400, f"filename {why}")
+            path = os.path.join(self.slot_save_path, filename)
+            if action == "restore":
                 try:
-                    if action == 'save' and getattr(self.engine, 'session_save_reclaim', False):
-                        from serve.session_save_retry import session_file
-                        r = session_file(self, action, path, SessionRefused)
-                    else:
-                        r = self.engine.session_file(action, path)
-                except SessionRefused as e:
-                    body = error(e.status, str(e))
-                    body[1]["error"]["kind"] = e.kind
-                    if e.published:
-                        body[1]["error"]["published"] = True
-                    return body
-                except ValueError as e:                     # the request itself (an invalid command)
-                    return error(400, str(e))
-                finally:
+                    os.lstat(path)                              # the engine opens it without following a link
+                except OSError:
+                    return error(404, f"no saved session named {filename}")
+            self.last_request_at = time.time()                  # the idle unload counts this as activity
+            self._queue_admit()
+            waiting = True
+            try:
+                with self.fifo:
                     with self.status_lock:
-                        self.status["busy"] = False
-                    self.last_request_at = time.time()
+                        self.status["queued"] -= 1
+                    waiting = False
+                    if not self.loaded():
+                        return error(503, "the model is not loaded")
+                    with self.status_lock:
+                        self.status.update(busy=True, phase="saving the session" if action == "save"
+                                           else "restoring a session", started=time.time(), first_token=None,
+                                           prompt_tokens=None, generated=None, max_tokens=None)
+                    try:
+                        if action == 'save' and getattr(self.engine, 'session_save_reclaim', False):
+                            from serve.session_save_retry import session_file
+                            r = session_file(self, action, path, SessionRefused)
+                        else:
+                            r = self.engine.session_file(action, path)
+                    except SessionRefused as e:
+                        body = error(e.status, str(e))
+                        body[1]["error"]["kind"] = e.kind
+                        if e.published:
+                            body[1]["error"]["published"] = True
+                        return body
+                    except ValueError as e:                     # the request itself (an invalid command)
+                        return error(400, str(e))
+                    finally:
+                        with self.status_lock:
+                            self.status["busy"] = False
+                        self.last_request_at = time.time()
+            finally:
+                if waiting:                                     # never reached the FIFO (an exception while waiting)
+                    with self.status_lock:
+                        self.status["queued"] -= 1
         finally:
-            if waiting:                                     # never reached the FIFO (an exception while waiting)
-                with self.status_lock:
-                    self.status["queued"] -= 1
+            if entered:
+                self._end_inflight()
         if action == "save":
             return 200, {"id_slot": 0, "filename": filename, "n_saved": r["tokens"], "n_written": r["bytes"],
                          "timings": {"save_ms": r["ms"]}}
@@ -3530,7 +3935,7 @@ class Service:
         print(f"[strata] {e}. {note} The next request starts the engine again."
               f"{' Its log: ' + log if log else ''}", flush=True)
 
-    def load(self):
+    def load(self, queue_state: dict | None = None, cancel: threading.Event | None = None) -> None:
         """POST /load and every generation request: start the engine now if it is unloaded (raises GpuBusy)."""
         # a request is on its way: the idle thread must not unload between this and the request's own start
         self.last_request_at = time.time()
@@ -3538,14 +3943,23 @@ class Service:
             return
         trace = getattr(self.request_trace, "record", None)
         waiting = time.perf_counter()
-        with self.status_lock:                          # #1603: waiting for the fifo to start the engine is queued, not nothing
-            self.status["queued"] += 1
-        counted = True
+        counted = not (queue_state and queue_state.get("queued"))
+        if counted:
+            self._queue_admit()
         try:
-            with self.fifo:
-                with self.status_lock:
-                    self.status["queued"] -= 1
-                counted = False
+            if cancel is None:
+                self.fifo.acquire()
+            else:
+                while True:
+                    if cancel.is_set():
+                        raise ClientGone()
+                    if self.fifo.acquire(timeout=0.25):
+                        break
+            try:
+                if counted:
+                    with self.status_lock:
+                        self.status["queued"] -= 1
+                    counted = False
                 loading = time.perf_counter()
                 if trace is not None:
                     with self.status_lock:
@@ -3553,11 +3967,15 @@ class Service:
                         trace["state"] = "loading"
                 try:
                     self.ensure_loaded()
+                    if cancel is not None and cancel.is_set():
+                        raise ClientGone()
                 finally:
                     if trace is not None:
                         with self.status_lock:
                             trace["load_s"] += round(time.perf_counter() - loading, 3)
                             trace["state"] = "queued"
+            finally:
+                self.fifo.release()
         finally:
             if counted:
                 with self.status_lock:
@@ -3905,13 +4323,19 @@ class Service:
     @contextlib.contextmanager
     def _turn(self, cancel=None):
         """The engine's single turn (self.fifo) for an image encode.  #1999: a client that leaves while this request
-        waits for it gives its place up (ClientGone), as a queued generation does (#1619)."""
-        if cancel is None:
-            self.fifo.acquire()
-        else:
-            while not self.fifo.acquire(timeout=0.25):
-                if cancel.is_set():
-                    raise ClientGone()
+        waits for it gives its place up (ClientGone), as a queued generation does (#1619).  #1608: the wait itself
+        is bounded (FIFO_WAIT_S): a turn that never frees up ends the request with a loud error, not a wait for
+        good."""
+        deadline = None if not FIFO_WAIT_S else time.monotonic() + FIFO_WAIT_S
+        while True:
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                raise ModelBusy(f"the engine's turn did not free up in {FIFO_WAIT_S:g} s; try again when the "
+                                "running request has finished")
+            if self.fifo.acquire(timeout=0.25 if left is None else min(0.25, left)):
+                break
+            if cancel is not None and cancel.is_set():
+                raise ClientGone()
         try:
             yield
         finally:
@@ -4174,18 +4598,23 @@ class Service:
                   f"{el:.0f} s", flush=True)
         return now
 
-    def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
-        """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits."""
+    def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
+             queue_state=None) -> Iterator[tuple[str, object]]:
+        """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits.
+
+        `queue_state`: the queue slot the caller already took (the streaming routes take it before the first SSE
+        byte, so a full queue is refused with a 429 instead of a stream that cannot start).  None: take it here."""
         ka = self.keep_awake
         if ka is not None:
             ka.acquire()
         try:
-            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force)
+            yield from self._run(ids, thinking, tools, max_new, sampling, cancel, force, queue_state=queue_state)
         finally:
             if ka is not None:
                 ka.release()
 
-    def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None) -> Iterator[tuple[str, object]]:
+    def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
+             queue_state=None) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
         # the model card's sampling for this thinking state, then the config's block, then the Chat settings shared with
@@ -4264,8 +4693,15 @@ class Service:
         par = bool(getattr(self.engine, "batch", 0))
         st = {} if par else self.status
         rate = collections.deque(maxlen=32) if par else self.rate
-        with self.status_lock:
-            self.status["queued"] += 1
+        if queue_state is None:                # the caller took the slot already (a stream: before the first SSE byte)
+            self._queue_admit()
+            queue_state = {"queued": True}
+        elif not queue_state.get("queued"):
+            if "queued" in queue_state:
+                self._queue_requeue()
+            else:
+                self._queue_admit()
+            queue_state["queued"] = True
         try:
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
@@ -4275,21 +4711,31 @@ class Service:
                 # a client that left while queued gives its place up instead of taking the turn only to cancel there
                 got = False
                 try:
-                    while not got:
-                        got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
-                        if got:
-                            turn.callback(self.fifo.release)
-                        elif cancel.is_set():
-                            break
-                        else:
-                            yield "ping", None
+                    if REQUEST_DEADLINE_S:
+                        beat = time.monotonic()
+                        while not got:
+                            got = self.fifo.acquire(timeout=min(QUEUE_BEAT_S, 0.1))
+                            if got:
+                                turn.callback(self.fifo.release)
+                            elif cancel.is_set():
+                                break
+                            elif time.monotonic() - beat >= QUEUE_BEAT_S:
+                                beat = time.monotonic()
+                                yield "ping", None
+                    else:
+                        while not got:
+                            got = self.fifo.acquire(timeout=QUEUE_BEAT_S)
+                            if got:
+                                turn.callback(self.fifo.release)
+                            elif cancel.is_set():
+                                break
+                            else:
+                                yield "ping", None
                 except BaseException:                    # the consumer closed us at a ping: no longer queued
-                    with self.status_lock:
-                        self.status["queued"] -= 1
+                    self._queue_release(queue_state)
                     raise
                 if not got:                              # cancelled while queued
-                    with self.status_lock:
-                        self.status["queued"] -= 1
+                    self._queue_release(queue_state)
                     yield "done", {"finish": "cancel", "completion_tokens": 0, "reused": 0, "timings": None,
                                    "reasoning_tokens": 0, "reasoning_recoveries": 0}
                     return
@@ -4299,8 +4745,8 @@ class Service:
                         if trace is not None:
                             trace["queue_s"] += round(time.perf_counter() - waiting, 3)
                             trace["state"] = "generating"
-                        if not par:
-                            self.status["queued"] -= 1
+                    if not par:
+                        self._queue_release(queue_state)  # it has the turn now: it is not waiting any more
                     # issue #27: it died in an earlier request (or was unloaded) - start it again instead of failing
                     # (parallel requests do not hold the fifo: one of them starts it, the others wait for that).
                     # #1603: a parallel request stays counted as queued until it is registered as running below -
@@ -4314,12 +4760,11 @@ class Service:
                                 self.ensure_loaded()
                     except BaseException:
                         if par:
-                            with self.status_lock:
-                                self.status["queued"] -= 1
+                            self._queue_release(queue_state)
                         raise
+                    if par:
+                        self._queue_release(queue_state)  # #1603: a parallel request is registered as running below
                     with self.status_lock:
-                        if par:
-                            self.status["queued"] -= 1
                         st.update(busy=True, phase="reading the prompt", prompt_tokens=len(ids),
                                   generated=0, started=time.time(), first_token=None, tool=None, tail="",
                                   max_tokens=max_new, reasoning_recoveries=0, thinking_budget=budget)
@@ -4588,6 +5033,12 @@ class Service:
                                 "drafts_accepted": last.get("drafts_accepted")})
                             t = self.totals
                             t["requests"] += 1
+                            # the turn's outcome: an error is a failure, a disconnect and a cancel are not (the
+                            # client went away, the request was not refused and the server did not fail)
+                            if finish == "error":
+                                t["failed"] = t.get("failed", 0) + 1
+                            else:
+                                t["succeeded"] = t.get("succeeded", 0) + 1
                             t["prompt_tokens"] += seen
                             t["reused"] += last.get("reused") or 0
                             t["output_tokens"] += n
@@ -4738,7 +5189,7 @@ def _debug_req(api, req, messages, tools, max_new, thinking, prompt_tokens):
 
 # ------------------------------------------------------------------------------------------------ MCP tool loop
 def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new, max_req, sampling, cancel,
-                 mcp_names):
+                 mcp_names, queue_state=None):
     """Service.run with the MCP tools executed here: the model writes a call to an MCP tool, the server runs it, adds
     the call and its result to the conversation and lets the model continue - up to `max_rounds` times.  Yields what
     Service.run yields (text, thinking, the request's own tool calls) plus ("mcp", {...}) for the tool activity, and
@@ -4746,13 +5197,19 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
 
     `mcp_names`: the MCP tools this request offered; any other call is one of the request's own tools and ends the
     turn as always (the client answers it).  MCP calls written in the same answer are then not run (their results
-    could not reach the model before the client's)."""
+    could not reach the model before the client's).
+
+    `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run).  Every round reuses
+    that slot dict so later rounds re-queue through `_queue_requeue` (subject to the queue bound unless draining)."""
     max_rounds = int(hub.settings["max_rounds"])
     total, rounds, done = 0, 0, None
     messages = list(messages)
+    if queue_state is None:
+        queue_state = {}
     while True:
         text, reasoning, calls, own_calls = [], [], [], 0
-        for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel):
+        for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel,
+                               queue_state=queue_state):
             if kind == "done":
                 done = x
                 continue
@@ -4856,9 +5313,11 @@ def prompt_progress(svc: Service):
             "time_ms": int(getattr(engine, "progress_ms", 0) or 0)}
 
 
-def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None):
+def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None,
+                  queue_state=None):
     """`run`: the events to send instead of Service.run's (run_with_mcp); its ("mcp", {...}) items become chunks with
-    an empty delta and a `strata_mcp` field, which only the web app reads.  `force`: see Service.run."""
+    an empty delta and a `strata_mcp` field, which only the web app reads.  `force`: see Service.run.
+    `queue_state`: the queue slot the caller took before the first SSE byte (see Service.run)."""
     cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
     model = svc.model_for(req)
     # llama.cpp's flag, and its default: a client that wants prompt progress asks for it, and nothing changes for one
@@ -4873,7 +5332,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     calls = 0
     streamed = {}                                  # tool call id -> index, for calls sent piece by piece
     finished = set()                               # ... and the ones whose final tool_call came (#211)
-    for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force):
+    for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force,
+                                                       queue_state=queue_state):
         if kind == "ping":
             # a PP line: the prompt is being read and there is nothing to say yet.  It used to be only the SSE comment;
             # now it carries the progress when the client asked, and stays the comment when there is nothing to report.
@@ -4988,7 +5448,8 @@ def structured_chunks(chunks, validator):
 
 
 # ------------------------------------------------------------------------------------------------ Anthropic
-def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, force=None):
+def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, force=None, queue_state=None):
+    """`queue_state`: the queue slot the caller took before the first SSE byte (see Service.run)."""
     mid = "msg_" + uuid.uuid4().hex[:24]
     yield "message_start", {"type": "message_start", "message": {
         "id": mid, "type": "message", "role": "assistant", "model": svc.model_for(req), "content": [],
@@ -4999,7 +5460,7 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
         return ("content_block_stop", {"type": "content_block_stop", "index": index})
 
     streamed, finished = set(), set()              # calls sent piece by piece; those whose final tool_call came (#211)
-    for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force):
+    for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force, queue_state=queue_state):
         if kind == "ping":
             yield None
             continue
@@ -5105,6 +5566,34 @@ def body_limit() -> int:
     return mib << 20 if mib > 0 else CHUNKED_BODY_MAX
 
 
+class IdleWriter:
+    """#1608: the response writer with an idle bound.  One write may not wait longer than WRITE_IDLE_S for the
+    client to read it.  The bound is on a blocked write, not on the gap between writes: an SSE stream is idle
+    between tokens by design, and a healthy client drains the buffer as it fills and never notices the bound.  A
+    client that stopped reading fills the buffer, the write blocks and the timeout ends it - that is a client
+    disconnect, not a server error."""
+
+    def __init__(self, wfile, sock):
+        self._w, self._sock = wfile, sock
+
+    def write(self, data):
+        idle = WRITE_IDLE_S
+        if not idle:
+            return self._w.write(data)
+        old = self._sock.gettimeout()
+        try:
+            self._sock.settimeout(idle)
+            return self._w.write(data)
+        finally:
+            self._sock.settimeout(old)
+
+    def flush(self):
+        return self._w.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__["_w"], name)
+
+
 class BadBody(Exception):
     """A request body that cannot be read (a malformed or oversized chunked body): the status and the sentence."""
 
@@ -5117,10 +5606,22 @@ def make_handler(svc: Service):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"                       # SSE ends by closing the connection
 
+        # The socket's read timeout: a client that connects and says nothing is disconnected instead of holding the
+        # request thread for good (StreamRequestHandler.setup applies it to the connection).  0 means off, the old
+        # behaviour; the default is HTTP_TIMEOUT_S (30 s).
+        timeout = HTTP_TIMEOUT_S if HTTP_TIMEOUT_S > 0 else None
+
         record = None                                       # #332: this request's monitor record, if kept
         watch_done = None                                   # #430 #431: stops this request's disconnect watcher
+        deadline_hit = False
         body_read = False                                   # whether a handler took this request's body
         DRAIN_SECONDS = 5                                   # the longest an unread body is read and dropped
+
+        def setup(self):
+            # #1608: every write of the response phase is bounded (IdleWriter): a client that stopped reading
+            # cannot pin this thread for good.  The reads (the request body) keep their own bounds.
+            super().setup()
+            self.wfile = IdleWriter(self.wfile, self.connection)
 
         def log_message(self, fmt, *args):
             pass
@@ -5281,30 +5782,61 @@ def make_handler(svc: Service):
             self.send_header("Connection", "close")
             super().end_headers()
 
-        def _watch_client(self, cancel: threading.Event) -> None:
+        def _watch_client(self, cancel: threading.Event, deadline: float | None = None) -> None:
             """#430 #431: cancel the request as soon as its client hangs up.  A non-streamed request writes nothing
             until it ends, and a streamed one only a keep-alive per prompt chunk (and the first write after a hang-up
             usually still succeeds), so a dropped request kept the engine busy until its answer or the whole prompt
             was done.  Every 0.5 s: the socket readable with nothing to read (EOF) means the client closed it.  A
-            request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up."""
+            request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up.
+            When `deadline` (monotonic) is set, the same watcher also ends the request once that time passes."""
             done = self.watch_done = threading.Event()
+            self.deadline_hit = False
             sock = self.connection
 
+            def check_socket() -> bool:
+                try:
+                    readable, _, _ = select.select([sock], [], [], 0)
+                    gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+                except socket.timeout:
+                    return False                          # #1608: the socket had the write bound set on it: no hang-up
+                except (ConnectionError, TimeoutError):
+                    gone = True
+                except (OSError, ValueError):            # the socket was closed here: the request has ended
+                    return True
+                if gone:
+                    self._note(outcome="disconnected")
+                    cancel.set()
+                    return True
+                return False
+
             def watch():
-                while not done.wait(0.5) and not cancel.is_set():
-                    try:
-                        readable, _, _ = select.select([sock], [], [], 0)
-                        gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
-                    except (ConnectionError, TimeoutError):
-                        gone = True
-                    except (OSError, ValueError):            # the socket was closed here: the request has ended
-                        return
-                    if gone:
-                        self._note(outcome="disconnected")
+                if deadline is None:
+                    while not done.wait(0.5) and not cancel.is_set():
+                        if check_socket():
+                            return
+                    return
+                while not cancel.is_set():
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        self.deadline_hit = True
+                        self._note(outcome="deadline")
                         cancel.set()
+                        return
+                    if done.wait(min(0.5, rem)):
+                        return
+                    if time.monotonic() >= deadline:
+                        self.deadline_hit = True
+                        self._note(outcome="deadline")
+                        cancel.set()
+                        return
+                    if check_socket():
                         return
 
             threading.Thread(target=watch, daemon=True, name="strata-client-watch").start()
+
+        def _deadline_message(self) -> str:
+            return (f"the request did not finish within its deadline ({REQUEST_DEADLINE_S:g} s; "
+                    "STRATA_REQUEST_DEADLINE_S sets this, 0 = off)")
 
         def _note(self, **values):
             """#332: what the monitor shows about this request (nothing when the monitor is off)."""
@@ -5341,6 +5873,8 @@ def make_handler(svc: Service):
             self.end_headers()
 
         def _json(self, code, obj, headers=None):
+            if getattr(self, "answer_started", False):
+                raise RuntimeError("cannot write HTTP status after response started")
             if self.record is not None:
                 with svc.status_lock:
                     self.record["http_status"] = code
@@ -5572,13 +6106,19 @@ def make_handler(svc: Service):
                 self._json(409 if r == "busy" else 200, {"status": r})
                 return
             if path == "/load":                              # load now, e.g. ahead of a request
+                entered = False
                 try:
+                    svc._begin_inflight()
+                    entered = True
                     svc.load()
                     self._json(200, {"status": "loaded"})
-                except GpuBusy as e:
+                except (GpuBusy, EngineStarting) as e:
                     ra = getattr(e, "retry_after", None)
                     self._json(503, {"error": {"type": "server_error", "message": str(e)}},
                                headers={"Retry-After": int(ra)} if ra else None)
+                finally:
+                    if entered:
+                        svc._end_inflight()
                 return
             try:
                 req = json.loads(self._body() or b"{}")
@@ -5601,16 +6141,23 @@ def make_handler(svc: Service):
                         if result == "busy":
                             raise ModelBusy("a request is running or queued")
                     else:
-                        if not svc.fifo.acquire(blocking=False):
-                            raise ModelBusy("a request is running or queued")
+                        entered = False
                         try:
-                            with svc.status_lock:
-                                if svc.status.get("busy") or svc.status.get("queued"):
-                                    raise ModelBusy("a request is running or queued")
-                            svc.ensure_loaded()
-                            svc.last_request_at = time.time()
+                            svc._begin_inflight()
+                            entered = True
+                            if not svc.fifo.acquire(blocking=False):
+                                raise ModelBusy("a request is running or queued")
+                            try:
+                                with svc.status_lock:
+                                    if svc.status.get("busy") or svc.status.get("queued"):
+                                        raise ModelBusy("a request is running or queued")
+                                svc.ensure_loaded()
+                                svc.last_request_at = time.time()
+                            finally:
+                                svc.fifo.release()
                         finally:
-                            svc.fifo.release()
+                            if entered:
+                                svc._end_inflight()
                         result = "loaded"
                     self._json(200, {"status": result, **svc.v1_status()})
                     return
@@ -5631,13 +6178,19 @@ def make_handler(svc: Service):
                     self._responses(req)
                 elif path.startswith("/slots/"):
                     query = parse_qs(self.path.partition("?")[2])
+                    headers = None
                     try:
                         code, body = svc.slot_action(path[len("/slots/"):], (query.get("action") or [""])[0],
                                                      req.get("filename"))
                     except EngineDied as e:                  # EngineSilent included: the engine was ended
                         code, body = 500, {"error": {"code": 500, "message": str(e) + "; the next request starts "
                                                      "the engine again", "type": "server_error"}}
-                    self._json(code, body)
+                    except QueueFull as e:
+                        ra = getattr(e, "retry_after", None)
+                        code, body = 429, {"error": {"code": 429, "type": "queue_full", "message": str(e),
+                                                     "retry_after_s": ra}}
+                        headers = {"Retry-After": str(int(ra))} if ra else None
+                    self._json(code, body, headers=headers)
                 elif path == "/v1/chat/completions":
                     self._openai(req)
                 elif path == "/v1/messages":
@@ -5649,21 +6202,37 @@ def make_handler(svc: Service):
                 else:
                     self._json(404, {"error": {"message": "not found"}})
             except EngineNonFinite as e:                    # #879, twice: not the request's fault
+                if getattr(self, "answer_started", False):
+                    raise
                 print(f"[strata] 503: {e}", flush=True)
                 self._json(503, responses_error_body(str(e), "server_error") if path == "/v1/responses"
                            else {"error": {"type": "server_error", "message": str(e)}})
             except ValueError as e:
+                if getattr(self, "answer_started", False):
+                    raise
                 print(f"[strata] 400 invalid request: {e}", flush=True)
                 if path == "/v1/responses":
                     self._json(400, responses_error_body(str(e)))
                 else:
                     self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
             except ModelBusy as e:
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(409, {"error": {"type": "model_busy", "message": str(e)}})
+            except QueueFull as e:                        # the queue is at its bound: refuse now, not in a minute
+                if getattr(self, "answer_started", False):
+                    raise
+                ra = getattr(e, "retry_after", None)
+                self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                           headers={"Retry-After": str(int(ra))} if ra else None)
             except StructuredOutputError as e:
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(502, {"error": {"type": "structured_output_failed", "code": "structured_output_failed",
                                           "message": str(e)}})
-            except (GpuBusy, EngineStarting) as e:
+            except (GpuBusy, EngineStarting, EngineBusy) as e:   # #1608: the control lines did not free up
+                if getattr(self, "answer_started", False):
+                    raise
                 ra = getattr(e, "retry_after", None)       # #1997 / #1994: a refusal that is worth retrying
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}},
                            headers={"Retry-After": int(ra)} if ra else None)
@@ -5679,12 +6248,22 @@ def make_handler(svc: Service):
                                   "message": f"the request is malformed ({type(e).__name__}: {e})"}}
                 self._json(400, responses_error_body(body["error"]["message"]) if path == "/v1/responses" else body)
             except EngineDied as e:                          # before the answer started (not streamed)
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(503, {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}})
             except EngineStuck as e:                         # an unload or restart that could not end the engine
+                if getattr(self, "answer_started", False):
+                    raise
                 self._json(503, {"error": {"type": "server_error", "message": str(e)}})
 
             except ClientGone:                               # #1999: the client left while the request was prepared
-                self._note(outcome="disconnected")
+                if self.deadline_hit:
+                    if not getattr(self, "answer_started", False):
+                        msg = self._deadline_message()
+                        self._json(503, responses_error_body(msg, "server_error", code="server_error")
+                                   if path == "/v1/responses" else {"error": {"type": "server_error", "message": msg}})
+                else:
+                    self._note(outcome="disconnected")
             except OSError:
                 self._note(outcome="disconnected")
                 raise                                        # as before #332: the server's own handling
@@ -5702,30 +6281,46 @@ def make_handler(svc: Service):
 
         def _images(self, req):
             """POST /v1/images/generations (serve/images.py): one sd-cli job in the GPU's turn."""
-            gen = svc.images
-            if gen is None:
-                self._json(404, {"error": {"type": "invalid_request_error", "code": "images_not_set_up",
-                                           "message": "image generation is not set up on this server (run setup "
-                                                      "with --images qwen-image)"}})
-                return
-            job = images_api.parse_request(req, gen.cfg)        # ImageRequestError (a ValueError): 400
-            svc.last_request_at = time.time()
-            cancel = threading.Event()
-            self._watch_client(cancel)
-            print(f"[strata] image: {job['width']}x{job['height']}, n={job['n']}, {job['steps']} steps, "
-                  f"seed {job['seed']}", flush=True)
+            entered = False
             try:
-                with images_api.gpu_turn(svc, gen, job, cancel) as policy:
-                    images, figures = gen.run(job, cancel)
-            except images_api.ImageJobFailed as e:
-                self._json(500, {"error": {"type": "server_error", "code": "image_generation_failed",
-                                           "message": str(e)}})
-                return
-            figures["gpu_policy"] = policy
-            print(f"[strata] image done in {figures['seconds']:.1f} s ({policy})", flush=True)
-            host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
-            scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else "http"
-            self._json(200, gen.response(images, job, figures, f"{scheme}://{host}"))
+                svc._begin_inflight()
+                entered = True
+                gen = svc.images
+                if gen is None:
+                    self._json(404, {"error": {"type": "invalid_request_error", "code": "images_not_set_up",
+                                               "message": "image generation is not set up on this server (run setup "
+                                                          "with --images qwen-image)"}})
+                    return
+                deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
+                job = images_api.parse_request(req, gen.cfg)        # ImageRequestError (a ValueError): 400
+                svc.last_request_at = time.time()
+                cancel = threading.Event()
+                self._watch_client(cancel, deadline)
+                print(f"[strata] image: {job['width']}x{job['height']}, n={job['n']}, {job['steps']} steps, "
+                      f"seed {job['seed']}", flush=True)
+                try:
+                    with images_api.gpu_turn(svc, gen, job, cancel) as policy:
+                        images, figures = gen.run(job, cancel)
+                except images_api.ImageQueueFull as e:
+                    ra = getattr(e, "retry_after", None)
+                    self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                               headers={"Retry-After": str(int(ra))} if ra else None)
+                    return
+                except images_api.ImageJobFailed as e:
+                    if self.deadline_hit:
+                        self._json(503, {"error": {"type": "server_error", "message": self._deadline_message()}})
+                        return
+                    self._json(500, {"error": {"type": "server_error", "code": "image_generation_failed",
+                                               "message": str(e)}})
+                    return
+                figures["gpu_policy"] = policy
+                print(f"[strata] image done in {figures['seconds']:.1f} s ({policy})", flush=True)
+                host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+                scheme = "https" if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else "http"
+                self._json(200, gen.response(images, job, figures, f"{scheme}://{host}"))
+            finally:
+                if entered:
+                    svc._end_inflight()
 
         def _props(self):
             model = parse_qs(urlsplit(self.path).query).get("model", [svc.model])[0]
@@ -5928,6 +6523,22 @@ def make_handler(svc: Service):
                 items.close()
 
         def _openai(self, req):
+            """The OpenAI chat route: it holds one queue slot, taken before the prompt work,
+            and gives it back on every way out (the answer, a refusal, a disconnect, a
+            failure in prepare or generation)."""
+            entered = False
+            queue_state = {}
+            try:
+                svc._begin_inflight()
+                entered = True
+                return self._openai_request(req, queue_state)
+            finally:
+                svc._queue_release(queue_state)
+                if entered:
+                    svc._end_inflight()
+
+        def _openai_request(self, req, queue_state):
+            deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
             req = svc.with_shared(req, "openai")
             bias_api.normalize(req.get("logit_bias"), len(getattr(svc.tok, "tokens", ())) or None)
             messages, tools, kw = openai_to_messages(req)
@@ -5938,7 +6549,17 @@ def make_handler(svc: Service):
             messages, validator = prepare_format(req.get("response_format"), messages)
             if validator is not None and (tools or req.get("strata_mcp")):
                 raise ValueError("structured response_format with tools/MCP is not supported")
-            svc.load()
+            # the queue slot is taken before the engine load and the prompt work (tokenizing,
+            # fetching tool images), so a queue at its bound refuses the request before either
+            try:
+                take_queue_slot(svc, queue_state)
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
+            cancel = threading.Event()
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before load and prepare, which can take long)
+            svc.load(queue_state=queue_state, cancel=cancel)
             max_req = max_new = int(req.get("max_completion_tokens") or req.get("max_tokens") or 0)   # 0/-1: the rest
             bias_api.validate_request(req, svc.engine, len(getattr(svc.tok, "tokens", ())) or None)
             use_mcp = req.get("strata_mcp") is True and svc.mcp is not None      # the web app's opt-in (serve/mcp.py)
@@ -5955,20 +6576,29 @@ def make_handler(svc: Service):
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
-            cancel = threading.Event()
-            self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
+            if not req.get("stream"):
+                run = run_with_mcp(svc, svc.mcp, messages, tools, kw, ids, thinking, max_new, max_req, req, cancel,
+                                   {t["name"] for t in extra},
+                                   queue_state=queue_state) if use_mcp else None
+                chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run,
+                                       force=force, queue_state=queue_state)
+                if validator is not None:
+                    chunks = structured_chunks(chunks, validator)
+                chunks = self._capture(chunks, "openai")
+                return self._json(200, openai_collect(chunks))
+            # the queue slot is already held: it was taken before prepare, so the stream and
+            # the non-stream branch share it and a full queue was refused before the first byte
             run = run_with_mcp(svc, svc.mcp, messages, tools, kw, ids, thinking, max_new, max_req, req, cancel,
-                               {t["name"] for t in extra}) if use_mcp else None
-            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force)
+                               {t["name"] for t in extra}, queue_state=queue_state) if use_mcp else None
+            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force,
+                                   queue_state=queue_state)
             if validator is not None:
                 chunks = structured_chunks(chunks, validator)
             chunks = self._capture(chunks, "openai")
-            if not req.get("stream"):
-                return self._json(200, openai_collect(chunks))
-            self._sse()
             try:
+                self._sse()
                 for c in chunks:
                     if c is None:
                         self.wfile.write(b": keep-alive\n\n")      # an SSE comment: clients ignore it
@@ -5976,10 +6606,15 @@ def make_handler(svc: Service):
                         self.wfile.write(b"data: " + json.dumps(c, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
                 self.wfile.write(b"data: [DONE]\n\n")
-            except OSError:
-                self._note(outcome="disconnected")
+            except (OSError, ClientGone) as e:
+                if not (isinstance(e, ClientGone) and self.deadline_hit):
+                    self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 chunks.close()
+            except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
+                err = {"error": {"type": "server_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
             except EngineDied as e:                          # mid-stream: say so, then end the stream properly
                 err = {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}}
                 self._note(error=err["error"])
@@ -5990,6 +6625,10 @@ def make_handler(svc: Service):
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
             except ValueError as e:                          # the engine's ERR after the stream started: the
                 err = {"error": {"type": "server_error", "message": str(e)}}   # headers are sent, so no 400 now
+                self._note(error=err["error"])
+                self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
+            except QueueFull as e:                          # backstop: the queue filled up inside the stream
+                err = {"error": {"type": "queue_full", "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n")
 
@@ -6008,7 +6647,26 @@ def make_handler(svc: Service):
 
         def _responses(self, req):
             """#451: POST /v1/responses - OpenAI's Responses API, stateless (serve/responses.py), on the chat path.
-            Errors use the Responses format; once the stream has started they arrive as a response.failed event."""
+            Errors use the Responses format; once the stream has started they arrive as a
+            response.failed event.  It holds one queue slot, taken before the prompt work,
+            and gives it back on every way out."""
+            entered = False
+            queue_state = {}
+            try:
+                svc._begin_inflight()
+                entered = True
+                return self._responses_request(req, queue_state)
+            except EngineStarting as e:
+                if getattr(self, "answer_started", False):
+                    raise
+                return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
+            finally:
+                svc._queue_release(queue_state)
+                if entered:
+                    svc._end_inflight()
+
+        def _responses_request(self, req, queue_state):
+            deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
             try:
                 title = (responses_api.thread_title_events(req, svc.model_for(req))
                          if svc.codex_thread_titles else None)
@@ -6017,26 +6675,34 @@ def make_handler(svc: Service):
             if title is not None:
                 return self._responses_ready(req, title)
             cancel = threading.Event()
-            self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before prepare, which can take long)
             try:
-                ids, thinking, tools, max_new, asm, validator, req = self._responses_prepare(req, cancel)
+                ids, thinking, tools, max_new, asm, validator, req = self._responses_prepare(
+                    queue_state, req, cancel)
             except ClientGone:
+                if self.deadline_hit:
+                    return self._json(503, responses_error_body(self._deadline_message(), "server_error",
+                                                                code="server_error"))
                 self._note(outcome="disconnected")
                 return
             except ResponsesError as e:
                 return self._json(e.status, e.body())
             except ModelBusy as e:
                 return self._json(409, responses_error_body(str(e), "server_error", code="model_busy"))
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, responses_error_body(str(e), "server_error", code="queue_full"),
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
             except (GpuBusy, EngineStarting, EngineStuck, EngineDied) as e:
                 return self._json(503, responses_error_body(str(e), "server_error", code="server_error"))
 
             def check(text, finish):
                 return validated_json(text, validator, finish)
 
-            def events():
+            def events(queue_state=None):
                 yield from asm.start()
                 done = None
-                for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel):
+                for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, queue_state=queue_state):
                     if kind == "ping":
                         yield None
                     elif kind == "event":
@@ -6045,8 +6711,8 @@ def make_handler(svc: Service):
                         done = x
                 if done is not None and done["finish"] != "cancel" and not cancel.is_set():
                     yield from asm.finish(done, check)
-            items = self._capture(events(), "responses")
             if not req.get("stream"):
+                items = self._capture(events(queue_state), "responses")
                 try:
                     result = responses_api.collect(items)
                 except StructuredOutputError as e:
@@ -6060,7 +6726,9 @@ def make_handler(svc: Service):
                 except ValueError as e:                      # the engine's ERR line
                     return self._json(500, responses_error_body(str(e), "server_error", code="server_error"))
                 return self._json(200, result)
-            self._sse()
+            # the queue slot is already held: it was taken before prepare, so the stream and
+            # the non-stream branch share it and a full queue was refused before the first byte
+            items = self._capture(events(queue_state), "responses")
             last = time.monotonic()
 
             def send(e):
@@ -6068,6 +6736,7 @@ def make_handler(svc: Service):
                                  json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
 
             try:
+                self._sse()
                 for e in items:
                     if e is None:
                         # Codex's idle timeout (5 minutes by default) counts events, not SSE comments: while a long
@@ -6081,16 +6750,23 @@ def make_handler(svc: Service):
                         send(e)
                         last = time.monotonic()
                     self.wfile.flush()
-            except OSError:
-                self._note(outcome="disconnected")
+            except (OSError, ClientGone) as e:
+                if not (isinstance(e, ClientGone) and self.deadline_hit):
+                    self._note(outcome="disconnected")
                 cancel.set()                                 # client went away: stop the engine
                 items.close()
+            except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
+                self._responses_failed(asm, str(e), "server_error", send)
+            except ResponsesError as e:
+                self._responses_failed(asm, str(e), e.code or "server_error", send)
             except EngineDied as e:                          # mid-stream: response.failed, then the stream ends
                 self._responses_failed(asm, f"{e}; the next request restarts it", "server_error", send)
             except StructuredOutputError as e:
                 self._responses_failed(asm, str(e), "structured_output_failed", send)
             except ValueError as e:                          # the engine's ERR after the stream started
                 self._responses_failed(asm, str(e), "server_error", send)
+            except QueueFull as e:                          # backstop: the queue filled up inside the stream
+                self._responses_failed(asm, str(e), "queue_full", send)
 
         def _responses_failed(self, asm, message, code, send):
             e = asm.failed(message, code)
@@ -6101,7 +6777,7 @@ def make_handler(svc: Service):
             except OSError:
                 pass
 
-        def _responses_prepare(self, req, cancel=None):
+        def _responses_prepare(self, queue_state, req, cancel=None):
             responses_api.check_request(req)
             messages = responses_api.input_messages(req)
             tools, names, skipped = responses_api.request_tools(req)
@@ -6133,7 +6809,10 @@ def make_handler(svc: Service):
                 check_request_sampling(req)                   # the request is also the sampling dict (see below)
             except ValueError as e:                           # its message starts with the field's name: the param
                 raise ResponsesError(str(e), str(e).partition(":")[0]) from None
-            svc.load()
+            # the queue slot is taken before the engine load and the prompt work (tokenizing,
+            # the tool images), so a queue at its bound refuses the request before either runs
+            take_queue_slot(svc, queue_state)
+            svc.load(queue_state=queue_state, cancel=cancel)
             # #924 (opt-in): a Codex compaction request is rendered with its conversation's tools, so its prompt
             # starts as the cached one did; the parser and the response keep the request's own tools
             shown = responses_api.prompt_tools(req, tools) if svc.codex_compaction_cache else tools
@@ -6171,7 +6850,33 @@ def make_handler(svc: Service):
             self._json(200, {"input_tokens": len(svc.encode_prompt(messages, tools, kw, store=False))})
 
         def _anthropic(self, req):
-            svc.load()
+            """The Anthropic route: it holds one queue slot, taken before the prompt work, and
+            gives it back on every way out (the answer, a refusal, a disconnect, a failure
+            in prepare or generation)."""
+            entered = False
+            queue_state = {}
+            try:
+                svc._begin_inflight()
+                entered = True
+                return self._anthropic_request(req, queue_state)
+            finally:
+                svc._queue_release(queue_state)
+                if entered:
+                    svc._end_inflight()
+
+        def _anthropic_request(self, req, queue_state):
+            deadline = time.monotonic() + REQUEST_DEADLINE_S if REQUEST_DEADLINE_S else None
+            # the queue slot is taken before the engine load and the prompt work (tokenizing,
+            # the tool images), so a queue at its bound refuses the request before either runs
+            try:
+                take_queue_slot(svc, queue_state)
+            except QueueFull as e:
+                ra = getattr(e, "retry_after", None)
+                return self._json(429, {"error": {"type": "queue_full", "message": str(e)}},
+                                  headers={"Retry-After": str(int(ra))} if ra else None)
+            cancel = threading.Event()
+            self._watch_client(cancel, deadline)             # #430 #431 (#1999: before load and prepare, which can take long)
+            svc.load(queue_state=queue_state, cancel=cancel)
             req = svc.with_shared(req, "anthropic")
             messages, tools, kw = anthropic_to_messages(req, svc.anthropic_think_unasked)
             self._no_local_images(messages)
@@ -6182,16 +6887,20 @@ def make_handler(svc: Service):
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
-            cancel = threading.Event()
-            self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
-            events = anthropic_events(svc, req, ids, thinking, tools, max_new, cancel, force=force)
-            events = self._capture(events, "anthropic")
             if not req.get("stream"):
+                events = anthropic_events(svc, req, ids, thinking, tools, max_new, cancel,
+                                          force=force, queue_state=queue_state)
+                events = self._capture(events, "anthropic")
                 return self._json(200, anthropic_collect(events))
-            self._sse()
+            # the queue slot is already held: it was taken before prepare, so the stream and
+            # the non-stream branch share it and a full queue was refused before the first byte
+            events = anthropic_events(svc, req, ids, thinking, tools, max_new, cancel, force=force,
+                                      queue_state=queue_state)
+            events = self._capture(events, "anthropic")
             try:
+                self._sse()
                 for item in events:
                     if item is None:
                         self.wfile.write(b": keep-alive\n\n")
@@ -6200,15 +6909,32 @@ def make_handler(svc: Service):
                         self.wfile.write(f"event: {name}\n".encode() + b"data: " +
                                          json.dumps(e, ensure_ascii=False).encode() + b"\n\n")
                     self.wfile.flush()
-            except OSError:
-                self._note(outcome="disconnected")
+            except (OSError, ClientGone) as e:
+                if not (isinstance(e, ClientGone) and self.deadline_hit):
+                    self._note(outcome="disconnected")
                 cancel.set()
                 events.close()
+            except (GpuBusy, EngineStarting, EngineBusy, EngineStuck, ModelBusy) as e:
+                err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            except StructuredOutputError as e:
+                err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            except QueueFull as e:
+                err = {"type": "error", "error": {"type": "queue_full", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
             except EngineDied as e:                          # mid-stream: Anthropic's error event
                 err = {"type": "error", "error": {"type": "api_error", "message": f"{e}; the next request restarts it"}}
                 self._note(error=err["error"])
                 self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
             except ValueError as e:                          # the engine's ERR after the stream started
+                err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
+                self._note(error=err["error"])
+                self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
+            except QueueFull as e:                          # backstop: the queue filled up inside the stream
                 err = {"type": "error", "error": {"type": "api_error", "message": str(e)}}
                 self._note(error=err["error"])
                 self.wfile.write(b"event: error\ndata: " + json.dumps(err).encode() + b"\n\n")
@@ -6224,6 +6950,43 @@ class Server(ThreadingHTTPServer):
     # first ones (measured on 4 x R9700, also with one request at a time); the requests wait in the server, not the kernel
     # (STRATA_HTTP_BACKLOG overrides it)
     request_queue_size = max(5, int(os.environ.get("STRATA_HTTP_BACKLOG") or 256))
+
+    def __init__(self, server_address, RequestHandlerClass, bind_and_activate=True):
+        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+        # The connection cap.  Unbounded (HTTP_MAX_CONNECTIONS = 0) is the old behaviour and stays the default, so
+        # the default runtime path is unchanged.  The semaphore counts the connections being served right now.
+        self._conn_sem = threading.BoundedSemaphore(HTTP_MAX_CONNECTIONS) if HTTP_MAX_CONNECTIONS else None
+
+    def process_request(self, request, client_address):
+        """Serve the connection, or refuse it when the cap is reached.
+
+        A refused connection is closed at once: the client sees a closed connection, not a request that waits for a
+        free slot.  The slot is given back when the request thread ends, so the cap counts the connections being
+        served and not the connections ever opened.
+        """
+        if self._conn_sem is not None and not self._conn_sem.acquire(blocking=False):
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            if self._conn_sem is not None:       # the request thread never started: the slot is free again
+                self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if self._conn_sem is not None:
+                self._conn_sem.release()
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):   # a client that hangs up needs no stack trace
@@ -7125,33 +7888,116 @@ def main() -> int:
         import webbrowser                                  # run-<model>.bat still passes --open)
         webbrowser.open(f"http://{'127.0.0.1' if a.host in ('0.0.0.0', '') else a.host}:{a.port}/")
     # #96: docker stop sends SIGTERM, which Python ignores by default, so the container's PID 1 would be killed after
-    # the grace period with the engine still running. SIGTERM takes Ctrl+C's path below (QUIT to the engine).
+    # the grace period with the engine still running. SIGTERM takes Ctrl+C's path below (QUIT to the engine), or
+    # drains first when STRATA_DRAIN_S > 0.
     # SIGINT keeps Python's own handler, so Ctrl+C and a second Ctrl+C work as before.
+    class _Sigterm(BaseException):
+        pass
+
+    shutting_down = False
+
     def on_sigterm(signum, frame):
+        nonlocal shutting_down
+        if DRAIN_S and not shutting_down:
+            shutting_down = True
+            raise _Sigterm
         raise KeyboardInterrupt
+
     try:
         signal.signal(signal.SIGTERM, on_sigterm)
     except (ValueError, OSError, AttributeError):         # not the main thread
         pass
-    try:
-        while True:
-            time.sleep(1)                               # Windows never delivers Ctrl+C to an untimed Event.wait()
-    except KeyboardInterrupt:
-        print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
-        closers = [httpd.shutdown, getattr(engine, "close", None), vision.shutdown if vision else None,
-                   hub.close if hub is not None else None]
-        for close in filter(None, closers):
+
+    closers_done = False
+
+    def run_closers(force_kill: bool = False) -> None:
+        nonlocal closers_done
+
+        def kill_proc() -> None:
+            proc = getattr(engine, "proc", None)
+            if not proc:
+                return
+            proc.kill()
+            if hasattr(proc, "wait"):
+                with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                    proc.wait(timeout=5)                 # same 5 s reap bound used after kill() at startup
+
+        if force_kill:
             try:
-                close()
+                kill_proc()
+            except KeyboardInterrupt:
+                with contextlib.suppress(KeyboardInterrupt):
+                    kill_proc()
+        closers = [c for c in (httpd.shutdown, getattr(engine, "close", None),
+                               vision.shutdown if vision else None,
+                               hub.close if hub is not None else None) if c]
+        i = 0
+        while i < len(closers):
+            try:
+                while i < len(closers):
+                    close = closers[i]
+                    i += 1
+                    close()
             except KeyboardInterrupt:                   # a second Ctrl+C: don't wait for the engine to free its memory
-                if getattr(engine, "proc", None):
-                    engine.proc.kill()
+                with contextlib.suppress(KeyboardInterrupt):
+                    kill_proc()
+        dropped = False
+        while not dropped:
+            try:
+                from serve import cache_drop
+                cache_drop.drop_after_exit(engine)       # opt-in (STRATA_DROP_CACHE_ON_EXIT=1), default unchanged
+                dropped = True
+            except KeyboardInterrupt:
+                with contextlib.suppress(KeyboardInterrupt):
+                    kill_proc()
+            except Exception as e:  # noqa: BLE001 - never block the exit
+                print(f"[strata] could not release the model files' cache: {e}", flush=True)
+                dropped = True
+        while True:
+            try:
+                print("[strata] stopped", flush=True)
+                break
+            except KeyboardInterrupt:
+                pass
+        closers_done = True
+
+    force_kill = False
+    try:
         try:
-            from serve import cache_drop
-            cache_drop.drop_after_exit(engine)           # opt-in (STRATA_DROP_CACHE_ON_EXIT=1), default unchanged
-        except Exception as e:  # noqa: BLE001 - never block the exit
-            print(f"[strata] could not release the model files' cache: {e}", flush=True)
-        print("[strata] stopped", flush=True)
+            while True:
+                time.sleep(1)                           # Windows never delivers Ctrl+C to an untimed Event.wait()
+        finally:
+            shutting_down = True
+    except _Sigterm:
+        try:
+            svc.begin_drain()
+            print(f"\n[strata] draining for up to {DRAIN_S:g} s (SIGTERM/Ctrl+C again to end the engine at once) ...",
+                  flush=True)
+            drained = svc.wait_drain(DRAIN_S)
+            if not drained:
+                print(f"[strata] drain bound ({DRAIN_S:g} s) reached; stopping", flush=True)
+        except KeyboardInterrupt:
+            force_kill = True
+            try:
+                print("\n[strata] second signal during drain; stopping at once", flush=True)
+            except KeyboardInterrupt:
+                pass
+        while not closers_done:
+            try:
+                run_closers(force_kill=force_kill)
+            except KeyboardInterrupt:
+                force_kill = True
+    except KeyboardInterrupt:
+        shutting_down = True
+        try:
+            print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
+        except KeyboardInterrupt:
+            force_kill = True
+        while not closers_done:
+            try:
+                run_closers(force_kill=force_kill)
+            except KeyboardInterrupt:
+                force_kill = True
     return 0
 
 

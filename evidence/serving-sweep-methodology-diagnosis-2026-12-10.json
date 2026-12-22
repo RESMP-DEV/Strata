@@ -1,0 +1,69 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Diagnose why the hyperparameter sweep methodology was wrong, via a judgment-tier review",
+  "recorded_at": "2026-12-10T03:30:00Z",
+  "scope": "Judgment-tier review of the sweep design and its conclusions; no code or hardware was changed by the review itself.",
+  "source_revision": "0feb6a76cacb2d44dcd58c5938c6f902853f1e7d",
+  "review": {
+    "lane": "Antigravity Gemini 4 Neon",
+    "conversation_id": "17f94e67-c078-47fe-bc5e-76905260e561",
+    "usage": {
+      "input_tokens": 23472,
+      "output_tokens": 20274,
+      "thinking_tokens": 14160
+    }
+  },
+  "methodological_errors": [
+    {
+      "error": "wrong objective: concurrency-1 median decode latency",
+      "invalidates": "ignores TTFT, p95/p99 ITL, queueing, prefill-decode interference and goodput; a 0.2 ms median win can hide p99 stalls or a throughput collapse at C=2-4"
+    },
+    {
+      "error": "degenerate workload: one 500-token prompt on a 1M-context server",
+      "invalidates": "prefill chunking at 8k/16k is dead code at 500 tokens and kv_resident 20480..131072 is 27x to 173x the workload, so KV streaming never fires"
+    },
+    {
+      "error": "concurrency 1 cannot measure load balancing",
+      "invalidates": "at C=1 a top-8 MoE activates 8 experts per layer with zero contention; at C=2-4 the union expands toward 8*C and the bottleneck moves to expert-cache misses over PCIe"
+    },
+    {
+      "error": "arbitrary bounds and independent sampling of coupled VRAM knobs",
+      "invalidates": "expert_cache capped at 7168 and kv_resident floored at 20480 physically excluded the 9,305-slot regime the single-flag test found"
+    },
+    {
+      "error": "underpowered budget: 12 trials over 9 dimensions",
+      "invalidates": "1.33 samples per dimension cannot estimate main effects or interactions; 0 of 12 winners is a Type II error from undersampling"
+    },
+    {
+      "error": "invalid noise arithmetic",
+      "invalidates": "a 0.746 spread on 9.0416 is an 8.25% range mislabeled 4 percent; subtracting the whole range demanded an 8.25% win and rejected the real 2.9% improvement"
+    },
+    {
+      "error": "load balancing never defined",
+      "invalidates": "nine knobs mixed VRAM partitioning, PCIe placement, speculative decoding and prefill scheduling, so opposing effects cancelled"
+    },
+    {
+      "error": "no telemetry and no clamping check",
+      "invalidates": "no realized slots, hit rate, PCIe stall, KV spill or OOM log, so a silently clamped flag was invisible"
+    }
+  ],
+  "what_a_serving_sweep_is": [
+    "a constrained multi-objective problem mapping the Pareto frontier between request latency (TTFT and ITL tails) and serving capacity (throughput or goodput)",
+    "driven by a realistic load model over prompt-length, output-length and shared-prefix distributions, with closed-loop concurrency sweeps and open-loop arrival sweeps",
+    "bounded by explicit TTFT and ITL SLOs and by VRAM feasibility under worst-case concurrent context",
+    "distinguishing the concurrency-1 optimum from the loaded optimum because they frequently disagree on a MoE"
+  ],
+  "correct_protocol": [
+    "stabilize the rig: lock clocks and thermals, add a post-restart warmup suite, control prompt-cache state, reach under 1% CV on repeated steady-state runs",
+    "build an exact VRAM and PCIe budget from telemetry and re-parameterize so the expert cache claims the remaining VRAM rather than being swept independently",
+    "profile expert-cache hit rate versus slots, active expert union versus concurrency, PCIe stalls, and the context where host-streamed KV overtakes extra resident experts",
+    "OFAT screening across C=1 short, C=1 long and C=4 mixed to prune dead knobs",
+    "a 12 to 18 point deterministic factorial grid over the two or three surviving resource knobs, plus a separate speculative-decoding grid conditioned on concurrency"
+  ],
+  "is_optuna_the_right_tool": "No. Each trial costs a full restart plus a multi-concurrency evaluation, capping the budget at 15 to 40 evaluations, and default n_startup_trials=10 spends 83% of a 12-trial budget on random search. VRAM partitioning is a 1D conservation constraint that independent sampling violates. A sampler is only defensible after the space is reduced to 3 to 5 continuous interacting knobs, the constraint is encoded, jitter is under 1% CV and the budget is 50 to 100 trials.",
+  "single_biggest_change": "replace the single-request 500-token concurrency-1 median-decode microbenchmark with a controlled multi-concurrency multi-length serving benchmark measuring client-side p50/p95 TTFT, p50/p95 ITL and SLO goodput",
+  "non_claims": [
+    "The review is a judgment-tier assessment, not a measurement; every claim it makes about this host still needs the benchmark it prescribes.",
+    "No sweep was re-run in this turn; the protocol above is the design for the next one."
+  ]
+}

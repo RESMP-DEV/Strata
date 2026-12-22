@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "name": "strata-repo",
+  "checks": [
+    {
+      "id": "strata_guard_entrypoints_present",
+      "type": "file_size_cap",
+      "description": "The resident-budget and storage-device guards and their frozen baselines must stay present.",
+      "paths": [
+        "scripts/check_resident_budget.py",
+        "scripts/check_storage_device.py",
+        "scripts/resident_budget.py",
+        "scripts/storage_device.py",
+        "scripts/resident_budget_baseline.json",
+        "scripts/storage_device_baseline.json",
+        "scripts/storage_device_manifest.json"
+      ],
+      "max_bytes": 262144,
+      "require_exists": true,
+      "fix_hint": "Restore the guard files; they are wired into `just quality` as resident-budget and storage-device."
+    },
+    {
+      "id": "strata_evidence_size_cap",
+      "type": "file_size_cap",
+      "description": "Evidence receipts stay bounded so a single file cannot grow without limit.",
+      "globs": [
+        "evidence/*.json"
+      ],
+      "max_bytes": 262144,
+      "warn_headroom_bytes": 32768,
+      "fix_hint": "Split or trim the evidence file; receipts are append-only records, not data dumps."
+    },
+    {
+      "id": "strata_storage_manifest_devices_declared",
+      "type": "config_assert",
+      "description": "The storage manifest keeps a non-empty device table.",
+      "path": "scripts/storage_device_manifest.json",
+      "format": "json",
+      "rules": [
+        {
+          "key": "devices",
+          "non_empty": true
+        }
+      ],
+      "fix_hint": "Restore the devices map in scripts/storage_device_manifest.json."
+    },
+    {
+      "id": "strata_no_broken_symlinks",
+      "type": "symlink_hygiene",
+      "description": "The Strata tree carries no broken symlinks.",
+      "scan_broken_symlinks_in": [
+        "."
+      ],
+      "fix_hint": "Repoint or remove the dangling symlink; CLAUDE.md must point at AGENTS.md."
+    }
+  ]
+}

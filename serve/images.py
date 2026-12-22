@@ -32,6 +32,7 @@ import random
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -55,6 +56,14 @@ class ImageRequestError(ValueError):
 
 class ImageJobFailed(RuntimeError):
     """sd-cli ended without the images (500); the message carries the end of its log."""
+
+
+class ImageQueueFull(RuntimeError):
+    """The single turn's queue is at its bound (429)."""
+
+    def __init__(self, message: str = "", retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 def parse_size(value, max_side: int) -> tuple[int, int]:
@@ -356,24 +365,46 @@ def engine_elastic(eng) -> bool:
     return "--vram-elastic" in (args or [])
 
 
+def _server_module(svc: object):
+    """The server module defining `svc`'s Service class (handles subclasses, __main__, and test reloads)."""
+    for cls in type(svc).__mro__:
+        mod = sys.modules.get(cls.__module__)
+        if mod is not None and hasattr(mod, "QueueFull"):
+            return mod
+    return sys.modules.get("serve.server")
+
+
 def _client_gone(svc) -> Exception:
     """The server module's ClientGone (it may run as __main__, so not imported by name)."""
-    import sys
-    return getattr(sys.modules.get(type(svc).__module__), "ClientGone", RuntimeError)()
+    return getattr(_server_module(svc), "ClientGone", RuntimeError)()
+
+
+def _admit_queue_slot(svc, state: dict[str, bool]) -> None:
+    """Take one queue slot via svc._queue_admit and translate QueueFull into ImageQueueFull."""
+    mod = _server_module(svc)
+    queue_full_cls = getattr(mod, "QueueFull", None)
+    take = getattr(mod, "take_queue_slot", None)
+    try:
+        if take is not None:
+            take(svc, state)
+        else:
+            svc._queue_admit()
+            state["queued"] = True
+    except Exception as e:
+        if queue_full_cls is not None and isinstance(e, queue_full_cls):
+            raise ImageQueueFull(str(e), retry_after=getattr(e, "retry_after", None)) from e
+        raise
 
 
 @contextlib.contextmanager
 def gpu_turn(svc, gen: ImageGen, job: dict, cancel: threading.Event | None = None):
     """The image job's turn on the GPU: the service's FIFO (and, with parallel requests, the engine's control lines
     once no slot is generating), and the text engine made room for it per the policy.  Yields the policy used."""
-    with svc.status_lock:
-        svc.status["queued"] += 1
-    queued = True
+    queue_state: dict[str, bool] = {}
+    _admit_queue_slot(svc, queue_state)
     try:
         with svc._turn(cancel):
-            with svc.status_lock:
-                svc.status["queued"] -= 1
-            queued = False
+            svc._queue_release(queue_state)
             ctl = getattr(svc.engine, "ctl", None) if getattr(svc.engine, "batch", 0) else None
             if ctl is not None:
                 while not ctl.acquire(timeout=0.25):
@@ -402,9 +433,7 @@ def gpu_turn(svc, gen: ImageGen, job: dict, cancel: threading.Event | None = Non
                 if ctl is not None:
                     ctl.release()
     finally:
-        if queued:
-            with svc.status_lock:
-                svc.status["queued"] -= 1
+        svc._queue_release(queue_state)
 
 
 def _make_room(svc, gen: ImageGen, policy: str, need: int):

@@ -215,6 +215,10 @@ struct QsaState {
     int8_t* v_q = nullptr;
     uint16_t* k_scale = nullptr;
     uint16_t* v_scale = nullptr;
+    /// Emulated FP8 KV (`--kv fp8`, kv_fp8.hpp): E4M3fn codes [page][kv_head][page_size][head_dim] + FP16 scale per 64.
+    bool kv_fp8 = false;
+    uint8_t* k_fp8 = nullptr;
+    uint8_t* v_fp8 = nullptr;
     /// PR #21: Q4_0 KV with Walsh-Hadamard rotation (qsa_set_kv_q4, kv_q4.hpp): 144 B per cell and head
     bool kv_q4 = false;
     uint8_t* k_q4 = nullptr;
@@ -318,10 +322,16 @@ bool qsa_kv_q4();
 /// Hybrid K8V4 (`--kv k8v4`): K in INT8, V in rotated Q4_0 - 816 B per cell; streams with --kv-resident too.
 void qsa_set_kv_hybrid(bool enabled);
 bool qsa_kv_hybrid();
-/// The state's KV format for the block-moving functions of kv_stream.hpp (kKvF16 / kKvInt8 / kKvQ4 / kKvHybrid).
+/// Software-emulated FP8 E4M3fn KV (`--kv fp8`, kv_fp8.hpp): 1,056 B per cell with FP16 scale per 64 values.
+void qsa_set_kv_fp8(bool enabled);
+bool qsa_kv_fp8();
+/// The state's KV format for the block-moving functions of kv_stream.hpp (kKvF16 / kKvInt8 / kKvQ4 / kKvHybrid / kKvFp8).
 inline int qsa_kv_format(const QsaState& st) {
     if (st.kv_hybrid) return strata::kernels::kKvHybrid;   // K8V4: its own three runs (kv_stream.cu)
-    return st.kv_q4 ? strata::kernels::kKvQ4 : st.kv_int8 ? strata::kernels::kKvInt8 : strata::kernels::kKvF16;
+    return st.kv_q4 ? strata::kernels::kKvQ4
+         : st.kv_fp8 ? strata::kernels::kKvFp8
+         : st.kv_int8 ? strata::kernels::kKvInt8
+         : strata::kernels::kKvF16;
 }
 uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, QsaState& st,
                         const QsaState* share_rope = nullptr, int64_t ring_cells = 0);

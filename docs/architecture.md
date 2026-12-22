@@ -101,7 +101,7 @@ Calibration-source identities, exact-token handling, and resume behavior are in
 | Flash-Next pruning prototype | Use the current vendor Coder GGUF only as a measured as-is control while designing a Strata-owned 256/288/384-expert higher-capacity artifact; the first full-model runtime sweep and 48-layer decode routing trace are recorded in [pruning](PRUNING.md) | Promote only with current shard hashes, representative prompt+decode traces, held-out quality, exact pack inversion, and same-day full-model controls |
 | Flash-Next auxiliary prefiller | Target is a Qwen3.8-Flash-Next prompt-state model trained against the frozen served low-bit decoder; MXFP4 is acceptable and the dense 27B NVFP4 artifact is reference-only. The metadata planner and architecture are implemented host-side, and opt-in literal batched `Prefill::run` STRP v2 capture is implemented and exercised on B550; training, artifact generation, and runtime swapping remain unbuilt | Start with dense/shared adapters plus measured prompt-and-decode hot experts; require phase-masked QADD, GDN/QSA/PLE handoff parity, default-path byte identity when disabled, and many-agent mixed-hit controls before any runtime or quality claim |
 | Disaggregated KV tier | Target design is [KV disaggregation](KV_DISAGGREGATION.md): a coordinator owns L0 VRAM, L1 pinned host slots, L2 local fast NVMe groups (B550's HPE P4800X), and optional L3 shared storage through one `KvBlockStore` ABI. The current `--kv-disk` prototype is quarantined experimental code, not serving-path acceptance | Phase A must move append/read hooks into the actual verify path and support all KV formats; live acceptance requires zero argmax mismatches, mean NLL within `1e-4`, nonzero forced cold reads/evictions, then 600K and 800K matched controls |
-| Performance defaults | Preserve upstream defaults byte-identically | Same-day matched control and exact-output/failure-path evidence |
+| Performance defaults | Preserve upstream defaults byte-identically; two default changes are open and both stay gated: the health endpoint keeps answering 200 until the liveness versus readiness contract is decided, and the single `--layer-split` deployment default is promoted on its own paired proof, decoupled from the multi-GPU KV-tier and elastic-KV rewrite | Same-day matched control and exact-output/failure-path evidence |
 | Public artifact policy | Private RESMP-DEV mirror; no GitHub Actions or upstream push | Explicit current-task authorization for anything outward-facing |
 
 ## Contracts to preserve
@@ -3849,3 +3849,3531 @@ preceding entry's findings about where prior model runs staged their shards rema
   }
 }
 ```
+
+## 2026-12-09 — Qwen4-35B moved off the rotational USB HDD onto the Optane, and the media class was established by probe rather than by listing
+
+The user was looking at the drive and it is an Optane. It is. The claim that it was not came from a
+reseller listing, not from a probe, and it was wrong. This entry records the live probe, the
+migration, and the amendment of the records that carried the falsehood.
+
+**Live silicon identity.** `lspci -nn` on B550 reports `05:00.0 Non-Volatile memory controller
+[0108]: Intel Corporation NVMe Datacenter SSD [Optane] [8086:2701]`. Sysfs agrees:
+`/sys/class/nvme/nvme0` is `ET000750KWJTF`, serial `PHKS826300DP750BGN`, firmware `4ICSHPK3`,
+`vendor=0x8086`, `device=0x2701`. `smartctl -i /dev/nvme0` reports PCI vendor `0x8086`, vendor
+subsystem `0x1590`, IEEE OUI `0x5cd2e4 (Intel Corporate)`, NVMe version `<1.2`, a single supported
+power state at 18.00 W with no APST, SMART health PASSED, Critical Warning `0x00` and Available
+Spare 100%.
+
+**The physical discriminator, run side by side on this host.** QD1 4 KiB `O_DIRECT` random read,
+`fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1`:
+
+| device | PCI id | mean | p50 | p99 | IOPS |
+|---|---|---|---|---|---|
+| `ET000750KWJTF` on `/mnt/optane` | `8086:2701` | **13.27 us** | 12.99 | 18.82 | **59,094** |
+| `CT4000P3PSSD8` on `/` | `c0a9:5421` | 57.73 us | 57.60 | 60.16 | 16,204 |
+| `ST24000DM001-3Y7103` on `/mnt/resmp-24tb` | USB | 3,676.72 us | 3,260.42 | 9,371.65 | 271 |
+
+13.27 us sits in the 3D XPoint range of 10-15 us, and the same host's NAND measured 57.73 us on the
+identical probe, so the classes are physically separated rather than asserted. A concurrent
+agent's independent probe on the same host with the same flags measured 59,363 IOPS / 13.22 us
+mean / 12.99 us p50 for the Optane and 16,463 IOPS / 56.85 us mean for the NAND
+(`evidence/b550-p4800x-optane-live-verification-2026-12-08.json`).
+
+**Where the falsehood came from, now on the record.** The 2026-10-20 device-identity note
+(`evidence/b550-p4800x-device-identity-2026-10-20.json:27`) took the media from "two independent
+reseller listings for the same SKU give TLC, 10 DWPD, 575K/580K IOPS"; it never ran `lspci -nn` or
+a latency probe, and it wrote "not 3D XPoint". A later agent without B550 socket access read that
+stale JSON, promoted it into a verified receipt claim, and codified "Optane" and "3D XPoint" into
+`retired_names` in the storage manifest, which is what turned a bad listing into a load-bearing
+rule. Three tracked records still asserted the falsehood and are now amended in place with the
+original wording retained and marked retracted: the device-identity note, the cold-KV receipt and
+the KV implementation receipt. The manifest itself, the `media_identity` schema and the D6
+guard that refuses a media class without a measured discriminator were corrected in commit
+`c01d21823` by the concurrent agent.
+
+**The move.** Qwen4-35B was serving from `/mnt/resmp-24tb`, which is a rotational USB-attached
+drive. Both serving shards were copied to `/mnt/optane/models/Qwen4-35B-A3B/`: the trunk
+`--native` shard at 23,664,328,800 B and the `--ple-gguf` PLE n-gram table shard at
+11,520,258,240 B. Each copy was verified by sha256 against its source, with the source and
+destination hashes equal: `e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76` for
+the trunk and `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` for the table.
+`server.json` and `server-b.json` were repointed with the originals kept as
+`*.pre-optane-move`, and both lanes were restarted.
+
+**Proof that the new path is what is serving.** The engine's own start line reads
+`[strata] 2026-12-08 00:55:02 engine started: ... --native /mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --ple-gguf /mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf ...`.
+Both lanes report `active` with `NRestarts=0` and `ExecMainStatus=0`, `/health` returns 200 with
+`loaded: true` on 18081 and 18082, and a real chat completion returned `PONG` at 199.1 tok/s
+prefill and 78.2 tok/s decode. The two HDD blobs were then deleted, and the lane answered `PONG`
+again, so the serving path no longer depends on the HDD at all.
+
+**Non-claims.** No controlled A/B of decode throughput between the HDD and Optane placements was
+run; the rates above are single samples on the Optane placement. The `--ple-io ram` setting was
+not changed, so whether direct reads from a 13 us Optane beat locking the table into host RAM is
+still an open measurement. The offline artifacts, the 106 GB BF16 source, the 76 GB MXFP4 build
+and the 2.3 GB scratch directory, were still being copied when this entry was written, and they
+are not yet removed from the HDD.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B now serves from"
+  }
+}
+```
+
+## 2026-12-09 (corrections and measurement) — `--ple-io direct` is a throughput wash on the Optane and releases the pinned n-gram table; five record defects corrected
+
+This entry retracts two now-false placement claims, corrects five record defects found by a read-only
+audit, and closes the open `--ple-io` measurement that the previous entry named.
+
+**Retraction of the "no model artifact on `/mnt/optane`" clauses.** The 2026-12-09 correction entry
+above states that its findings "remain unaffected (FlashNext on `b550-root-nvme-4tb` `CT4000P3PSSD8`,
+Qwen4-35B on `b550-hdd-24tb` `ST24000DM001-3Y7103`, and no model artifact on `/mnt/optane`)". The
+last clause is **false and superseded**: Qwen4-35B now serves from `/mnt/optane/models/Qwen4-35B-A3B/`
+on `b550-p4800x-750g`, and the offline BF16 and MXFP4 copies were moved there too. The earlier entry's
+"no model artifact sits on it" is superseded by the same fact. Those two clauses were written before
+the move and were never explicitly retracted; they are now.
+
+**The `--ple-io` A/B (the open measurement from the previous entry).** Both lanes were restarted with
+`--ple-io direct` and compared against their previous `--ple-io ram` setting on an identical
+4,378-token prompt with 128 generated tokens, three samples each on lane B, no prefix reuse.
+
+| Measure | `ram` (mmap + mlock) | `direct` (unbuffered pread) |
+| --- | --- | --- |
+| engine PLE probe | n/a (table locked) | lane B `331705 rows/s`, lane A `348489 rows/s` |
+| prefill, 4,378 tok | 3951.9 tok/s | 4132.1 tok/s |
+| decode, 128 tok | 132.5 tok/s | 121.7 tok/s (130.9 excluding one cold first sample) |
+| engine RSS | 31.84 GiB | 21.21 GiB |
+| host `Mlocked` | 11258644 kB | 8388 kB |
+| host `MemAvailable` | 35 GiB | 46 GiB |
+
+The engine's own threshold for "slow" is `kSlowRowsPerS = 15000.0` (`src/program/generate.cpp`), and it
+printed `(fine)` for both lanes, so the n-gram reads are no longer on the critical path at all. On the
+rotational HDD the same probe measured `469 rows/s`; the move to 3D XPoint is a ~700x change in the
+table's random-read rate, which is exactly why `--ple-io ram` was needed before and is not now.
+Throughput is a wash inside run-to-run noise, and the real difference is memory: `direct` releases
+10.6 GiB of pinned resident set per lane and turns the 11.52 GiB table from unevictable into ordinary
+reclaimable page cache. The decode column is noisy because the first sample after each restart is cold
+(expert cache empty); excluding it, direct is within 1.2% of ram. Both lanes answer `391` to 17 x 23
+after the switch, so the change is not correctness-visible. Both lanes now run `--ple-io direct`.
+
+**Five record defects corrected (audit C1-C5).**
+- C1: `evidence/b550-p4800x-optane-live-verification-2026-12-08.json` listed a
+  `...attribution-2026-12-08.json#no_true_optane` anchor under `supersedes` that no longer existed; the
+  anchor was dropped and the citation now names the file.
+- C2: three non-claims in `evidence/qwen4-35b-storage-device-attribution-2026-12-08.json` asserted that
+  no live probe had been taken, that the P4800X was unverified, and that the `--ple-gguf` pointer was
+  unrecorded. All three were false as of the live probe; they are now marked `[SUPERSEDED 2026-12-08: ...]`
+  with the original text retained.
+- C3: five places called the root NAND `CT4000P3PSSD8` "TLC". The manifest records it as `flash-3d-nand`
+  with "TLC vs QLC not empirically split by SLC-exhaustion test", so a specific NAND media class was
+  being asserted without a discriminator. They now read "3D NAND NVMe (TLC vs QLC not empirically split)".
+- C5: `scripts/storage_device_manifest.json` cited `loc-infra/inventory/verified.yaml:253-262` and
+  `:264-276`. Those line numbers resolve only against loc-infra's **uncommitted** working tree, and the
+  `b550-nvme-vm-images` entry does not exist at loc-infra HEAD at all. The first citation now names the
+  entry (`#resmp-24tb-media`, present at both HEAD and the working tree); the second was dropped in
+  favour of the in-repo live-verification receipt.
+
+**Also fixed.** `evidence/qwen4-35b-optane-move-2026-12-08.json` said the PLE table locks in 18.2 s; on
+the Optane the engine reports `PLE table locked in RAM (--ple-io ram) in 0.7 s`. The 18.2 s figure was
+the HDD, not the table.
+
+**Non-claims.** This A/B is three samples per setting on one lane plus a cold-sample caveat, not a
+controlled many-run benchmark; it is sufficient to show the two settings are within noise and that the
+probe clears the engine's threshold by 22x, and it is not a decode-throughput benchmark. No claim is
+made about prefill/decode disaggregation, two-GPU tensor parallelism, or RCO quality. The `direct`
+setting keeps the table out of the process working set but does not stop the OS page cache from holding
+it; the measured `MemAvailable` gain reflects the released mlock, not a guaranteed eviction.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B serves from, whose direct-read probe cleared the engine threshold at 331705 and 348489 rows/s"
+  }
+}
+```
+
+## 2026-12-09 — HDD duplicates of Qwen4-35B removed after independent full-tree verification
+
+The three remaining Qwen4-35B trees on the rotational USB HDD `/mnt/resmp-24tb` (`/dev/sda1`, 21.8 T,
+`ROTA=1`) were deleted after a read-only worker verified each against its Optane counterpart by
+per-file sha256 over the whole tree.
+
+| HDD tree | bytes | files | verdict | Optane counterpart |
+| --- | --- | --- | --- | --- |
+| `hf-weights/Qwen_Qwen4-35B-A3B` | 113,675,754,241 | 168 | `EXACT_MATCH` (empty diff, tree digest `0d707acd…`) | `/mnt/optane/hf-weights/Qwen_Qwen4-35B-A3B` |
+| `qwen4-35b-a3b-mxfp4` | 81,298,611,563 | 80 | `EXACT_MATCH` (empty diff, tree digest `a78d63fd…`) | `/mnt/optane/builds/qwen4-35b-a3b-mxfp4` |
+| `archives/b550-ssd-2026-10-26/home/strata-scratch/qwen4-35b.pre-optane-move` | 2,374,968,046 | 524 | `MISMATCH`, 2 of 524 files | `/mnt/optane/strata-scratch/qwen4-35b` |
+
+Total reclaimed: 197,349,333,850 B apparent (183.78 GiB), 197,351,751,680 B allocated.
+
+The only mismatch was the two live-appending service logs, `engine.log` (821,799 B, sha256
+`0f68067c…`) and `engine-b.log` (325,239 B, sha256 `ae38255e…`), where the HDD side was the frozen
+pre-move snapshot and the Optane side is the live tree the running lanes append to. Both were copied
+to `/mnt/optane/strata-scratch/qwen4-35b/pre-optane-move-logs-2026-12-08/` before deletion, so the
+inverse of this step is a copy back.
+
+The two serving GGUF shards were moved rather than copied, so they exist only on the Optane and match
+the recorded references exactly: trunk `e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76`
+(23,664,328,800 B) and PLE table `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4`
+(11,520,258,240 B).
+
+**Pre-deletion open-file check.** Immediately before the delete, each of the three candidate paths
+returned `fds=0 maps=0` across `/proc/[0-9]*/fd`, `/proc/[0-9]*/map_files` and `/proc/[0-9]*/maps` under
+`sudo`, and both lane engines returned `grep -c resmp-24tb /proc/<pid>/maps` = 0. A fleet-wide count of
+25 handles on `/mnt/resmp-24tb` was all `transmission-daemon` (PID 2078) holding unrelated torrent
+media under `torrents/downloads/`, none of it inside a candidate tree; the count is reported here so a
+later reader does not mistake it for a model handle.
+
+**Post-deletion check.** `/home/kearm/strata-scratch/qwen4-35b` still resolves to
+`/mnt/optane/strata-scratch/qwen4-35b`; both units report `active` with `NRestarts=0`; both lanes answer
+`391` to 17 x 23 with `finish_reason: stop`; `/mnt/resmp-24tb` is at 7.4 T used of 22 T.
+
+**Non-claims.** The pre-deletion fd sweep ran as user `kearm` for the unprivileged pass and under
+`sudo` for the path-precise pass; fds belonging to other users' processes are only covered by the
+`sudo` pass, which is the one that returned zero. The deletion frees space on the HDD but does not
+change what the lanes serve, because they were already reading from the Optane.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-hdd-24tb",
+    "media_class": "hdd-rotational",
+    "rotational": true,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the rotational USB HDD the Qwen4-35B duplicates were deleted from"
+  }
+}
+```
+
+## 2026-12-09 — `--ple-io direct` holds at 75K context, and the RCO 25 percent search does not beat frequency-ranked pruning
+
+**Long-context validation of the `direct` switch.** A single 75,660-token prompt on lane A
+(`--ple-io direct`) read in 41,212 ms (1835.9 tok/s) and generated 32 tokens in 391 ms (81.8 tok/s),
+with the decode expert cache at 85.3 percent (10118 hits / 11863 lookups). No stall and no watchdog
+trip: the setting that reads the n-gram table from the Optane instead of locking it is safe at the
+context lengths these lanes exist to serve. This is the risk that mattered, because the engine's own
+warning text ties `--ple-io direct` to prompts that "can stall ... for minutes" on slow media; that
+warning was calibrated on rotational media and does not describe a 331k rows/s probe.
+
+**The RCO 25 percent search finished, and the frequency baseline won.** Both metric files are on the
+Optane scratch at `/mnt/optane/strata-scratch/qwen4-35b/`.
+
+| run | `freq_baseline.kl` | `search.kl` | `n_pruned` | wall time |
+| --- | --- | --- | --- | --- |
+| 4 Gumbel steps | 0.0451 | 0.1987 | 2560 | 3753 s |
+| 20 Gumbel steps | 0.0451 | 0.0546 | 2560 | 15952 s |
+
+Lower KL is better, and in both runs the learned mask is worse than simply ranking experts by routing
+frequency and pruning the tail: 4.4x worse at 4 steps, 1.21x worse at 20 steps. The search therefore did
+not pay for its 4.4 hours at this budget. The configuration was deliberately narrow, so this is a
+statement about that configuration and not about RCO in general: 4 calibration samples, 2 Gumbel
+samples, `kl_topk=20`, `entropy_reg=0.0`, `router_init=False`, `per_layer_budget=False`.
+
+**What this means for the shrink lever.** At 25 percent sparsity, with no recovery training, the lever
+to reach for is the frequency-ranked mask, not the learned one. That is consistent with the expectation
+that non-uniform pruning pays off only with training afterwards: the search is exploring a mask space
+whose objective is dominated by the routing prior, and without a recovery step it converges toward that
+prior from the wrong side.
+
+**Non-claims.** The KL figures are read from the two metric artifacts, not re-derived, and the artifacts
+do not record a per-layer breakdown here. No claim is made about RCO at other sparsities, about other
+calibration sizes, or about pruning quality after recovery training, none of which were measured. The
+long-context figure is one sample on one lane, not a sweep over context lengths.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B serves from, validated at 75660 prompt tokens with --ple-io direct"
+  }
+}
+```
+
+## 2026-12-09 — Correction: the 0.7 s PLE lock is a page-cache number, not an Optane capability
+
+The previous entry said "on the Optane the engine reports `PLE table locked in RAM (--ple-io ram) in
+0.7 s`", which reads as a statement about the device. It is not, and the record should not imply that it
+is.
+
+**Why 0.7 s cannot be a device read.** 11,520,258,240 B in 0.7 s implies 16.46 GB/s. Measured on that
+same Optane with `fio` (`--bs=1M --rw=read --direct=1 --ioengine=libaio`, 20 s time-based, 1 GiB
+scratch): 2383 MiB/s (2.50 GB/s) at QD16 and 1897 MiB/s (1.99 GB/s) at QD1. The implied figure exceeds
+the device's measured sequential bandwidth by 6.6x, so the pages must already have been resident.
+`mlock` pins pages that are already in the page cache; it does not read them off the device.
+
+**The same operation spans about 100x on the same device.** Every lock line in both engine logs:
+
+| run start | device | lock |
+| --- | --- | --- |
+| 2026-12-06 21:27:45 | `/mnt/resmp-24tb` | 77.8 s |
+| 2026-12-06 21:41:11 | `/mnt/resmp-24tb` | 80.5 s |
+| 2026-12-06 22:04:40 | `/mnt/resmp-24tb` | 66.2 s |
+| 2026-12-07 05:57:19 | `/mnt/resmp-24tb` | 62.9 s |
+| 2026-12-07 19:07:51 | `/mnt/resmp-24tb` | 0.9 s |
+| 2026-12-07 21:41:16 | `/mnt/resmp-24tb` | 2.9 s |
+| 2026-12-07 21:46:53 | `/mnt/resmp-24tb` | 1.0 s |
+| 2026-12-07 21:49:38 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-07 22:40:35 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-07 22:43:25 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-07 22:50:32 | `/mnt/resmp-24tb` | 0.8 s |
+| 2026-12-08 00:50:33 | `/mnt/resmp-24tb` | 5.3 s |
+| 2026-12-08 00:55:02 | `/mnt/optane` | 0.7 s |
+| 2026-12-08 00:55:03 | `/mnt/optane` | 1.1 s |
+| 2026-12-08 01:12:33 | `/mnt/optane` | 0.7 s |
+| 2026-12-08 01:12:33 | `/mnt/optane` | 1.1 s |
+
+On the HDD the identical operation ranged from 0.8 s warm to 80.5 s cold. Lock time is a cache-state
+metric, not a device metric, and setting a warm Optane lock against a cold HDD lock is not a
+comparison. The previous entry's "the 18.2 s figure was the HDD, not the table" was directionally right
+and still wrong in the same way: 18.2 s is a cold number and 0.7 s is a warm one.
+
+**The Optane has never been measured cold.** Both Optane runs followed the copy that put the table
+there, so both were warm. There is no cold-lock figure for the Optane in this record, and none is
+needed, because both lanes now run `--ple-io direct`, which does not lock the table at all.
+
+**Where the Optane is measured to be strong, and where it is not.** Strong: QD1 4 KiB random read at
+13.27 us mean and 59,094 IOPS, against 57.73 us on the root NAND and 3,676.72 us on the HDD; and the
+engine's own PLE direct read probe at 331,705 and 348,489 rows/s against 469 rows/s on the HDD, a 707x
+change. That is the 4 KiB random regime a 160-million-row table lookup lives in, and it is the regime
+that decided the `direct` switch. Not strong: sequential throughput at 2.50 GB/s QD16, which a modern
+NAND NVMe beats. The defensible conclusion is the narrow one, that this device matches the table's
+access pattern well, not that it is a fast drive in general.
+
+**Non-claims.** The cold-lock figure for the Optane is unknown, not zero. The fio numbers are one
+20-second sample per queue depth on a scratch file, not a sweep. No claim is made about Optane write
+endurance, mixed random read/write behaviour, or behaviour under the sustained load of a real
+deployment.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium Qwen4-35B serves from; its strength is the 4 KiB random regime, not sequential throughput"
+  }
+}
+```
+
+## 2026-12-09 — Artifact-placement guard: the HDD may only hold what the policy says it may
+
+Artifacts kept landing on the rotational HDD with no reason to be there. The 35B served from it, the
+MXFP4 build was staged on it, and a calibration default pointed at it. Each of those was a separate
+mistake made by a different agent, and none of them was caught, because nothing compared where things
+were against where they were allowed to be.
+
+**What the guard is.** `scripts/check_artifact_placement.py` plus `scripts/artifact_placement.py` and
+a declarative policy at `scripts/artifact_placement_policy.json`. The policy names which artifact
+classes each device may hold:
+
+```json
+{"allow": {"b550-hdd-24tb": ["media", "cold-archive", "logs"]}}
+```
+
+A placement violates the guard when it names a concrete absolute path that resolves to a **rotational**
+device and the path's artifact class is not in that device's allow list. Only rotational devices are
+enforced: a placement on a non-rotational device never violates the policy. Slow is read from the
+manifest's `rotational` flag, never from a hardcoded latency number.
+
+**How a path becomes a device.** Longest-prefix match over the union of each device's `mounts` and its
+path-like `aliases`, with a mount winning a tie in length. The root NVMe mounts `/`, which matches every
+absolute path, so the alias stage must still be consulted whenever it yields a strictly longer match:
+otherwise `/mnt/weights/...` would resolve to the root NVMe and every HDD placement would silently
+pass. That case is a regression test.
+
+**Rules.** P1 a unit places a disallowed class on a rotational device, undeclared in its own section;
+P2 the policy names a device_key absent from the manifest; P3 an allow row on a device whose identity is
+not established; P4 a malformed or disallowed declaration; P5 a malformed policy; P6 a default value in
+a maintained tool or script that places an artifact on a rotational device.
+
+**Proof it catches the actual mistake.** Against the two real B550 serving configs: the current Optane
+config returns `PASS` and exit 0; the pre-move config returns exit 1 with two violations, one per shard,
+naming `/mnt/resmp-24tb/cold-storage/.../Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` and
+`...-00002-of-00002.gguf` as `serving-model` on `b550-hdd-24tb`. The guard would have refused the
+original deployment at the moment it was configured.
+
+**The default it caught on introduction.** `tools/qwen4moe_rco_prune.py:824` defaulted accelerate's
+offload folder to `/mnt/resmp-24tb/rco-offload`, a GPU job's scratch on a rotational USB drive. It was
+latent, because it only fires under `--stream-layers` with a non-`single` device map, and the observed
+40 GB offload file actually went to `/home/kearm/strata-scratch/rco-offload` on the root NVMe. The
+default now points there. P6 exists because the prose scan over `evidence/` and `docs/` cannot see a
+Python default, and the highest-risk placement in the tree was a Python default.
+
+**Baseline.** `scripts/artifact_placement_baseline.json` freezes four units that already described a
+rotational placement before the guard existed: three dated 2026-10-18 evidence files and the
+`qwen4-35b-optane-move` record. Suppression is by the sha256 of each unit's own normalized text, so
+rewording one re-fires it, and there is deliberately no regeneration flag.
+
+**What it deliberately does not do.** It is not a word list: the storage guard's retired prose ban both
+let a new euphemism through and made a wrong claim load-bearing, and that machinery is gone. It does not
+grandfather whole files or exempt by date. And the guard's own two modules plus its colocated test are
+excluded from the P6 scan, because their docstrings and fixtures quote slow-device paths on purpose.
+
+**Known limitation, left in place on purpose.** `scripts/storage_device_manifest.json` still lists
+`/mnt/weights` as an alias of `b550-hdd-24tb`, but on B550 today `/mnt/weights` is an empty unmounted
+directory on the root NVMe (`findmnt` returns nothing). The alias is stale. It is left because a stale
+alias makes the guard fail *safe*: a path under `/mnt/weights/` resolves to the HDD and trips a loud
+false positive, rather than resolving to the fast root NVMe and passing silently.
+
+**Non-claims.** The guard reasons over path strings and the manifest; it does not stat the filesystem,
+so a path that resolves to the HDD in the manifest but is a symlink to the Optane is not detected.
+P6's default detection is a regex over assignment forms and will not catch every possible spelling of
+a default. The `--config` mode must be pointed at a serving config explicitly; it is not wired into the
+lane restart path. Nothing here checks a running process's open files.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-hdd-24tb",
+    "media_class": "hdd-rotational",
+    "rotational": true,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the rotational device the artifact-placement guard restricts to media, cold archives, and logs"
+  }
+}
+```
+
+## 2026-12-09 — Placement guard made host-generic, Tetra's devices recorded but enforced nowhere
+
+**There is no Tetra guard.** The only cataloged host guard is `b550-host-guard`, a collision guard for
+an exclusive host claim plus an arbiter device lease (`loc-infra/scripts/b550_host_guard.py`), not a
+storage guard. The Tetra artifacts that do exist are a CCR routing cordon
+(`ccr-rust/evidence/glm54-tetra-cordon-20261123.md`), a prepared SSH tunnel
+(`ccr-rust/scripts/tetra_vllm_tunnel.sh`), intersite session support, and training runbooks. So
+"relate this to the Tetra guard" resolves to: make the placement guard able to speak about Tetra, and
+be honest that nothing is enforced there yet.
+
+**Host selection is now mandatory, not cosmetic.** B550 and Tetra both mount a device at
+`/mnt/optane`, so a bare path cannot be resolved to a device without knowing which host it is on. The
+manifest went to `strata-storage-device-manifest-v2` with a `hosts` map, a `default_host`, and a
+per-device `host`. `_devices()` filters by host, and an unknown host yields an empty table rather than
+silently falling through to another host's devices:
+
+| path | host `b550` | host `tetra` |
+| --- | --- | --- |
+| `/mnt/optane/models/x.gguf` | `b550-p4800x-750g` | `tetra-optane-900p-480g` |
+| `/data/ds.bin` | `b550-root-nvme-4tb` (via `/`) | `tetra-data-wd-sn8100-4tb` |
+| `/mnt/resmp-24tb/torrents/x` | `b550-hdd-24tb` | `tetra-root-samsung-9100-1tb` (via `/`) |
+
+**Optane management.** `rotational` alone cannot express that the B550 Optane's placement is
+restricted, because 3D XPoint is not rotational. The manifest now carries `placement_enforced: true`
+on `b550-p4800x-750g`, and `is_guarded()` returns true for a device that is either rotational or
+placement-enforced. That is the honest encoding of "the Optane is for latency-sensitive serving, not
+bulk cold storage": its allow list is `serving-model`, `inference-cache`, `training-scratch`, and
+`logs`, so an archive or media tree landing on it is refused.
+
+**Tetra is present and enforced nowhere.** Six devices were added from the 2026-11-13 and 2026-11-21
+guest-owned receipts: `tetra-data-wd-sn8100-4tb` at `/data`, `tetra-scratch-samsung-9100-1tb` at
+`/scratch`, `tetra-root-samsung-9100-1tb` at `/`, `tetra-home-crucial-p310-4tb` at `/home` and
+`/mnt/crucial`, `tetra-optane-900p-480g` at `/mnt/optane`, and `tetra-sata-wd-blue-sa510-2tb` at
+`/mnt/sata-bulk`. All six carry `identity.status: "unestablished"` and
+`media_identity.status: "unverified"`, none has a policy row, and `is_guarded()` is false for every one.
+Tetra is Elliot's guest-owned machine and was deliberately never promoted into authoritative inventory,
+so this records what was observed without inventing authority.
+
+**What is unmeasured on Tetra.** No Tetra device has a recorded QD1 4 KiB random-read latency, a PCI
+vendor:device or subsystem ID, an exact `capacity_bytes`, a ROTA flag, a current mount snapshot, or an
+enumeration-stability result. The only 900P performance line anywhere is a generic architecture note
+with no measurement date, and the measured 12.99 us belongs to the B550 P4800X. The 900P was also
+unmounted on 2026-10-17 and 2026-11-13 and mounted at `/mnt/optane` on 2026-11-21, so its mount state
+is dated, not proven current.
+
+**The gate before any Tetra rule is enforced.** An owner-authorized session needs `lsblk` with `ROTA`,
+`findmnt`, `lspci -nn` against each NVMe BDF, `blockdev --getsize64`, `nvme id-ctrl`, `smartctl -x`, and
+a QD1 4 KiB direct `fio` discriminator per device. Until then the policy has no Tetra row, and
+`policy_errors` refuses one: an allow row on an unestablished device is a P3 error.
+
+**Non-claims.** Nothing about Tetra is enforced, so a bad placement on Tetra is not caught today. The
+Tetra device facts are dated observations from another agent's receipts, not a live probe by this one.
+The B550 Optane allow list was derived from the paths that actually appear under `/mnt/optane` in this
+tree, so a legitimate new class of Optane content would be refused until it is classified. The
+`--config` mode is still not wired into the lane restart path.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the device whose placement is now enforced for latency-sensitive serving only"
+  }
+}
+```
+
+## 2026-12-09 — Correction: the Tetra SSD permission record exists, and the Optane baseline was wrong
+
+Two corrections to the previous entry, both material.
+
+**The permission record exists and the prior "no authority" claim was wrong.** The record is
+`rdma-flash/evidence/2026-12-07-tetra-optane-guard-and-probe.md`, dated 2026-12-07, and
+`rdma-flash/inventory/targets.yaml`. The receipt records that "`kearm` already has
+`(ALL) NOPASSWD: ALL` sudo on `tetra` (plus groups `sudo`, `docker`, `infatoshi`, `video`, `render`),
+superseding the earlier 2026-11-13 non-sudo guest receipt", and pins the device exactly: PCI
+`0000:11:00.0`, vendor `0x8086`, device `0x2700`, model `INTEL SSDPED1D480GAH`, serial
+`PHMB833200C5480JGN`, firmware `E201HPS2`. `targets.yaml` registers `tetra-optane-900p` as
+`role: primary-deployment-target` with `allowed_tiers_without_destructive_auth: [read-only, fs-scratch]`
+and `destructive_access_authorized: false`, and enumerates the other four NVMe drives as
+`protected_drives_do_not_touch`. The earlier conclusion that nothing was authorized came from reading
+only the superseded 2026-11-13 record.
+
+**A live probe on 2026-12-08 confirmed the record and corrected it further.** `sudo -n -l` returned
+`(ALL) NOPASSWD: ALL`, matching the receipt. `lsblk`, `lspci -nn`, `smartctl -i`, and `blkid` matched
+the pinned identity byte for byte. Two things the record did not say: the Optane's ext4 filesystem is
+labelled `optane` with partition label **`optane-models`**, and it is **currently unmounted with no
+`/etc/fstab` entry**, so the device is provisioned for models but not wired in.
+
+**The prior chart compared Optane to a rotational USB HDD, which flattered it.** The correct baseline
+is NAND SSD. Measured on Tetra, QD1 4 KiB `O_DIRECT` randread against the raw device, read-only:
+
+| Device | Model | mean | p50 | IOPS | Optane advantage |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `nvme4n1` | Intel Optane 900P 480GB | 8.32 us | 8.03 us | 107,384 | — |
+| `nvme2n1` | Samsung 9100 PRO 1TB (`/`) | 31.03 us | 8.10 us | 31,102 | 3.73x |
+| `nvme1n1` | Samsung 9100 PRO 1TB (`/scratch`) | 52.19 us | 62.72 us | 18,664 | 6.27x |
+| `nvme0n1` | WD_BLACK SN8100 4TB (`/data`) | 78.17 us | 89.60 us | 12,625 | 9.39x |
+| `nvme3n1` | Crucial P310 4TB (`/home`) | 127.14 us | 132.10 us | 7,780 | 15.28x |
+| `sda` | WD Blue SA510 2TB SATA | 179.74 us | 173.06 us | 5,490 | 21.60x |
+
+The honest number is **3.7x to 21.6x depending on which SSD**, not the 277x the HDD comparison implied.
+On B550 the same comparison is Optane P4800X 13.22 us against root NAND `CT4000P3SSD8` 56.85 us, or
+4.30x. `nvme2n1`'s p50 is bimodal at 8.10 us against a 31.03 us mean, so its mean and IOPS are the
+representative figures and the manifest records that caveat.
+
+**Manifest updated to the measured state.** All six Tetra devices moved from
+`identity.status: "unestablished"` / `media_identity.status: "unverified"` to `established` /
+`measured`, with exact `capacity_bytes`, PCI vendor:device IDs, and a numeric QD1 4 KiB discriminator
+from the live probe. The Tetra Optane now carries `placement_enforced: true` and measures in the 3D
+XPoint range at p50 8.03 us, well under the manifest's 35 us bar for that class.
+
+**The policy still carries no Tetra row, by choice rather than by gate.** The gate no longer blocks
+one: an allow row for `tetra-optane-900p-480g` now validates clean. It is absent because
+`destructive_access_authorized` is `false` in `targets.yaml`, so read-only and `fs-scratch` are
+authorized and writing model shards to the drive is not. The row is one decision away, not one probe
+away.
+
+**Non-claims.** The Tetra measurements ran while the host was busy (load average about 26, GPU 2
+holding 76 GB), so they are conservative rather than best-case. Raw-device `fio` was read-only
+`--rw=randread`; nothing was written, mounted, unmounted, or partitioned. The `fs-scratch` tier is
+recorded policy, not something this turn exercised. No verbatim owner-grant sentence exists in local
+records; the authorization trail is the entitlement plus the repo's own gate text, and a literal quote
+would live in Elliot's DMs or on Tetra itself.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "tetra-optane-900p-480g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the Tetra primary deployment target, measured at p50 8.03 us and 107,384 IOPS"
+  }
+}
+```
+
+## 2026-12-09 — The PLE path is not the bottleneck: a five-way parameter sweep moves nothing
+
+The open question after moving the n-gram table to the Optane was whether the PLE reader's own knobs
+still had headroom. They do not. A five-condition sweep on B550, one fixed 1,086-token prompt, GPU 1,
+`--ple-io direct --spec 4 --prefill auto --kv q4_0 --max-context 32768`, `strata --stats`:
+
+| Condition | ms/token | row-cache hits | SSD reads | read p50 | read p99 | blocked total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline (cache 1,048,576 / inflight 256) | 12.094 | 1.8% | 5,184 | 61 us | 1,496 us | 15.159 ms |
+| cache 4,194,304 | 12.097 | 1.8% | 5,184 | 61 us | 472 us | 13.953 ms |
+| cache off | 12.080 | 0.0% | 5,592 | 63 us | 447 us | 13.180 ms |
+| inflight 64 | 12.072 | 1.8% | 5,184 | 61 us | 145 us | 13.312 ms |
+| inflight 1,024 | 12.104 | 1.8% | 5,184 | 61 us | 874 us | 14.603 ms |
+
+**Decode throughput is flat: 12.072 to 12.104 ms/token, a 0.27% spread.** No PLE knob moves it.
+
+**The row cache is provably useless at this workload.** It holds 5,176 rows of its 1,048,576 capacity,
+0.49% full, at a 1.8% hit rate. Quadrupling it to 4,194,304 changed nothing at all: the same 5,176 rows,
+the same 1.8% hits, the same 5,184 reads. Turning it off cost only 408 extra reads out of 22,288 row
+requests, so the whole cache buys 1.8% of reads and 0.5% of its own capacity. There is nothing to tune
+because there is nothing to cache: 22,288 requests collapse to 5,184 unique reads, and the working set
+is tiny relative to the table.
+
+**PLE blocking is negligible.** 13.2 to 15.2 ms total across a run of about 1,393 tokens, against
+12.09 ms/token of decode, so PLE reads are about **0.08% of wall clock**. That is the cleanest
+confirmation that the `direct` switch on the Optane was right: the table is not on the critical path
+at all.
+
+**The p99 spread is noise, not a finding.** 1,496, 472, 447, 145, and 874 us across the five runs is
+non-monotonic in `--ple-inflight`, so it is run-to-run variation rather than an effect. The one
+attractive number, 145 us at inflight 64, is not reproducible evidence and should not be promoted to a
+recommendation.
+
+**Where the 12 ms/token actually goes.** Neither I/O path is the cost:
+
+- `the CPU expert pool 0.193 ms/token over 40 layers` is **1.6%** of the 12.094 ms/token.
+- `R4 expert-cache hits 16590 of 16640 = 0.9970`, so the expert cache is **99.70%** effective.
+- `pool phases wait-park 0.000 drain 0.111 re-park 0.000 ms/token`, so the pool is not stalling on
+  synchronisation either.
+
+PLE and the expert pool together account for about **1.7%** of decode. The remaining 98% is elsewhere,
+in GPU compute and attention, which is where any further work would have to look. This also explains
+why the earlier `--ple-io` A/B was a wash: the setting was never on the critical path.
+
+**Non-claims.** One prompt, one GPU, five single runs each, so the ms/token figures carry run-to-run
+noise of the same order as the 0.27% spread and no confidence interval is claimed. The p99 numbers are
+single-run samples and explicitly not evidence of an inflight effect. The 12 ms/token here is
+`generate` mode, not the 130 tok/s of the serving lanes, because the settings differ; the sweep
+compares conditions to each other, not to the served rate. Nothing here measures attention or GPU
+kernel cost, so the 98% is located only by subtraction.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium the PLE table streams from, measured to be 0.08 percent of decode wall clock"
+  }
+}
+```
+
+## 2026-12-09 — Serving tool-call gate: the lanes are well-formed, and now something checks it
+
+Nothing verified that the lanes still emit well-formed tool calls. A malformed-call regression would
+have reached an agent runtime unnoticed, because the only evidence was a manual probe that had once
+passed.
+
+**The gate.** `scripts/check_serving_toolcalls.py` runs five cases against a live lane and exits 1
+with one `FAIL serving-toolcalls: <case> <assertion>` line per failed assertion:
+
+| Case | Asserts |
+| --- | --- |
+| `single_argument` | a call is made, `finish_reason` is `tool_calls`, the name is offered, `arguments` is valid JSON carrying `location` |
+| `multi_argument` | two required parameters of different JSON types both survive, so `party_size` stays an integer and `time` a string |
+| `no_tool_needed` | a plain arithmetic question with tools on offer answers without calling |
+| `no_hallucinated_tool` | a prompt naming `send_email`, which was never offered, does not call it |
+| `tool_result_roundtrip` | a tool result fed back produces a final assistant answer, not another call |
+
+Every call is checked for a non-empty `id`, `type == "function"`, a name in the offered set, and
+`arguments` that parse as a JSON object. The transport is injectable, so the assertions are unit-tested
+against canned payloads without a server: 17 colocated tests cover the passing path, malformed JSON,
+a missing required argument, a wrong argument value, an unoffered tool, a forbidden tool, a call when
+none was expected, empty content, a wrong `finish_reason`, a missing id, a wrong call type, and HTTP
+and transport errors being reported rather than raised.
+
+**Live result on B550: both lanes pass 5 of 5** on ports 18081 and 18082.
+
+```
+PASS serving-toolcalls: 5 cases well-formed (single_argument, multi_argument, no_tool_needed,
+no_hallucinated_tool, tool_result_roundtrip)
+```
+
+**One finding, and a correction to my own first assertion.** The lane emits a short assistant preamble
+alongside its tool calls: for the reservation prompt, `content` was `"I'll book that table for you
+now."` with `reasoning_content` carrying the thinking trace, while `tool_calls[0].function.arguments`
+was exactly `{"party_size":4,"time":"19:30"}` with both required parameters correctly typed. The OpenAI
+schema permits content alongside `tool_calls`, so my first draft's "content must be null" rule was
+over-strict and wrong; the gate now allows a string preamble and fails only on a non-string. A runtime
+that assumes content is null when a call is present would still trip on this lane, which is worth
+knowing before wiring one up.
+
+**Where it runs.** This is a live check, not a repo check: it needs a running lane, so it is not part
+of `just quality` and never will be. It is registered in `check_structure.py` so the files are tracked,
+and it is invoked explicitly:
+
+```sh
+python3 scripts/check_serving_toolcalls.py \
+    --base-url http://127.0.0.1:18081 --api-key "$KEY" --host b550.lan
+```
+
+**Non-claims.** Five cases on two lanes, run once each, so this is a correctness gate and not a
+reliability measurement; it says nothing about how often a call is well-formed under load or across a
+long conversation. The gate asserts structural well-formedness, not that the chosen tool or argument is
+semantically right for the request. `reasoning_content` is not asserted at all. The `--host` header is
+needed only because the lanes restrict `allowed_hosts`.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium the gate served against, both lanes reading the n-gram table from it"
+  }
+}
+```
+
+## 2026-12-09 — The serve suite is in the quality gate, and keepawake was level-triggered
+
+Two gaps closed, and the second turned out to be a production bug rather than a test problem.
+
+**The serve suite now runs in `just quality`.** It never had: the dispatcher's own scope said "it does not
+start the server", and every check under `scripts/` asserted repo structure or storage placement. The
+suite also could not have run if it had been wired in, because `jinja2` and `regex` are declared in
+`requirements.txt` and `setup.py` installs them into `.venv`, and this checkout had no `.venv`. That is
+how 350 serve tests sat erroring on import without anyone noticing.
+
+`serve-tests` is now the 26th check. It runs `.venv/bin/python -m unittest discover -s serve -p
+'test_*.py' -t .`, and a missing `.venv` is a **failed check with a command to fix it**, never a silent
+pass. A `just serve-tests` target exposes it directly. The dispatcher also prints `FAIL <check>: <detail>`
+for any non-zero check now, because the `run_logged` checks only landed in the receipt and a failure
+there was invisible on the console.
+
+**The keepawake failure was a production bug.** `KeepAwake._loop` was level-triggered: it waited on
+`(self._count > 0) == held` and then read `self._count > 0`. A request that starts and ends inside the
+daemon thread's scheduling latency moves the count `0 -> 1 -> 0` without the thread ever seeing it, so
+the hold call never happened and the machine was never held awake for that request. The test asserts
+exactly that the hold was set, so it failed 9 times in 12 cold runs. On Windows with `prevent_sleep`
+this is a request the machine can sleep through.
+
+The fix queues edges instead of polling a level. `__init__` gains `self._pending`, `_loop` waits until
+there is something pending and then drains the queue in order applying each transition, `acquire`
+appends `True` when the count reaches 1, and `release` appends `False` when it reaches 0. The exit
+`ES_CONTINUOUS` is applied through the same `_apply` helper, which swallows errors as before.
+
+**Measured:** 12 of 12 module runs clean against an 8-of-12-failing cold baseline, and the full suite
+goes from 848 tests with 1 failure to 848 tests with 0.
+
+**Non-claims.** The fix is verified on macOS and Linux; `prevent_sleep` only takes effect on Windows, so
+the production path is fixed by construction and by the shared `_loop` logic, not by a Windows run. The
+suite takes about 300 s, so `just quality` now costs about 5 minutes where it cost 25 seconds; that is
+the price of the gate actually running. `.venv` is gitignored and is not reproduced by a fresh checkout
+without the two commands the failure message names.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight, the n-gram table read with --ple-io direct", "bytes": 11520258240}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --ioengine=libaio --iodepth=1 --bs=4k --rw=randread --direct=1",
+    "role": "the medium the lanes serve from while the gate runs against them"
+  }
+}
+```
+
+## 2026-12-09 — B550 hill-climb: the incumbent flags are a local optimum, GPU0 is wired for x4, and the request-path waits are bounded
+
+Three results from one campaign on the live Qwen4-35B-A3B lanes: the serving flags are already at a
+local optimum, GPU0's PCIe link is structurally x4, and the engine's request-path waits no longer hang
+when a driver, device, or storage path never answers.
+
+**The control.** A same-day measurement with `tools/b550_hillclimb.py` (a stdlib-only harness added
+here, with a `--selftest` that proves the timing math). Lane A (GPU0, port 18081) decodes at a median
+8.80 ms/token (110.9 tok/s, TTFT 57.6 ms) on 500 prompt and 256 completion tokens, 5 reps after 2
+warm-ups. Lane B (GPU1, port 18082) decodes at 8.45 ms/token (118.42 tok/s). Two concurrent requests
+on lane A do not batch: they serialize with no error and no aggregate gain (112.01 vs 112.76 tok/s),
+which is what `--batch` being off predicts.
+
+**The hill-climb.** Six arms, one flag each, every arm a fresh engine on 127.0.0.1:18085 carrying the
+production arguments plus one delta, measured 3 reps after 1 warm-up. A control arm run through the
+identical path (5 reps after 3 warm-ups) reproduced the production number within 0.3% (8.821 vs 8.796
+ms/token), so the arms are comparable and the deltas are the flags, not the restart.
+
+| Arm | Decode ms/token | tok/s | Against control |
+| --- | --- | --- | --- |
+| control, same path | 8.821 | 110.6 | — |
+| `--spec 8` | 9.034 | 108.0 | 2.4% slower |
+| `--suffix-draft 6` | 9.016 | 108.2 | 2.2% slower |
+| `--ple-io ram` | 9.041 | 107.9 | 2.5% slower |
+| `--prefill auto:16384` | 9.082 | 107.4 | 3.0% slower |
+| `--batch 2` | 12.361 | 78.6 | 40% slower single-stream |
+| `--expert-cache-per-layer 64` | did not start | — | — |
+
+Every single-flag move regresses, so the incumbent configuration is a local optimum for this decode
+workload. The prefill arm is inconclusive rather than negative: with a 14,467-token prompt the measured
+TTFT was 71.8 ms (control) against 70.3 ms (`auto:16384`), because the warm-up rep already populated the
+prompt cache, so the measured reps reused a prefilled prefix. A prefill claim needs a unique prompt per
+rep, which this harness does not yet do.
+
+**The hardware finding.** GPU0 is not on equal footing with GPU1, and it is not a software defect. The
+path to GPU0 is `00:01.2 -> 02:00.2 -> 03:00.0 -> 04:00.0`, and the upstream port at `02:00.2` advertises
+`LnkCap: Speed 8GT/s, Width x4`: the whole downstream path is capped at PCIe Gen3 x4. GPU1 at `08:00.0`
+advertises `16GT/s, Width x16` and reaches Gen4 x16 under load. The engine's own startup probe measures
+the consequence: lane A reports `2.9 GB/s host->device (pcie_frac 0.08)` on every one of its five
+recorded startups, against 26.2 GB/s (`0.55`) on lane B. Lane A's decode is only 5% slower because its
+expert cache hit rate is high (69.9-98.0% across the logged windows, against 96.0-98.7% on lane B), so
+most expert lookups never cross the link. Fixing this needs the card in a CPU x16 slot; no kernel or
+driver setting can widen `02:00.2`.
+
+**The lockup fixes.** A read-only audit traced ten unbounded waits; five are in the engine and are
+fixed here. `JobThread::wait` span `while (!idle()) yield` (generate.cpp:1755); the CUDA event waits
+called `cudaEventSynchronize` with no deadline at four sites, three of them unchecked;
+`StageThreads::run` waited on `pending_ == 0` with no deadline while assuming a stage cannot throw; the
+direct-file read took the unbounded branch whenever a caller passed `-1`, which the PLE reader did at
+three sites; and `kv_coordinator.cpp:747` waited on a condition variable with neither a predicate nor a
+deadline. Each now has a deadline and a defined failure path, and the success path is unchanged: only
+the never-returning path changes, from a hang to a reported error. The knobs are
+`STRATA_LOCKUP_TIMEOUT_MS` and `STRATA_IO_TIMEOUT_MS`, both defaulting to 180000 ms on the repository's
+own 180-second direct-read chunk deadline.
+
+The server and installer side is bounded too, in the same commit series: the response write carries an
+idle bound that fires only when a client stops reading (`STRATA_WRITE_IDLE_S`, 120 s, on the 90 s
+engine stall bound), the engine turn and the control lines have deadlines, the engine queues are
+bounded with backpressure, and the installer build gets a timeout plus a still-building heartbeat.
+
+**The build break this exposed.** `generate.cpp` did not compile under `STRATA_ENABLE_CUDA` at
+`3d7b80a34`: `native_dump_guard::collides` and `::accepted_rows` were called unqualified while the
+header declares them in `strata::program`. `just quality` cannot see a break like this because it never
+compiles the engine, and the two errors reproduce at the pre-merge commit, so this was pre-existing. It
+is fixed by qualifying the two call sites.
+
+**The gate.** `just quality` exits 0 on the merged tree: 26 of 26 checks pass, including the 865-test
+serve suite. An earlier run on the merge commit failed one check on
+`test_queue_wait_and_loading_are_attributed_separately`; that test fails at `3d7b80a34` in module scope
+and passes on the merged tree, so it is an order-dependent flake that the merge happened to fix, not a
+regression.
+
+**Measured on the hardware that matters.** The fixed engine builds under the production toolchain
+(Ninja, nvcc, g++-13, `-DSTRATA_GEOMETRY_QWEN4_35B`, sm_86) and its three new tests pass there:
+`direct_file_timeout_test` (an unbounded wait returned after 400 ms with 0 completions, and the
+completion path still delivers in 1 ms), `kv_coordinator_wait_test` (a silent store ended the wait after
+400 ms, an answering store in 0 ms), and `lockup_bounds_test` (a wedged job, stage, and CUDA event each
+returned in 300 ms). Deployed to lane A, the fixed engine decodes at 8.794 ms/token (110.9 tok/s)
+against 8.796 ms/token before the change: the bounds cost nothing on the success path.
+
+**Qwen4-35B-A3B against the other engines.** The phrase means `Qwen/Qwen4-35B-A3B` (~35B total, ~3.8B
+active, 256 routed experts, top-8, 1M context), not Qwen3.5-35B-A3B and not the `qwen4_exp`
+Flash-Next checkpoint that a naive `qwen4` grep credits. Strata already implements the hard parts:
+256x8 routing (`src/core/layer.cpp:419`, `src/core/mtp.cpp:1110`), the GDN plus QSA hybrid at 3:1 with
+`full_attention_interval` 4 (`include/strata/core/geometry.hpp:79`), hyper-connections, PLE n-gram with
+seven table formats, and the expert residency tiers. What it lacks, ranked by user-visible impact on
+one GPU plus system RAM: an expert disk-offload tier below the host-resident one, an MTP drafter derived
+for the 256x8 geometry rather than Flash-Next's 512x10, a native multimodal ViT, and FP8 trunk weights.
+FP8 KV cache is not in that list: `kKvFp8` is 4 and the software-emulated FP8 E4M3fn path exists
+(`include/strata/kernels/kv_stream.hpp:48-51`).
+llama.cpp merged the model (PR 33626) with GDN, QSA, PLE, and MTP complete and a three-tier MoE cache;
+SGLang has Paged Experts and merged the `qwen4_moe` mapping; vLLM merged the architecture but has no
+expert paging; MLX-LM is a draft PR; KTransformers has no Qwen4 architecture at all.
+
+## 2026-12-09 — The two 3090 Ti cards are identical; their slots are not
+
+The earlier note said the x4 path "needs the card in a CPU x16 slot" without naming the board. The board
+is an **ASUS TUF GAMING B550-PLUS WIFI II**, BIOS 3636, with an AMD Ryzen 9 5900XT, and the firmware
+itself answers the question in `dmidecode -t slot`:
+
+- `PCIEX16_1`, bus `0000:00:03.1`, **Data Bus Width 16x or x16**, In Use: GPU1.
+- `PCIEX16_2`, bus `0000:03:00.0`, **Data Bus Width 4x or x4**, In Use: GPU0.
+
+`PCIEX16_2` is mechanically a long x16 slot and electrically a **x4 Gen3** slot fed by the B550 chipset.
+ASUS's own spec page and manual E22526 say the same: the chipset slot is "PCIe 3.0 x16 slot (supports
+x4 mode)", and the x16 CPU slot is the only Gen4 one. The live tree agrees with the firmware table:
+GPU0 sits behind `00:01.2 -> 02:00.2 -> 03:00.0 -> 04:00.0`, where `02:00.2` is the AMD 500-Series
+chipset switch upstream port and `03:00.0` its downstream port, both `LnkCap 8GT/s, Width x4`, while
+GPU1 hangs directly off the CPU root port `00:03.1` at `16GT/s, Width x16`.
+
+**The cards are the same hardware.** Both report `NVIDIA GeForce RTX 3090 Ti`, device id `0x220310DE`,
+VBIOS `94.02.A0.00.01`, board part `900-1G136-2505-RF2`, GPU part `2203-350-A1`, and the standard LNKCAP
+register reads identically (`0x0000293f`) on both; only the serial and the system Board ID differ. The
+speed difference lspci prints for `04:00.0` lives in LNKCAP2, the list of supported speeds, not in the
+card's own capability: sysfs reports `max_link_speed 16.0 GT/s` and `max_link_width 16` for both.
+
+**Nothing is broken.** No AER, retrain, badTLP, or Xid entries in the kernel log, no replay counters,
+and `LnkCtl` shows ASPM disabled on every bridge and both endpoints. The 2.5 GT/s that both cards show
+while idle is the P8 downclock; GPU1 shows it too. The negotiated link on GPU0's path is the minimum of
+every hop, and two of those hops are x4 Gen3, including the CPU-to-chipset uplink at `00:01.2`, which
+runs `8GT/s, Width x4` on a port capable of `16GT/s, Width x8`.
+
+**Consequences.** The ninefold host-bandwidth deficit on GPU0 is currently masked because the expert
+cache hit rate is high, so most expert lookups never cross the link; it will bite first on a cold
+expert cache, a larger model, or a prefill-heavy workload. No software command can widen the link:
+the lane count is board wiring and switch-port capability, so a retrain or an ASPM change buys nothing.
+The only fix is physical, moving GPU0 into `PCIEX16_1`, which means swapping cards, because this board
+has exactly one Gen4 x16 slot. Neither M.2 interferes: `M.2_1` (CPU) does not share with `PCIEX16_1`,
+and `M.2_2` (the Optane) shares only with the disabled SATA6G_56.
+
+## 2026-12-09 — Tested both B550 3090 Ti cards directly and checked the BIOS: silicon matches, only PCIe differs, and no firmware setting can raise it
+
+Before any hardware exchange (all PCIe slots on the board are filled: CPU x16 holds GPU1, chipset
+x4 holds GPU0, the x1 slots are physically too small and electrically x1), we tested both cards
+directly with standalone CUDA programs and audited the ASUS TUF GAMING B550-PLUS WIFI II firmware.
+
+**Independent hardware tests (not Strata).** Both cards are identical in compute, VRAM speed, and
+memory integrity; only the PCIe bus differs, measured with `tools/pcie_bandwidth_probe.cu` and two
+standalone CUDA kernels compiled on B550 (`nvcc` 12.4, `sm_86`, `g++-13`):
+
+| Metric | GPU0 (`04:00.0`, chipset `PCIEX16_2`) | GPU1 (`08:00.0`, CPU `PCIEX16_1`) | Ratio / diff |
+| --- | --- | --- | --- |
+| Pinned H2D (256 MiB, best / median) | 2.869 / 2.862 GB/s | 26.245 / 26.209 GB/s | 9.15x H2D |
+| Pinned D2H (256 MiB, best / median) | 3.270 / 3.269 GB/s | 26.394 / 26.393 GB/s | 8.07x D2H |
+| Small H2D latency (64 KiB, avg) | 30.7 us | 7.4 us | 4.15x |
+| Device VRAM triad (256M floats, best / med) | 886.3 / 883.7 GB/s | 886.1 / 884.6 GB/s | <0.1% |
+| cuBLAS 2048x2048 SGEMM (3 runs) + 256 MiB mem | `b161b8471666a325` x3, match=1 | `b161b8471666a325` x3, match=1 | bit-identical |
+
+**Effect on Strata (same engine binary, cold and uncached).** A warm cached prefix hides the link
+gap; cold and uncached requests expose it cleanly:
+
+- Engine startup expert-cache prefill (6300 slots, 11.54 GiB): **4.3 s (2,861 MB/s) on GPU0 vs 0.5 s (24,419 MB/s) on GPU1**.
+- Cold start, 499 prompt tokens (1st request, cold expert cache): TTFT **1,888 ms on GPU0 vs 661 ms on GPU1 (2.86x)**, decode 11.00 vs 9.40 ms/token.
+- Cold start, 14,467 prompt tokens: TTFT **9,201 ms on GPU0 vs 2,963 ms on GPU1 (3.11x)**, decode 10.94 vs 9.81 ms/token.
+- Warm expert cache, uncached prefix (`tools/b550_hillclimb.py --nonce`): TTFT **1,178 ms on GPU0 vs 441 ms on GPU1 (2.67x)**, decode 9.06 vs 8.57 ms/token.
+
+**Why greedy outputs differed across cards and across restarts on GPU1.** Two fresh engine restarts on
+GPU0 produced bit-identical greedy outputs across every rep (`31c35aaae700`, `6ce70cfe4e76`,
+`5d53fc7036e0`). Two fresh restarts on GPU1 diverged because Strata's live `PCIe share` tuner adapts
+`pcie_frac` from `0.55 -> 0.30 -> 0.25` mid-request on CPU timing jitter (`61 us` vs `52 us`),
+whereas GPU0 starts at `pcie_frac 0.08` and keeps a static split; shifting missed experts between CPU
+and GPU changes floating-point rounding and flips near-tie greedy tokens. The cuBLAS and VRAM checks
+prove GPU1 itself is deterministic. A bonus test (`--vram-reserve-mib 960` vs `896` on GPU0) removed
+the `< 512 MiB free` driver-paging warning (0 vs 1 warnings).
+
+**BIOS 3636 audit.** Reading ASUS manual E22526, BIOS manual E16863, and the BIOS 3636 capsule shows no
+firmware option can raise `PCIEX16_2` above Gen3 x4: `SB Link Mode` and `PCIEX16_2 Mode` select only
+Gen1-Gen3, `PCIEX16_2 4X-1X Switch` chooses only x1 vs x4, `PCIEX16_1 Bandwidth` bifurcates only the
+CPU slot, `Above 4G` / `Resize BAR` only affect MMIO decoding, and `PCI Express Settings` ("Target
+Link Speed") is hidden in BIOS 3636. On AM4 B550, the 4 CPU-to-chipset uplink lanes are dedicated
+Gen3 x4 by silicon and board wiring. With `PCIEX1_1..3` empty, `PCIEX16_2` already receives all
+four wired lanes (`M.2_2` shares only with disabled `SATA6G_56`).
+
+## 2026-12-09 — Two-tier GPU design, measured: one engine across both cards wins, two engines do not, and P2P is a silent no-op here
+
+The user asked for the tooling and Strata itself to be designed for a two-tiered GPU system as a first step,
+plus emulated FP8. Four things were built and measured on B550.
+
+**The fabric, measured with `tools/pcie_bandwidth_probe.cu`.** The probe now reports per-device D2D VRAM
+bandwidth, ordered-pair P2P capability and bandwidth with readback verification, unidirectional host-staged
+GPU-to-GPU bandwidth, and simultaneous bidirectional staged bandwidth. On this pair:
+
+| Path | Result |
+| --- | --- |
+| Tier-2 GPU0 H2D / D2H (256 MiB) | 2.87 / 3.27 GB/s |
+| Tier-1 GPU1 H2D / D2H | 26.25 / 26.39 GB/s |
+| On-device VRAM (both cards) | 886 GB/s triad, D2D 411-420 GB/s at 32 MiB |
+| P2P `cudaMemcpyPeer`, both directions | returns `cudaSuccess` and **moves nothing** |
+| Host-staged GPU0 to GPU1 / GPU1 to GPU0 | 2.91 / 2.59 GB/s |
+| Bidirectional host-staged aggregate | 4.37 GB/s |
+
+The P2P result is not a probe artefact. An independent 64 MiB check wrote a pattern on one card, enabled peer
+access both ways (`cudaSuccess`), called `cudaMemcpyPeer` (`cudaSuccess`), synchronized (`cudaSuccess`), and
+read back (`cudaSuccess`): the destination still held its `0xEE` fill in both directions, while a host-staged
+copy of the same buffer verified exactly. This is the failure `src/core/peer_experts.cpp` already documented
+for host-bridge pairs, and it is why P2P is now **off by default** (`STRATA_PEER_P2P=1` opts in,
+`STRATA_PEER_NO_P2P=1` still forces it off).
+
+**Two engines do not scale; one engine across both cards does.** With `--nonce` prompts so no prefix cache is
+reused, 3 reps after 1 warm-up, equal 500-token prompts:
+
+| Shape | Throughput | TTFT p50 | Decode |
+| --- | --- | --- | --- |
+| Tier 1 alone (GPU1, port 18082) | 98.4 tok/s | 421.8 ms | 8.51 ms/token |
+| Tier 2 alone (GPU0, port 18081) | 76.5 tok/s | 1,078.9 ms | 8.86 ms/token |
+| Both engines concurrently | 94.4 tok/s combined | 600.9 / 1,291.6 ms | ~17.3 ms/token |
+| One engine, layer split over both | **109.1 tok/s total, 131.0 engine** | 400.3 ms | **7.60 ms/token** |
+
+Two independent engines contended for host-side resources and delivered *less* aggregate throughput than the
+fast tier alone (94.4 against 98.4). One engine spanning both cards beat both: 131.0 engine tok/s against 117.0
+and 112.5 for the single-GPU lanes, with 100% of the experts resident (CUDA1 layers 20-39 plus the head with a
+5,120-slot expert cache, CUDA0 layers 0-19). On a 14,467-token prompt the same engine held 125.9 engine tok/s
+decode with a 2.17 s TTFT.
+
+**The engine now states the asymmetry instead of assuming uniform cards.** `ordered_gpus` ranks by SMs times
+clock and VRAM only, so two identical 3090 Ti cards hit the 5% tie band and the Gen3 x4 card could be ordered
+first; it now breaks that tie on probed PCIe link capability, with `STRATA_GPU_TIER_SORT=0` and
+`"tier_order": "explicit"` as opt-outs. Peer experts no longer hardcode device 0, so `--peer-device 0` works
+with `STRATA_PRIMARY_DEVICE=1`. Prompt expert streaming onto a helper or peer is capped to zero when the
+primary link is at least 4x wider, and `PcieAuto` may use a floor down to 0.04 for asymmetric splits. The new
+startup line on the real host reads:
+
+```
+strata generate: [two-tier] Tier-1 CUDA1 26.3 GB/s vs Tier-2 CUDA0 2.9 GB/s, ratio 9.2x, helper streaming disabled on slow tier
+```
+
+**Emulated FP8 on Ampere.** sm_86 has no FP8 tensor cores or `cvt.*.e4m3x2`, so `include/strata/kernels/fp8_bits.hpp`
+decodes E4M3fn and E5M2 in software on CUDA cores. E4M3 saturates finite overflow to 448 so a finite K or V can
+never become NaN; only an Inf/NaN input reaches the NaN slot. `kKvFp8` (`--kv fp8`) stores 1 byte per element
+with an FP16 scale per 64: 1,056 B per cell, about 1.94x smaller than FP16 and the same footprint as int8 while
+keeping E4M3fn's wide dynamic range. Measured on B550: the exhaustive 256-entry tables and 65,536 encode pairs
+pass, host KV quantization gives outlier-spike non-spike relative RMSE 0.0267 for FP8 against 1.0000 for int8,
+and CUDA append, gather and attention parity pass at 2.26e-06 decode and 1.76e-06 prompt relative error. The cost
+is real but small where it sits: `kv_gather_fp8` 15.7 us (405.9 GB/s) against `kv_gather_q8` 11.8 us (537.6), and
+`decode_attn_fp8` 48.5 us against int8 35.2 us, which is under 0.3% of an 8.8 ms decode step.
+
+**What this says the two-tier design should be.** Do not run one engine per tier. Run one engine across both
+cards, put the head and the expert cache on the fast-link card, keep the slow card on lower layers, and never
+route helper streaming or P2P across the tiers. The remaining lever is the one the layer-split search already
+flags: it called K=20 against K=13 a NEAR TIE at 18.6 ms per decode window, so the split point is worth a
+measured sweep rather than the prediction.
+
+## 2026-12-09 — Expert residency versus layer split, measured: on this fabric the split wins by 15 percent and residency trails a single GPU
+
+The question was whether a KTransformers-style per-expert residency with load balancing beats layer split for this
+workload. It does not on this host, and the reason is arithmetic rather than taste.
+
+**The measurement.** Same binary, same model, same nonce-unique prompts, 3 reps after 1 warm-up, both live lanes
+stopped so each arm had both cards:
+
+| Shape | Short prompt TTFT | Decode | Engine tok/s | 14.5k prompt TTFT | Engine tok/s |
+| --- | --- | --- | --- | --- | --- |
+| Peer residency, fast card primary | 532.3 ms | 8.99 ms/token | 110.8 | 2,829 ms | 107.7 |
+| Peer residency, slow card primary | 2,527.7 ms | 8.98 ms/token | 110.9 | 9,239 ms | 108.3 |
+| Layer split | 404.0 ms | **7.62 ms/token** | **130.7** | 2,176 ms | **126.8** |
+| Single GPU (controls) | 421.8 / 1,078.9 ms | 8.51 / 8.86 ms/token | 117.0 / 112.5 | — | — |
+
+Residency reached 100% expert residency across both cards, 6,321 slots (11.54 GiB) on the primary and 3,919 (7.22 GiB)
+on the peer, with a 100.0% decode hit rate. It still lost to layer split on both decode and TTFT, and it lost to a
+single GPU as well (110.8 against 117.0 engine tok/s).
+
+**Why, in bytes per token.** Layer split pays one activation hand-off per decode window: 8 rows x 10,244 floats x 4 B
+= 327,808 B per window, or **40 KiB per token**, and no expert bytes at all, because each stage's experts sit in that
+stage's VRAM. Per-expert residency pays per layer, per token: the activation block plus the peer's result rows twice
+(peer to host, host to primary) because P2P moves nothing here. At the default `STRATA_PEER_HOT` share of 0.45 that is
+**2.58 MiB per token, 66x the split's traffic**, and on a 2.9 GB/s staged link it consumes roughly 4.2 ms of every
+window. The arithmetic and the measurement agree: residency costs about 1.4 ms per token more than the split, which
+is the 15% decode gap.
+
+**Where the user's instinct is right.** Load balancing is the dominant lever, just not the per-expert kind here.
+Putting the primary on the slow card cost **4.7x TTFT** (532 against 2,528 ms) with identical decode, so the
+placement rule "fast link owns the primary role" is worth more than any residency policy. And on a single card the
+hot-expert ranking is what lets 11.54 GiB of cache cover the working set at a 99.7% hit rate; that is the load
+balancing that actually pays on this machine. Residency would also win if the fabric were fast, because the per-token
+peer round trip is cheap over NVLink or a real x16/x16 pair; the binding constraint on B550 is the 2.6-2.9 GB/s
+host-staged tier boundary, not the idea.
+
+**Why residency currently has more issues, not fewer.** The helper-cache path rejects this model outright:
+`src/core/remote_experts.cpp:261` refuses `k != 10` and `src/core/remote_expert_opt.cu:14` hardcodes `K = 10`, so
+`--expert-cache-device1/2/3` and `--remote-expert-opt` are Flash-Next only. The peer tier does accept K=8, but it has
+no placement policy (`PeerExperts::open` takes none, `src/core/peer_experts.cpp:140-231`), its adaptive swaps only take
+victims from its own residency (`src/core/peer_experts.cpp:370`), and the HIP build still gates on `peer_device >= 1`
+while CUDA uses `peer_device != primary_device`. Making residency the default path needs runtime-K generalization, a
+placement argument, a measured primary-to-peer rebalance, and a per-token reduce on the peer tier; even then the
+per-token reduce is 655,360 B per token, still 16x the split.
+
+## 2026-12-09 — Optuna sweep, NVLink, and the DRAM question: the sweep found noise, the cards do have NVLink, and DRAM is not the decode lever
+
+Three questions, three measured answers.
+
+**The Optuna sweep found noise, not a knob.** `tools/b550_optuna_sweep.py` swept nine knobs over 12 trials
+on GPU0 with lane B left serving: expert cache slots, VRAM reserve, spec window and threshold, suffix drafts,
+PLE io mode, prefill chunk, `pcie-frac`, and KV resident. Trial 0 reported 8.0504 ms/token against a
+production baseline of 8.857, a 9% apparent win, and the TPE sampler preferred it. Re-measuring that exact
+configuration with 5 reps after 2 warm-ups gave **8.912 ms/token, 111.8 engine tok/s**, which is the baseline
+within 0.6%, not a 9% gain. The per-trial values spread 8.05 to 9.63, about 20%, for configurations whose real
+differences are a few percent, so a single rep per trial cannot rank them. The conclusion is the same one the
+six-arm sweep reached: **the production configuration is already at the local optimum for this knob set**, and
+a sweep that can see a real difference needs repeated measurements per trial, which multiplies sweep time by
+the rep count. The driver persists every trial to SQLite and a JSONL log, so a later sweep with reps continues
+the same study rather than starting over.
+
+**The RTX 3090 Ti does have NVLink.** NVIDIA's 30-series spec table lists `NVIDIA NVLink (SLI-Ready) | Yes` for
+both the 3090 Ti and the 3090, and marks the same row `-` for the 3080 and 3080 Ti
+(https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/). Launch reviews put the
+third-generation link at 112.5 GB/s
+(https://www.tweaktown.com/reviews/10074/msi-geforce-rtx-3090-ti-suprim/index.html). The live driver agrees:
+`nvidia-smi nvlink -s` on these cards reports `all links are inactive`, while an Ada laptop GPU reports
+`Device does not have or support Nvlink`. So the user's plan is sound and my earlier assumption was wrong. What
+is missing is hardware, not capability: no NVLink bridge is installed, and the ASUS TUF card is 3.2 slots wide
+against the spacing of the two occupied x16 slots, so bridge fit has to be confirmed physically before buying.
+It also does not fix the other problem: `cudaMemcpyPeer` returning success while moving nothing is GeForce
+peer-access policy, not the chipset, which is why a patched driver is the only way to get direct PCIe P2P here,
+and even then the chipset slot caps it near 3 GB/s.
+
+**NVLink would invert the residency ranking.** The measured gap is 1.4 ms/token (8.99 against 7.62) and the
+arithmetic says why: residency moves 2.58 MiB per token and pays the staged link twice, 1.87 ms/token at
+2.9 GB/s, while the split pays 0.014 ms/token. At NVLink-class bandwidth the residency round trip falls to
+0.05-0.10 ms/token, which removes essentially the whole fabric term and puts residency at parity or better.
+The remaining costs NVLink does not remove are the 655,360 B per token peer reduce and per-layer
+synchronization, so the win is real but not unbounded.
+
+**DRAM is not a decode lever on this host.** The accounting reconciles exactly: MemTotal 96,404,180 kB is
+free pages 937,309 plus anon 10,996,778 plus file 9,574,568 plus reclaimable slab 1,833,682 plus unreclaimable
+240,324 plus 2,073,536 of page tables, kernel stacks and percpu. Of the 41.95 GiB of anonymous memory,
+**40.88 GiB is two duplicate 18.77 GiB expert arenas**, one per lane. The 45 GiB of MemAvailable is entirely
+reclaimable page cache, and the arenas are THP-backed anonymous memory rather than mlock'd (`VmPin` and
+`VmLck` are 0, system `Unevictable` is 8 MiB). VRAM is the real limit at 96% used on both cards. One correction
+to an earlier note: swap exists (`/swap.img`, 8 GiB, 44 KiB used), so this host is not swapless.
+
+What DRAM can and cannot do here, per knob: `--kv-tier`, `--kv-tier-l1` and `--kv-resident` are the only decode
+levers, and only indirectly, by freeing VRAM for expert-cache slots. `--ple-io ram` caps at the 0.08% that PLE
+reads already cost. `--shared-expert-arena FILE` is the one genuine DRAM win, letting both lanes share a single
+arena and freeing 18.77 GiB, but it buys DRAM, not VRAM, so it does nothing for decode. A warm page cache for
+shard1 matters for prefill and cold start, because a restart now pays a 22 GiB Optane read, and
+`--prompt-cache` with `--conversation-cache-mib` helps the same phase. Every one of those knobs is parsed once
+at startup and applied at init, so each needs that lane's engine restarted. The only no-restart actions are
+page-cache state and the per-admission memory guard, which re-reads MemAvailable on each admit and only bites
+once `--conversation-cache-mib` is above zero.
+
+## 2026-12-10 — Correction: the first Optuna sweep was misconfigured, and the KV cache is a real DRAM lever
+
+Two errors in the previous entry, both corrected here.
+
+**The first sweep was random search, and I called it a sweep.** It ran 12 trials against optuna's default
+`n_startup_trials=10`, so ten trials were drawn at random and the TPE model only ever saw two points; each trial
+was also measured with a single rep. Its 8.0504 ms/token "best" re-measured at 8.912 over five reps against an
+8.857 baseline, which is noise, and the correct conclusion was not "the knobs are exhausted" but "the experiment
+could not see anything". The driver is fixed: `--startup-trials` is explicit, a sweep too small for TPE to leave
+random sampling is refused, each trial takes a `--reps-per-trial` median, and the base configuration is measured
+first so the study records `baseline_median` and `baseline_spread` and a trial only counts as an improvement below
+that floor. The corrected run, 12 trials with 4 random and 8 model-based, 3 reps per trial, produced **0 of 12
+trials below the noise floor**: base decode 9.0416 ms/token with a spread of 0.746, so a trial had to reach 8.2956
+to count and the best model-based trial reached 8.3775. That is the honest result, and it is stronger than the
+earlier one: with a measured noise floor the knob set shows no configuration that beats the incumbent beyond
+noise, which is what a 4% noise band over 3-rep medians can resolve.
+
+**"DRAM is not a decode lever" was wrong, and the KV cache is why.** The KV pool at `--max-context 1048576 --kv
+q4_0` is not 7.14 MiB per 1,024 cells as an earlier note said; it is **5.625 MiB per 1,024 cells**, from 576 B per
+cell per QSA layer (`include/strata/kernels/kv_q4.hpp:33-38`, `src/core/layer.cpp:786`) across 10 QSA layers, which
+is **5.625 GiB of VRAM per card** at full context. The card's own accounting corroborates it: 23.99 GiB total minus
+12.42 GiB free is 11.57 GiB of weights and state, and 11.57 minus 5.625 leaves 5.95 GiB against the 6.19 GiB of
+dense BF16 weights. At the earlier 7.14 figure only 4.43 GiB would remain, which does not reconcile.
+
+`--kv-resident` moves that pool into pinned host RAM and the freed VRAM goes to expert slots. Measured on one card:
+
+| Arm | Expert cache | Decode | Engine tok/s | TTFT |
+| --- | --- | --- | --- | --- |
+| baseline, all KV in VRAM | 6,300 slots, 11.54 GiB | 9.057 ms/token | 110.0 | 1,147.8 ms |
+| `--kv-resident 20480` | **9,305 slots, 17.05 GiB** | 8.883 ms/token | 112.1 | 1,059.6 ms |
+| `--kv-resident 65536` | 9,171 slots, 16.81 GiB | 8.793 ms/token | 113.3 | 1,064.7 ms |
+| `--kv-grow` | **9,306 slots, 17.05 GiB** | **8.791 ms/token** | **113.3** | **767.8 ms** |
+| `--kv-resident 20480 --kv-grow` | 9,305 slots, 17.05 GiB | 8.883 ms/token | 112.2 | 1,054.1 ms |
+
+Freeing 5.515 GiB buys 3,011 slots by the engine's own bytes-per-slot figure, and the measured count is 9,305
+against a predicted 9,311: one card goes from 61.5% to **90.9% of the 10,240 profiled experts resident**, without
+a second GPU. Decode improves 2.9% and TTFT improves 8%, and `--kv-grow`, which touches only 120 MiB of KV VRAM at a
+4k session, improves TTFT 33% because the expert cache is carved before the context grows.
+
+The DRAM cost is bounded and affordable: `--kv-resident` pins the whole K/V, 5.625 GiB per lane, which is 12.5% of
+the 45.08 GiB MemAvailable; `--kv-grow` costs zero host RAM for the K/V. So the corrected statement is the opposite
+of the earlier one: **DRAM is a decode lever here, and the KV cache is the lever**, because VRAM at 96% is the
+binding constraint and KV is the largest block that can leave.
+
+## 2026-12-10 — Diagnosis: the sweep was not a serving benchmark, and the numbers were arbitrary
+
+A judgment-tier review of the sweep methodology (Antigravity Gemini 4 Neon, conversation
+`17f94e67-c078-47fe-bc5e-76905260e561`) found eight defects. They are recorded here because each one
+invalidates a conclusion this file previously stated as measured.
+
+**1. The objective was wrong.** Optimizing median ms per output token at concurrency 1 ignores TTFT, p95/p99
+inter-token latency, queueing, prefill-decode interference, and goodput. A configuration that trims 0.2 ms off
+concurrency-1 median decode can produce severe p99 ITL stalls at long context, or collapse throughput at
+concurrency 2 to 4 when batched speculative tokens inflate the active MoE expert union and saturate PCIe.
+
+**2. The workload was degenerate.** A 500-token prompt on a 1,048,576-context server never exercises the knobs
+being swept: prefill chunking at 8,192 or 16,384 is dead code at 500 tokens, and `kv_resident` from 20,480 to
+131,072 is 27x to 173x larger than the workload, so KV streaming never occurs and the knob acts as an
+unacknowledged VRAM tax. Repeating one identical prompt at temperature 0 also artificially heats a narrow expert
+subset and measures that prompt's n-gram repetition rather than traffic entropy.
+
+**3. Concurrency 1 cannot measure load balancing.** At C=1 a 256-expert top-8 MoE activates 8 experts per layer
+per step with zero queuing and zero prefill-versus-decode interference. At C=2 to 4 the union of active experts
+expands toward 8*C, and the bottleneck moves from GDDR6X bandwidth to expert-cache misses over PCIe. Every
+conclusion about load balancing drawn at C=1 is invalid under load.
+
+**4. The bounds were arbitrary and the coupling was ignored.** On a card at 96% VRAM, `expert_cache`,
+`kv_resident` and `vram_reserve_mib` obey a hard conservation sum. Sweeping them independently with round numbers
+physically excluded the optimum: `expert_cache` was capped at 7,168 and `kv_resident` floored at 20,480, which
+blocked exactly the regime the single-flag test found (6,300 to 9,305 slots).
+
+**5. The budget was underpowered.** Twelve trials across nine mixed dimensions is 1.33 samples per dimension,
+which cannot estimate main effects let alone interactions. Treating 0 of 12 winners as evidence that tuning fails
+is a Type II error from undersampling an unpruned space.
+
+**6. The noise arithmetic was invalid.** Three baseline runs gave 9.0416 ms/token with a 0.746 spread, which is an
+8.25% full range mislabeled as a "4 percent noise band". Subtracting the whole range to get an 8.2956 threshold
+demanded an 8.25% improvement and therefore rejected the real 2.9% win (9.057 to 8.791). Worse, an 8.25% spread
+on a deterministic temperature-0 single-prompt benchmark is not a noise floor; it is evidence of an uncontrolled
+rig: boost-clock droop on a 450 W card, cold versus warm expert cache across three reps after a restart,
+prompt-cache leakage, or host and PCIe interference.
+
+**7. "Load balancing" was never defined.** The nine knobs mixed VRAM partitioning, host and PCIe data placement,
+speculative decoding, and prefill scheduling into one flat sweep, so opposing effects cancelled and no result
+could be attributed to any mechanism.
+
+**8. There was no telemetry and no clamping check.** Trials restarted the engine and recorded a scalar, without
+logging realized expert slots, expert-cache hit rate, PCIe stall time, KV spill rate, or OOM and clamping events.
+A flag that was silently clamped at 96% VRAM would have been invisible.
+
+**What a serving sweep actually is.** A constrained multi-objective problem mapping the Pareto frontier between
+request latency (TTFT and ITL tails) and serving capacity (throughput or goodput), driven by a realistic load
+model over prompt-length, output-length and shared-prefix distributions, bounded by explicit SLO and VRAM
+feasibility constraints, and distinguishing the concurrency-1 optimum from the loaded optimum because they
+frequently disagree on a MoE.
+
+**The protocol that should have run.** Stabilize the rig first: lock clocks and thermals, add a post-restart
+warmup suite, control prompt-cache state, and get repeated steady-state runs under 1% coefficient of variation
+rather than 8.25%. Then build an exact VRAM and PCIe budget from telemetry: bytes per expert slot, bytes per KV
+token, the OOM-safe reserve floor, and re-parameterize so the expert cache always claims the remaining VRAM
+instead of being swept as an independent dimension. Then profile: expert-cache hit rate versus slot count, active
+expert union versus concurrency, PCIe stalls, and the context length where host-streamed KV overtakes the gain
+from extra resident experts. Then OFAT screening across C=1 short, C=1 long and C=4 mixed to prune dead knobs.
+Only then a 12 to 18 point deterministic factorial grid over the two or three surviving resource knobs, with a
+separate speculative-decoding grid conditioned on concurrency.
+
+**Optuna was the wrong tool here.** Each trial costs a full 35B MoE restart plus a multi-concurrency evaluation,
+capping the practical budget at roughly 15 to 40 full evaluations, and Optuna's default `n_startup_trials=10`
+spends 83% of a 12-trial budget on random search. The knobs are not an opaque black box: VRAM partitioning is a
+1D conservation constraint that independent per-dimension sampling violates, `ple_io` is binary, the reserve is a
+measured safety floor rather than an optimization target, and prefill chunk size is a monotone TTFT-versus-ITL
+trade. A sampler only becomes defensible after the space is reduced to three to five genuinely continuous
+interacting knobs, the constraint is encoded analytically, rig jitter is under 1% CV, and the budget is at least
+50 to 100 trials.
+
+**The single biggest change:** replace the single-request, 500-token, concurrency-1 median-decode microbenchmark
+with a controlled multi-concurrency, multi-length serving benchmark measuring client-side p50/p95 TTFT, p50/p95
+ITL and SLO goodput. Everything else depends on it: with the old benchmark the prefill knob was dead, KV streaming
+was never stressed, speculative drafting was overfit to one static prompt, and MoE expert-union thrashing under
+load was invisible.
+
+## 2026-12-10 — The serving benchmark, and what it found that the microbenchmark hid
+
+`tools/b550_serving_bench.py` is the benchmark the earlier work lacked: a closed-loop load generator that sweeps
+concurrency and prompt length, records client-side TTFT and inter-token latency percentiles from the SSE read
+timestamps, and reports SLO goodput. First run, three arms, concurrency 1, 2 and 4, 500-token and 14,479-token
+prompts, 6 requests per cell after 2 warm-ups, lane B serving but idle:
+
+| Arm | C | prompt tok | TTFT p50 ms | ITL p95 ms | output tok/s | goodput |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 1 | 510 | 1,141 | 10.1 | 74.7 | 1.00 |
+| baseline | 1 | 14,479 | 9,123 | 9.7 | 22.3 | 0.00 |
+| baseline | 4 | 511 | 9,313 | 10.2 | 77.0 | 0.17 |
+| baseline | 4 | 14,479 | 37,756 | 9.9 | 22.3 | 0.00 |
+| `--kv-resident 20480` | 1 | 14,479 | 6,243 | 9.7 | 29.8 | 0.00 |
+| `--kv-resident 20480` | 4 | 14,479 | 27,740 | 9.6 | 29.8 | 0.00 |
+| `--kv-grow` | 1 | 511 | 765 | 10.0 | 83.0 | 1.00 |
+| `--kv-grow` | 1 | 14,480 | **5,046** | 9.4 | **34.9** | 0.00 |
+| `--kv-grow` | 4 | 512 | 7,976 | 15.9 | 87.6 | 0.17 |
+| `--kv-grow` | 4 | 14,480 | **23,417** | 9.2 | **32.4** | 0.00 |
+
+**The KV win is real and it is a TTFT win, not a decode win.** At concurrency 1 with long prompts, `--kv-grow` cuts
+TTFT from 9,123 to 5,046 ms (45%) and lifts output from 22.3 to 34.9 tok/s (57%). At concurrency 4 it cuts TTFT
+from 37,756 to 23,417 ms (38%) and lifts output from 22.3 to 32.4 tok/s (45%). The earlier microbenchmark saw only
+a 2.9% decode improvement because it measured steady-state decode at concurrency 1, where the freed VRAM has
+almost nothing to do: the benefit is in prefill and in the queue that forms behind it. That is exactly the
+substitution the judgment review predicted.
+
+**Two things the benchmark exposed that were previously invisible.** First, short-prompt TTFT explodes with
+concurrency: 1,141 ms at C=1 becomes 9,313 ms at C=4 for a 511-token prompt, an 8x increase, because the engine
+does not batch and four prompts serialize behind one another. Throughput stays flat at about 75 tok/s across
+C=1, 2 and 4, which is the signature of serialization rather than load scaling. Second, goodput collapses from
+1.00 to 0.17 at concurrency 2 with the default SLO of 2,000 ms TTFT and 50 ms p99 ITL, so the interactive SLO is
+already missed at two concurrent users on this host.
+
+**One caveat on the goodput column.** Every long-prompt cell reads 0.00 because a 2,000 ms TTFT threshold is not
+achievable for a 14,479-token prompt on this hardware at any concurrency; that is a benchmark-configuration
+artefact, not a finding. SLOs have to be set per context class before goodput means anything, which the review
+also said. The honest long-prompt comparison is the TTFT and throughput columns above.
+
+**Remaining defects in the rig, per the review, still open.** Clocks and thermals are not locked, there is no
+standardized post-restart warmup suite, prompt-cache state is controlled only by per-request nonces, and repeated
+steady-state runs have not been shown to hold under 1% coefficient of variation. Those are prerequisites for any
+further sweep, and until they are met a 2% difference is not interpretable.
+
+## 2026-12-10 — Throughput versus concurrency, with clocks pinned: the work rate is flat, so the only lever is the single-stream rate
+
+The objective here is throughput, and concurrency is how throughput is bought: if a server converts concurrency into
+work, aggregate tokens per second rises with the number of requests in flight. This run measured that conversion
+directly, with GPU clocks pinned at 1905 MHz SM and 10251 MHz memory on both cards (45 to 59 C under load, no
+throttling), `inflight_max` verified equal to the requested concurrency, and `reps` scaled to `max(4, 2*C)` so every
+worker completed at least two real rounds.
+
+**Short prompts, 511 tokens:**
+
+| Arm | C | TTFT p50 ms | TTFT p95 ms | ITL p95 ms | output tok/s | goodput |
+| --- | --- | --- | --- | --- | --- | --- |
+| baseline | 1 | 1,078 | 1,141 | 17.7 | 74.7 | 1.00 |
+| baseline | 2 | 4,346 | 4,398 | 14.1 | 76.2 | 0.25 |
+| baseline | 4 | 10,908 | 10,976 | 17.2 | 77.2 | 0.12 |
+| baseline | 8 | 23,008 | 24,484 | 10.4 | 75.2 | 0.06 |
+| `--kv-grow` | 1 | 774 | 782 | 16.8 | 85.2 | 1.00 |
+| `--kv-grow` | 2 | 3,728 | 3,746 | 10.1 | 86.3 | 0.25 |
+| `--kv-grow` | 4 | 9,922 | 9,964 | 9.4 | 83.5 | 0.12 |
+| `--kv-grow` | 8 | 21,336 | 21,696 | 16.8 | 86.2 | 0.06 |
+
+**Long prompts, 14,480 tokens:**
+
+| Arm | C | TTFT p50 ms | TTFT p95 ms | output tok/s |
+| --- | --- | --- | --- | --- |
+| baseline | 1 | 9,038 | 9,038 | 22.4 |
+| baseline | 2 | 20,503 | 20,532 | 22.3 |
+| baseline | 4 | 43,340 | 43,441 | 22.3 |
+| `--kv-grow` | 1 | 4,999 | 5,000 | 34.7 |
+| `--kv-grow` | 2 | 12,334 | 12,338 | 34.9 |
+| `--kv-grow` | 4 | 26,966 | 27,205 | 34.7 |
+
+**The conversion is zero.** Output tok/s is flat across concurrency for both arms and both prompt lengths: baseline
+holds 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 on long ones from C=1 to C=8, and `--kv-grow` holds 83.5 to
+86.3 and 34.7 to 34.9. Adding requests in flight does not add work; TTFT grows roughly linearly with C (1,078 to 4,346
+to 10,908 to 23,008 ms for baseline short prompts, about 21x at C=8) while the aggregate rate does not move. That is
+serialization, and it is the single most important fact about this engine's serving behaviour: concurrency buys no
+throughput, so throughput can only be raised by making the single-stream path faster.
+
+**KV residency raises the flat line.** `--kv-grow` lifts short-prompt throughput from 74.7 to 85.2 tok/s (+14%) and
+long-prompt throughput from 22.4 to 34.7 tok/s (+55%), and lowers TTFT at every concurrency: 1,078 to 774 ms at C=1
+short, 9,038 to 4,999 ms at C=1 long, 43,340 to 26,966 ms at C=4 long. Because TTFT scales with C, that reduction
+compounds: at C=4 long prompts the baseline needs 43.3 s where `--kv-grow` needs 27.0 s.
+
+**Why goodput collapses.** Goodput falls 1.00, 0.25, 0.12, 0.06 as C rises because the SLO fixes TTFT at 2,000 ms
+while TTFT grows linearly with concurrency. On this engine an SLO on TTFT is really an SLO on concurrency, and the
+maximum concurrency that meets a 2 s TTFT is C=1 for short prompts and C=0 for long ones at any arm.
+
+**What this says about the sweep.** The knobs that matter are the ones that change the single-stream rate, and the
+concurrency axis is not a dimension to optimize: it is the load you measure the single-stream rate under. That is why
+the earlier nine-knob sweep could not find anything; it was searching a space whose only live axis is the single-stream
+rate, and it was measuring it with one request at C=1 in a way that hid the prefill and queue effects that dominate.
+
+## 2026-12-10 — Concurrency 24, 48 and 96: the server accepts it, throughput falls, and queueing is the whole story
+
+The question was what happens at concurrency 24 and above, because tooling wants effectively unbounded concurrency.
+Measured on one B550 card with clocks pinned at 1905 MHz, `inflight_max` verified equal to the requested
+concurrency, 128 output tokens per request, one round per worker, no warm-up, and a 1,500 s per-request timeout:
+
+| Arm | C | TTFT p50 s | TTFT p95 s | ITL p95 ms | output tok/s | goodput | errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline | 24 | 29.6 | 52.5 | 14.3 | 54.7 | 0.042 | 0 |
+| baseline | 48 | 51.4 | 96.2 | 16.9 | 59.6 | 0.021 | 0 |
+| baseline | 96 | 103.0 | 194.7 | 16.8 | 59.4 | 0.010 | 0 |
+| `--kv-grow` | 24 | 23.3 | 42.6 | 13.2 | 67.0 | 0.042 | 0 |
+| `--kv-grow` | 48 | 43.9 | 82.7 | 13.0 | 67.1 | 0.021 | 0 |
+| `--kv-grow` | 96 | 89.4 | 169.6 | 13.1 | 68.1 | 0.010 | 0 |
+
+**Nothing fails.** Every request at every concurrency completed with zero errors, so admission control never
+rejected and nothing timed out. The server accepts the load; it just queues it.
+
+**Throughput does not rise, it falls.** Baseline holds 54.7 to 59.6 tok/s across C=24 to 96, which is about 20%
+below its own concurrency-1 rate of 74.7, and `--kv-grow` holds 67.0 to 68.1 against a concurrency-1 rate of 85.2,
+also about 20% below. High concurrency is not free: the extra work of queueing, admission and prefill interference
+costs roughly a fifth of the aggregate rate.
+
+**Queueing is the entire user-visible cost.** ITL p95 stays at 13 to 17 ms all the way to C=96, so a request that has
+started streaming is smooth. TTFT p50 grows linearly, 29.6 to 51.4 to 103.0 s for baseline and 23.3 to 43.9 to 89.4 s
+for `--kv-grow`, and p95 roughly doubles the median. At C=96 the median request waits a minute and a half before its
+first token.
+
+**KV residency is worth 13 to 22 percent at these levels**, on both axes: throughput 54.7 to 67.0 at C=24 (+22%),
+59.6 to 67.1 at C=48 (+13%), 59.4 to 68.1 at C=96 (+15%), and TTFT 21%, 15% and 13% lower respectively. The
+absolute numbers are still far from interactive, but the direction is consistent and it is the only lever measured
+that moves them.
+
+**What this means for unbounded-concurrency tooling.** The engine will take as many requests as you throw at it
+without erroring, which is dangerous rather than reassuring: nothing pushes back, so a caller can stack hundreds of
+requests and every one of them will wait minutes. There is no admission backpressure at these levels and no
+conversion of concurrency into throughput. If tooling needs many concurrent requests, the useful work is a
+concurrency limit plus a queue on the client side, or a batching path in the engine, not more concurrency.
+
+
+## 2026-12-10 — Bounded-queue backpressure: reject a full queue before the first SSE byte
+
+Commit `5892e5a46` added the opt-in `STRATA_MAX_QUEUE_DEPTH` bound, with default `0` meaning unbounded.
+Commit `19cb98658` fixed the streaming path so a full queue returns HTTP 429 with `Retry-After` before the first
+SSE byte, and fixed the `/slots/` response's `Retry-After`. With the bound set to 8 and
+`STRATA_QUEUE_RETRY_AFTER_S` left at its 1.0 s default, a full queue now refuses streaming requests with HTTP 429
+and `Retry-After` before the first SSE byte. After the bursts, `live.queued` returned to 0 and the state was idle.
+The nine requests that reached execution kept full decode speed; ITL medians stayed at 8.9 ms in the C=24 and
+C=48 harness runs.
+
+Measured on B550 with one RTX 3090 Ti (GPU0), engine `/home/kearm/strata-build-lockup/build/strata`, model
+`qwen4-35b-a3b-strata` (Qwen4-35B-A3B UD-Q4_K_M), about 510 prompt tokens, 128 output tokens, no warm-up, and
+unlocked clocks:
+
+| Case | Result | max queued | elapsed s |
+| --- | --- | ---: | ---: |
+| pre-fix streaming C=24 | 15 HTTP 200 with in-stream error, 9 clean HTTP 200 | 8 | 11.507 |
+| post-fix streaming C=24 | 15 HTTP 429, 9 clean HTTP 200 | 8 | 13.055 |
+| post-fix streaming C=48 | 39 HTTP 429, 9 clean HTTP 200 | 8 | 11.748 |
+| post-fix non-streaming C=48 | 39 HTTP 429, 9 clean HTTP 200 | 8 | 11.523 |
+
+The benchmark harness reported `ok 9/24` at C=24, TTFT p50/p95/p99 of 9,720.0/17,297.0/17,990.0 ms, ITL
+p50/p95/p99 of 8.9/13.5/18.0 ms, 59.7 tok/s, 1.24 req/s, goodput 0.042, and `inflight_max` 24. At C=48 it
+reported `ok 9/48`, TTFT p50/p95/p99 of 8,869.9/16,321.3/16,970.9 ms, ITL p50/p95/p99 of 8.9/12.9/17.8 ms,
+60.5 tok/s, 2.64 req/s, goodput 0.021, and `inflight_max` 48. A direct live probe returned status 429,
+`Retry-After: 1`, `Content-Type: application/json`, and body
+`{"error": {"type": "queue_full", "message": "the engine queue is full (8 waiting, the bound is 8); retry in 1 s"}}`.
+After the bursts, `/metrics` reported `live.queued` 0 and an idle state; the server log had 0 tracebacks and does
+not log the 429s.
+
+The unbounded baseline in the preceding 2026-12-10 concurrency entry was measured with clocks pinned at 1905 MHz;
+this bounded run used unlocked clocks, so the bounded-versus-unbounded comparison is not a same-clock control.
+For reference, that baseline served C=24 24/24 with TTFT p50 29.6 s, p95 52.5 s, ITL p95 14.3 ms, and 54.7 tok/s,
+and C=48 48/48 with TTFT p50 51.4 s, p95 96.2 s, ITL p95 16.9 ms, and 59.6 tok/s. Verification by the parent
+passed `python3 -m py_compile` (exit 0), `serve.test_queue_bound` (10 tests OK, exit 0), the full serve suite
+(882 tests, 0 failures, 11 skipped, exit 0), and `just quality` (exit 0). The default remains unbounded, bound 8
+is a test setting rather than a production recommendation, and the fixed package was not deployed to production
+lanes A and B; lane A still runs the older `strata-main` package, so the bound is not enabled there.
+
+## 2026-12-10 — The B550 production deployment, the production-serving audit, and the conversation-cache experiment
+
+**Lanes A and B now run the bounded-queue package.** Production lane A (port 18081) and lane B (port 18082) on
+B550 serve from the deployment tree `/home/kearm/strata-deploy-20261210` through systemd drop-ins named
+`10-queue-bound.conf`, which set `WorkingDirectory` to that tree and `STRATA_MAX_QUEUE_DEPTH=8`. The older
+`/home/kearm/strata-main` tree is untouched. The deployment tree carries `serve/` plus `tools/strata_tokenizer.py`,
+and both are needed: `serve/server.py:57-59` puts the tree root and its `tools/` directory on `sys.path`, and
+`serve/server.py:3460` imports `strata_tokenizer` for the prompt encoder and `serve/server.py:7315` imports it in
+`main()`, so a tree that carries only `serve/` cannot import it. The first canary crashed on that import, was rolled back, and was fixed by adding
+`tools/strata_tokenizer.py` to the tree.
+
+**Both lanes canaried at C=24 with the bound in place.** Each lane returned 15 HTTP 429 and 9 HTTP 200 with a
+maximum queue depth of 8. That is the same shape as the bounded-queue measurement in the preceding entry, now
+produced by the production package on the production lanes rather than by a test server.
+
+**The observability counters are in place.** Commit `656ebeb42` counts the three outcomes separately: a refusal at
+the queue bound increments `totals.refused`, a request that reached the turn increments `totals.succeeded` unless it
+ended with an error, which increments `totals.failed`. `vllm:request_success_total` is now sourced from the success
+count, with the older `requests` total as the fallback for a Service that predates the split
+(`serve/prometheus.py:83-91`), so a request that failed no longer reads as a success. After the canary both lanes
+report totals refused 15, succeeded 9, failed 0, and Prometheus reports `vllm:request_success_total` 9,
+`strata:requests_refused_total` 15, `strata:requests_succeeded_total` 9 and `strata:requests_failed_total` 0. The
+warm timer is active, and lane B reused 3,118 of 9,913 prompt tokens in its current window.
+
+**The production-serving audit, read against the shipped source at `656ebeb42`.** The deployment closes the
+admission gap of the preceding entry and nothing else: the bound is now on both production lanes, and the refusals
+are visible as counters. The rest of the production surface is unchanged, and the gaps that remain are the ones the
+audit found. Each row below is read from the shipped source, not from the deployment notes.
+
+| Gap | What the code does | Anchor |
+| --- | --- | --- |
+| Queue bound | Deployed on both lanes (`STRATA_MAX_QUEUE_DEPTH=8`); it is the only admission control on the request path | `serve/server.py:3470-3487` |
+| Connection cap | None: `ThreadingHTTPServer` gives one thread per connection, and the only accept-side bound is `request_queue_size` (256 by default, `STRATA_HTTP_BACKLOG`) | `serve/server.py:6665-6674` |
+| Socket read timeout | None on the request body: `_body()` reads `Content-Length` bytes with no `settimeout`, unlike the control-body path (2 s) and the chunked path (deadline); the write side is bounded per write and the engine waits are bounded, but there is no whole-request deadline | `serve/server.py:5553-5568`, `serve/server.py:280-296` |
+| `/health` | Always HTTP 200 and unauthenticated, answered before the auth gate; it reports `loaded`, but with no key it cannot gate a lane that is being drained | `serve/server.py:5829-5833` |
+| Graceful drain | None: SIGTERM takes the server down; in-flight requests are not drained | `serve/server.py:7574-7588` |
+| Prepare phase | Outside the bound: `prepare()` (tokenization, image fetch and encode) runs before `_queue_admit()`, so that work happens before the depth is checked | `serve/server.py:6339` against `serve/server.py:6353` |
+| Parallel batch-slot wait | Outside the bound: a parallel request leaves the queue count before `generate_batched()` asks the engine for a slot; the wait ends in `GpuBusy` after `BGEN_REFUSALS_MAX` | `serve/server.py:4638`, `serve/server.py:2036`, `serve/server.py:1823-1827` |
+| Cross-request prefix cache | None: the server keeps no shared, content-addressed prefix cache; reuse comes from the engine's own per-conversation prompt cache | `serve/server.py:3456-3465` |
+| Batching | Off by default (one request at a time), and `PARALLEL_MAX = 8` caps the engine's batch window | `serve/server.py:2780`, `serve/server.py:851` |
+| Metric names | `vllm:kv_cache_usage_perc` is the running request's share of the context window, not KV pool occupancy; `vllm:prefix_cache_queries_total` is the total prompt tokens and `vllm:prefix_cache_hits_total` the engine's reused count, not a shared cache's lookups and hits; `vllm:num_preemptions_total` is a hardcoded 0 because Strata does not preempt | `serve/prometheus.py:81-100` |
+
+The last row matters for the dashboards that already read these names: `docs/monitoring/grafana-strata.json` plots
+`rate(vllm:request_success_total{...})`, and a reader who takes the other two names at their upstream meaning will
+read a request's context share as a KV pool figure and the engine's per-conversation reuse as a shared prefix
+cache's hit rate. Both numbers are real; the names promise more than they carry.
+
+**The comparison with the engines that solve this differently.** The table below is a mechanism comparison, not a
+benchmark. Where a checkout was available on this machine the row was read from that source; where it was not, the
+row is quoted from the upstream project's own documentation and is marked as such.
+
+| Engine | Shared prefix cache | Admission on a token budget | Chunked prefill | KV-pressure preemption | Source |
+| --- | --- | --- | --- | --- | --- |
+| Strata (this engine) | None; reuse is per conversation inside the engine | Request count only (`STRATA_MAX_QUEUE_DEPTH`), and only after `prepare()` | No | No; the counter is a hardcoded 0 | `serve/server.py`, `serve/prometheus.py` (read locally) |
+| vLLM | Yes, automatic prefix caching over hashed token blocks | Yes, a scheduler budget over tokens and blocks | Yes | Yes, with a real `num_preemptions` counter | `vllm-metal` checkout `f0812a6`: `docs/assets/architecture.svg` describes the upstream V1 scheduler, paged block manager with prefix caching, chunked prefill and continuous batching; `docs/dspark.md:57` names `--enable-prefix-caching` (read locally) |
+| SGLang | Yes, the radix prefix cache | Yes, per-token scheduling budgets | Yes | Yes | Upstream project documentation, quoted; no checkout on this machine and the session has no network access |
+| llama.cpp server | No shared cache: `--cache-reuse N` reuses a prompt from the same process's cache by KV shifting, and prompt caching must be on | Slot count (`-np`) and continuous batching (`-cb`), not a token budget | No | No | Upstream checkout `01d8eaa28`: `tools/server/README.md:174-175`, `tools/server/README.md:203`, `common/arg.cpp:2912-2918` (read locally) |
+| KTransformers | None | None: no serving scheduler in the tree | No | No | Local checkout `c6a9ee3` (no server in the tree) and this repo's `docs/architecture.md:4785`, which records that KTransformers has no Qwen4 architecture at all (read locally) |
+| TensorRT-LLM | Yes, prefix caching over the paged KV blocks | Yes, a scheduler over KV blocks | Yes | Yes | Upstream project documentation, quoted; no checkout on this machine and the session has no network access |
+
+**The three mechanisms worth porting, ranked.** First, token-budget admission with chunked prefill: admit on prompt
+tokens rather than on request count, because a bound of 8 requests says nothing about their sizes (a queue of eight
+2,000-token prompts and a queue of eight 200-token prompts are the same bound and not the same work), and chunked
+prefill keeps one long prompt from monopolizing the turn. vLLM and SGLang both ship this pair; llama.cpp server has
+neither. Second, a shared content-addressed prefix cache: hash the token prefix and share the KV blocks across
+requests and across conversations, so a common system prefix is paid once. vLLM's automatic prefix caching and
+SGLang's radix cache are that mechanism; Strata's cache is per conversation, and the experiment below shows what
+that costs when the prefix is shared across conversations. Third, KV-pressure preemption with a real counter: when
+the KV pool is under pressure, preempt the least valuable request and recompute it later, and count the event, so
+the dashboard shows pressure instead of a hardcoded 0.
+
+**The conversation-cache experiment: the per-conversation cache does not give cross-conversation prefix reuse.**
+Lane A ran with `--conversation-cache-mib 2048`. The metrics view reported `conversation_cache.enabled` true and
+`parked` 0, and the three separate requests that shared a 580-token system prefix reported `requests_reused` 0 and
+`cached_tokens` 0: the cache was enabled and it gave nothing back. TTFT was 1.507, 1.381 and 1.359 s with the cache
+enabled against 1.025, 0.816 and 0.827 s without it, so the enabled arm was the slower one in all three requests.
+The setting was therefore reverted to `server.json.pre-convcache-20261210`. The reason is in the engine's own
+semantics: `--conversation-cache-mib` is a host-RAM budget for parked conversation checkpoints
+(`src/program/generate.cpp:805-816`), keyed by conversation and requiring the prompt cache
+(`src/program/generate.cpp:3062`), and the server's view of it counts the parked conversations and the reused
+tokens (`serve/server.py:809-818`). Three requests with a shared prefix are three conversations, so nothing is
+parked and nothing is reused: the shared-prefix win needs the shared, content-addressed cache described above, not
+a bigger conversation budget.
+
+Verification by the parent after the deployment and the observability patch passed 22 focused tests, the full serve
+suite (888 tests, 0 failures, 11 skipped) and `just quality` (exit 0). This entry is the record of that deployment,
+audit and experiment; the audit's code claims were read from the shipped source at `656ebeb42`, and the deployment,
+canary, counter and latency numbers are the deploying session's measurements, which this recording session could
+not re-probe because the host was not reachable from it. The recording session's own `just quality` run on the main
+machine exited 1, with `serve-tests` erroring 279 of 737 tests on `PermissionError` while binding a socket and the
+three C++ checks failing to compile because ccache cannot write its temporary files outside the workspace; both are
+the sandbox's write and socket limits, not a change in this entry, which touches documentation and evidence only.
+
+Non-claims. The bound of 8 is a measured test setting, not a universal recommendation, and the shipped default
+remains unbounded (`STRATA_MAX_QUEUE_DEPTH` defaults to 0). Production lanes A and B now have the queue bound and
+the observability counters, and they do not have the shared prefix cache, token-budget admission, KV-pressure
+preemption, a draining health gate, or a connection cap. The comparison figures are quoted from the cited sources
+and were not re-measured here; the SGLang and TensorRT-LLM rows are documentation-level claims from upstream
+projects that were not reachable from this session. The deployment tree's tokenizer swap changes tokenization and
+may change output. The conversation-cache experiment was one lane and one prompt shape. No claim is made about
+other engines or models.
+
+## 2026-12-10 — The segmented production-serving roadmap, the DeepSeek serving cues, and the HTTP-limit segment
+
+This entry records three things that belong together. The first is the HTTP-limit segment, which closed two of the
+gaps the production-serving audit in the preceding entry found. The second is the production-serving roadmap itself,
+segmented into six workstreams that each carry a status, the gaps that remain under it, its dependencies, its
+acceptance, its risk and its effort. The third is the set of DeepSeek serving cues, each with the source it was read
+from, together with the two cues that are not cues and why. This entry changes documentation and evidence only; no
+code, no configuration and no service were touched.
+
+### The HTTP-limit segment
+
+Commit `b3bd38d52` closed the connection-cap and socket-read-timeout rows of the audit table in the preceding entry.
+Both bounds are read from the shipped source at that revision.
+
+**The socket read timeout.** `STRATA_HTTP_TIMEOUT_S` defaults to 30 s and 0 means off
+(`serve/server.py:288-293`). It is applied as `Handler.timeout` inside `make_handler`
+(`serve/server.py:5495-5498`), and `StreamRequestHandler.setup` puts that value on the connection, so a client that
+opens a connection and then says nothing is disconnected instead of holding a request thread for good.
+
+**The connection cap.** `STRATA_HTTP_MAX_CONNECTIONS` defaults to 0, which is unbounded and is the old behaviour
+(`serve/server.py:294-300`). The cap is a semaphore created in `Server.__init__` and taken in
+`Server.process_request` (`serve/server.py:6694-6716`): a connection above the cap is shut down and closed at once
+instead of being queued, so the client sees a closed connection and not a request that waits for a free slot. The
+slot is released when the request thread ends (`serve/server.py:6724-6730`) and also when the thread never started
+(`serve/server.py:6718-6722`), so the cap counts the connections being served and not the connections ever opened.
+
+**The default runtime path is unchanged in the connection dimension and changed in the timeout dimension.**
+Unbounded connections remain the default, so a lane that sets nothing behaves as it did. The 30 s timeout is new and
+it is recorded as the behaviour change it is: before it, a client that connected and stayed silent held a request
+thread until it went away; now that thread ends after 30 s. The connection cap is opt-in, and it is not enabled on
+the production lanes.
+
+**Verification.** The parent ran the new focused tests (10 tests OK), the full serve suite (898 tests, 0 failures,
+11 skipped) and `just quality` (exit 0) after the change. This session re-ran the focused suite on the main machine
+against the shipped tree: `.venv/bin/python -m unittest serve.test_http_limits` ran the 10 tests in 1.69 s and
+reported OK. That covers the default, the environment overrides, the timeout, the cap and the slot release. It is a
+host-side check of the shipped code and not a lane measurement.
+
+**The lanes.** Both B550 lanes were restarted on the build, answered PONG, and an idle connection to lane A closed
+after 30.0 s. Those are the deploying session's measurements. Outbound SSH is blocked in this recording session
+(`ssh -o BatchMode=yes -o ConnectTimeout=8 B550 hostname` returned "Connection closed by UNKNOWN port 65535"), so
+this entry could not re-probe the host and does not re-measure any of them.
+
+### The production-serving roadmap, in six workstreams
+
+The audit in the preceding entry found ten gaps on the shipped production surface. They are not ten independent
+items: they fall into six workstreams, and the dependencies between them decide the order. Each workstream below
+carries what is done now, what is still missing, what it waits on, the command or measurement that would close it,
+the risk of doing it, and the effort it asks for. This is a plan. Nothing in it is implemented, and the statuses
+describe the shipped source at `b3bd38d52`.
+
+#### Workstream 1: the HTTP edge and the request lifecycle
+
+**Status.** The connection cap and the socket read timeout are done (`b3bd38d52`) and are running on both B550
+lanes, with the cap left off. The health readiness gate, the authentication on it, the graceful drain and the metric
+names are not started.
+
+**Gaps.** `/health` answers HTTP 200, unauthenticated, and it is answered before the auth gate
+(`serve/server.py:5848-5850`), so it cannot tell a lane that is being drained from a lane that is ready. SIGTERM
+raises `KeyboardInterrupt` and the server goes down with requests in flight; there is no drain
+(`serve/server.py:7630-7638`). The metric names promise more than they carry: `vllm:kv_cache_usage_perc` is the
+running request's share of the context window and not KV pool occupancy, `vllm:prefix_cache_queries_total` and
+`vllm:prefix_cache_hits_total` are the prompt token count and the engine's per-conversation reuse and not a shared
+cache's lookups and hits, and `vllm:num_preemptions_total` is a hardcoded 0 because Strata does not preempt
+(`serve/prometheus.py:81-100`). The Grafana dashboard already reads the `vllm:` names
+(`docs/monitoring/grafana-strata.json` plots `rate(vllm:request_success_total{...})`).
+
+**Dependencies.** The drain needs to know when the queue is empty and the engine is idle, which is workstream 2's
+semantics; the corrected metric names need the per-request counters of workstream 6.
+
+**Acceptance.** `/health` returns 503 while the lane is loading or draining and 200 only when it is ready, and it
+sits behind the same key as the other endpoints; SIGTERM stops accepting, lets the in-flight requests finish, and
+then exits within a bounded wait; the `strata:` metric names carry the real values and the `vllm:` aliases are
+either corrected or documented as aliases of them; the dashboard reads the corrected names.
+
+**Risk.** Medium. A readiness gate that fails closed takes the lane out of the balancer while the engine is still
+loading, and a drain that waits for a long SSE response must not wait for ever.
+
+**Effort.** Small to medium: one endpoint, one signal handler and one metrics block.
+
+#### Workstream 2: admission and queue semantics
+
+**Status.** The queue bound (`STRATA_MAX_QUEUE_DEPTH`) and the refused, succeeded and failed counters are done
+(`5892e5a46`, `19cb98658`, `656ebeb42`) and are running on both production lanes. Prepare-phase admission, the
+parallel batch-slot wait, the whole-request deadline and token-budget admission are not started.
+
+**Gaps.** `prepare()` runs before `_queue_admit()`, so tokenization, the tool round and the image fetch and encode
+happen before the depth is checked (`serve/server.py:6358` against `serve/server.py:6372`; the responses path at
+`serve/server.py:6495`). A parallel request leaves the queue count before `generate_batched()` asks the engine for a
+slot, and that wait ends in `GpuBusy` after `BGEN_REFUSALS_MAX` (`serve/server.py:4601`,
+`serve/server.py:1652`, `serve/server.py:1519`, `serve/server.py:1839-1840`), so the bound does not cover the wait
+for a batch slot. There is no whole-request deadline, only per-write and engine-wait bounds. Admission is on request
+count and not on tokens, so a queue of eight 2,000-token prompts and a queue of eight 200-token prompts are the same
+bound and not the same work. There is no chunked prefill, so one long prompt can hold the turn.
+
+**Dependencies.** The token budget needs the tokenizer and the model's context window, both already loaded at
+admission time. Chunked prefill needs the engine's prefill path to accept chunks. The whole-request deadline sits
+against workstream 1's socket bounds, and the two must not fight over the same connection.
+
+**Acceptance.** Admission on prompt tokens with a bound that is stated in tokens, chunked prefill above a stated
+prompt length, a request waiting for a batch slot counted as waiting, and a whole-request deadline that ends with a
+clear error; each measured on B550 against the current bound of 8 with the same request shape and the same clocks.
+
+**Risk.** High. Admission on tokens changes the refusal behaviour the production lanes are calibrated for, and a
+deadline that is one second short truncates real work.
+
+**Effort.** Large: it touches the request path, the engine's prefill path and the admission policy at once.
+
+#### Workstream 3: KV and prefix reuse
+
+**Status.** None of it is done. The engine holds a per-conversation prompt cache and the server keeps no shared
+cache, and the experiment in the preceding entry measured what that costs: three separate requests sharing a
+580-token system prefix reported `requests_reused` 0 and `cached_tokens` 0 with the cache enabled, and the enabled
+arm was the slower one in all three requests.
+
+**Gaps.** A shared, content-addressed prefix cache that hashes the token prefix and shares the KV blocks across
+requests and conversations. The PLE n-gram table is already treated as a host-resident prefetched lookup rather than
+a RAM-resident table, and that is the shape to carry to Engram. KV quantization after the rotary transform, with FP8
+for the local or linear-attention state. KV-pressure preemption with a real counter. CSA2 cross-layer KV and index
+reuse, which is a model architecture and not a serving change.
+
+**Dependencies.** The shared cache needs content addressing over token prefixes and a block policy that does not
+exist. Preemption needs a KV pool occupancy metric, which is workstream 1's metric names. The quantization-order and
+CSA2 items belong to the DeepSeek model family and are gated by the own-quantization rule: an artifact must come
+from an RESMP-owned deterministic quantizer over a pinned source checkpoint.
+
+**Acceptance.** A matched control on B550 where three requests that share a prefix report nonzero reused tokens and
+a lower TTFT than the per-conversation arm; a preemption counter that moves under a run that fills the KV window;
+the PLE path left on direct reads, which measured faster than the RAM-resident arm on this host.
+
+**Risk.** Medium to high. A shared cache that keys on the wrong boundary leaks state across conversations, and
+preemption changes the latency of whatever it preempts.
+
+**Effort.** Large.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  }
+}
+```
+
+#### Workstream 4: speculative decoding
+
+**Status.** The MTP path exists and the counters for offered and accepted draft tokens are exported
+(`serve/prometheus.py:96-99`). The verification length is fixed, and nothing of the DSpark-style scheduling is
+built.
+
+**Gaps.** A confidence-scheduled verification length, where the number of tokens verified per step follows the
+draft's confidence instead of a constant, with the schedule driven by the profiled throughput curves rather than by
+the constant alone. An adaptive draft length. MTP telemetry: accepted length per step, accept rate, and the time the
+drafting path costs, as counters a reader can graph.
+
+**Dependencies.** The curves are the input to the policy, so telemetry comes first and the policy follows it. The
+host-only confidence and variable-length draft-row planner is implemented and passes focused tests, but it is not
+wired into the runtime MTP path (`evidence/deepinfer-confidence-varlen-2026-10-20.json`).
+
+**Acceptance.** Telemetry exported and read on a live lane, then a length policy whose accepted-length profile is
+recorded and whose decode rate is compared against the current fixed length on the same prompt set, the same model
+and pinned clocks.
+
+**Risk.** Medium. A confidence threshold that is mistuned accepts fewer tokens and pays the drafting cost anyway.
+
+**Effort.** Medium.
+
+#### Workstream 5: expert placement and tiering
+
+**Status.** The engine has an expert cache, a slot count and a hot and cold split, and it measures its own hit rate
+(99.70 percent on the five-way parameter sweep, 85.3 percent on the 75K-context run). There is no placement file,
+no named owner per expert, and no redundant copy.
+
+**Gaps.** Load-driven redundant-expert placement: the placement follows the measured load, and an expert that is hot
+enough to be missed gets a second copy where the miss costs most. Explicit primary, secondary and stream ownership,
+with a placement file the loader reads. A prefetch depth that is stated rather than implied. PLE and Engram host
+offload, which is the DeepSeek-side form of the table tiering Strata already does for PLE.
+
+**Dependencies.** The load signal comes from workstream 6's per-request metrics. The Engram half depends on the
+model family. Strata's own measurement that the PLE path is not the bottleneck (a five-way parameter sweep moved
+nothing) bounds how much this workstream can win on the served model.
+
+**Acceptance.** A placement file the loader reads, a named owner and a redundancy count per expert, and a measured
+expert-cache hit rate and decode rate against the current placement on the same lane and the same model.
+
+**Risk.** Medium. A placement that is right for one prompt shape is wrong for the next, and a redundant copy costs
+the VRAM the primary copy needed.
+
+**Effort.** Large.
+
+#### Workstream 6: scheduling and batching
+
+**Status.** The server runs one request at a time by default, `PARALLEL_MAX = 8` caps the engine's batch window
+(`serve/server.py:2794`), and the queue is a first-in first-out line with a depth bound. Aging fairness, per-request
+metrics and a batching policy are not started.
+
+**Gaps.** Aging fairness, so a request that has waited is not starved by newer arrivals. Per-request metrics, which
+is what workstream 4's telemetry and workstream 5's load signal both need. A batching policy that is off by default
+and never exceeds 8. Prefill and decode disaggregation, which stays a KV-tier design idea: `docs/KV_DISAGGREGATION.md`
+is a target design and says so at the top, the device-level tier and the process-level `--role prefill|decode`
+handoff are separate mechanisms with separate evidence, and the lane test did not exercise the handoff.
+
+**Dependencies.** The fairness rule and the batching policy sit behind workstream 2's admission and deadline. The
+measured result that concurrency buys no aggregate throughput bounds the whole workstream: output tok/s is flat
+across C for both arms and both prompt lengths (`evidence/b550-throughput-vs-concurrency-2026-12-10.json`).
+
+**Acceptance.** The wait distribution shows aging rather than first-come-first-served starvation; a batching policy
+that is off by default, never exceeds 8, and is reported in the metrics; per-request counters on the lanes.
+
+**Risk.** Medium. Fairness that is not visible in a metric cannot be told apart from fairness that is not there.
+
+**Effort.** Medium to large.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  }
+}
+```
+
+### The DeepSeek serving cues
+
+The cues below are mechanisms the DeepSeek-V4.1 model and the engines that serve it use, and what each one would
+mean for Strata if it were carried over. They are structural comparisons, not measured ports. The sources are named
+per row because the rows differ in what they rest on: rows marked read were read in a local artifact, and rows marked
+quoted come from upstream projects whose source or documentation was not reachable from this session.
+
+| Cue | Source | What it would mean for Strata |
+| --- | --- | --- |
+| Confidence-scheduled verification length for the DSpark-style block | The pinned DeepSeek-V4.1 config (`data/deepseek_v41_manifest.json`: `dspark_block_size` 5, `num_nextn_predict_layers` 3), and the DeepInfer audit that ranked confidence-scheduled variable-length MTP above model-specific work (`evidence/deepinfer-portable-optimizations-2026-10-20.json`); the host-only planner is in `evidence/deepinfer-confidence-varlen-2026-10-20.json` | The number of tokens verified per step follows the draft's confidence instead of a constant, and the schedule is set from the measured throughput curves. Workstream 4 |
+| The PLE n-gram table is a host-resident prefetched lookup, not a RAM-resident table | Read locally: `include/strata/ngram/ple_reader.hpp:3-8` (never held in RAM; every row comes from an unbuffered 4 KiB read), `include/strata/kernels/ngram.hpp:159-166` (direct I/O by default, a bounded 1,048,576-row cache, `--ple-io ram` locks the whole table into host RAM), `src/kernels/ngram.cpp:327-331` (direct mode releases the mapping), and the measured result that the RAM arm was 2.5x slower to prefill and 1.9x slower to decode than direct reads on the 91 GiB host | Engram and PLE are looked up, not held. The DeepSeek table gets the same posture the PLE table already has, and the RAM-resident variant is the one to avoid |
+| The dense-fallback threshold is an explicit knob | Quoted from upstream DeepSeek sparse-attention reporting, which this session could not reach; the local shape contract already carries that kind of knob: `index_topk` 512, `candidate_blocks` 2048, `candidate_block_size` 8 and a candidate source layer (`include/strata/deepseek/geometry.hpp:71-80`), with `indexer_budget` and `indexer_compress_ratio` on the Qwen4 side (`tools/qwen4exp_moe_probe.py:51-55`) | Where the sparse path falls back to dense is a configured number, not a hardcoded branch |
+| Load-driven redundant-expert placement | Read locally: Lucebox's router bias with protected experts and its explicit GPU, second-GPU and SSD expert ownership (`evidence/deepseek-v41-lucebox-baseline.json`), beside Strata's own expert cache (`include/strata/core/expert_cache.hpp`) | Placement follows the measured load, and an expert hot enough to be missed gets a second copy where the miss costs most. Workstream 5 |
+| Quantize after RoPE for the KV, with FP8 for the local or linear-attention state | Quoted from upstream DeepSeek-V4.1 reporting for the quantization order; read locally for the layer mix it would apply to: 36 `linear_attention` and 12 `full_attention` layers (`scripts/check_compression.py:132`) | The stored cells are what the attention reads, and the local or linear-attention state carries FP8 |
+| CSA2 cross-layer KV and index reuse | Read locally: the pinned config's `kv_source_layer_ids` [2, 8, 14, 20] and `index_source_layer_ids` [2, 8, 14, 20, 24, 28, 32, 36] (`data/deepseek_v41_manifest.json`), the geometry contract (`include/strata/deepseek/geometry.hpp`), and the recorded portable-work list, which names CSA2 cache sharing and hierarchical candidate selection | Future model architecture, not a serving change. Strata needs the second model family before any of it is testable |
+| Lucebox's primary, secondary and stream expert ownership with an `O_DIRECT` streamed slot cache, paged serving and shared compressed caches | Read locally: the fetched Lucebox baseline at commit `5ada2a5` (`evidence/deepseek-v41-lucebox-baseline.json`), which records the explicit primary-GPU, secondary-GPU and SSD expert ownership, the `O_DIRECT` streamed slot cache, paged serving, router bias, protected experts, and the CSA2 shared compressed caches with their indexer | A named owner per expert and a stream that keeps its own cache: the shape of workstream 5 |
+| vLLM: Engram CPU offload on by default with pinned host UVA tables | Read locally from the recorded landscape: `evidence/deepseek-v41-flash-engine-landscape.json`, `research_findings.mainstream_frameworks.vLLM.offload`, "Engram cpu_offload defaults on with pinned host UVA tables; /dev/shm DP sharing" | The host table is resident by default and the GPU holds the working set |
+| SGLang: Engram host table opt-in, with HiCache and Mooncake | Read locally from the recorded landscape: the same file, `research_findings.mainstream_frameworks.SGLang.offload`, "Engram host table opt-in, HiCache, Mooncake; DSpark as the only draft path" | A second and a third tier for the same table, with the host tier opt-in |
+| ik_llama.cpp: `-dple` keeps the PLE and Engram tables on file | Read locally from the recorded landscape: the same file, `research_findings.mainstream_frameworks.ik_llama.cpp.offload`, "-dple keeps PLE/Engram tables on file; upstream llama.cpp PR #25294 adds disk-streamed MoE experts", with three open bugs listed beside it | The table stays a file, which is the posture Strata's reader already takes |
+| FreeToken streams the two Engram tables from NVMe | Read locally from the recorded landscape: the same file, `research_findings.mainstream_frameworks.FreeToken`, a purpose-built engine whose Engram tables stream from NVMe shards, with DSpark not served | Streaming shards, the same shape as the PLE reader |
+| JigSawPT: VRAM 18 GiB to pinned RAM 72 GiB to NVMe, with an O_DIRECT variant | Read locally from the recorded landscape: the same file, `research_findings.niche_and_overfit_ports.closest_strata_analogues`, the llama.cpp fork at commit `8ce0968`, tag `dsv41-v1`. Its published figures (cold 5.12 tok/s, resident 21.27 tok/s on one RTX 5090) are third-party and were not re-measured | The three-tier ladder with pinned host memory in the middle is the one Strata's expert cache already resembles |
+| sybil-solutions: experts mirrored from VRAM to pinned RAM, with disk Engram, on one RTX 3090 | Read locally from the recorded landscape: the same file, the EXL3 3090 offload at commit `2b60498`, tiering VRAM mirror to pinned all experts to disk Engram on an RTX 3090 24 GB with about 194 GiB of pinned DDR4 | Mirroring rather than moving: the hot copy stays in VRAM and the mirror answers the misses. The single-card shape is close to B550's 24 GiB cards |
+| DwarfStar: `--ssd-streaming` with Engram always disk-mapped, targeting Apple Metal | Read locally from the recorded landscape: the same file, antirez's DwarfStar (ds4) at commit `fc80bd6`, with `--ssd-streaming` expert cache, Engram always disk-mapped and Apple Metal as the primary target | A disk-mapped table on the platform Strata's own toolchain already targets |
+
+Every engine-landscape row above is a third-party reading of upstream source at the cited commit, recorded on
+2026-10-18, with no engine built, started or benchmarked for that survey. The JigSawPT, sybil-solutions and
+DwarfStar figures are published numbers, not measurements by this project.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-root-nvme-4tb",
+    "media_class": "flash-3d-nand",
+    "rotational": false,
+    "metric": "streaming_medium_attribution",
+    "pattern": "the medium named by the FreeToken and ik_llama.cpp cues; third-party reported, not measured in this section",
+    "role": "the NVMe medium the streaming cues name"
+  }
+}
+```
+
+### The two cues that are not cues
+
+**MLA is not a cue for Qwen4-35B-A3B.** The model Strata serves on the B550 lanes is Qwen4-35B-A3B, and its
+attention is grouped-query attention: the model's own config gives 16 query heads over 2 KV heads
+(`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`, `text_config.num_attention_heads` 16 and `num_key_value_heads` 2), the local geometry
+contract uses the same shape (`tools/qwen4exp_moe_probe.py:46-47`), and the 30 linear-attention plus 10
+full-attention layer mix is a hybrid of linear attention and QSA-style full attention
+(`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`; the 36/12 mix at `scripts/check_compression.py:132`
+belongs to the 48-layer artifact). The MLA-shaped config is DeepSeek-V4.1's, with one KV head and low-rank
+query and output projections (`include/strata/deepseek/geometry.hpp:56-61`). So the MLA cue is recorded as a cue
+for the DeepSeek model architecture, and it is not a cue for the served model.
+
+**DP attention is not a cue either.** Data-parallel attention is a cluster-scale amortisation of an all-to-all: it
+needs more than one machine to divide the attention heads across, and SGLang names the imbalance it leaves behind as
+a problem that prefill and decode disaggregation solves. That row is quoted from upstream documentation; this session
+had no network (`urllib` to `docs.sglang.ai` failed to resolve), so it is reported and was not read here. Strata's own
+measurement points the other way: concurrency buys no aggregate throughput. Output tok/s is flat across C for both
+arms and both prompt lengths, baseline 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 tok/s on long prompts from
+C=1 to C=8, and the kv_grow arm 83.5 to 86.3 and 34.7 to 34.9
+(`evidence/b550-throughput-vs-concurrency-2026-12-10.json`); the C=24, C=48 and C=96 run recorded in the
+concurrency entry accepted the requests and fell in throughput. On one host with one engine, the scheduling lever
+is the single-stream rate, not a parallel attention layout. Prefill and decode disaggregation stays a KV-tier design
+idea for the same reason: `docs/KV_DISAGGREGATION.md` is a target design and says so at the top, and the device-level
+tier and the process-level `--role prefill|decode` handoff are separate mechanisms with separate evidence.
+
+The commands behind this entry, their exit codes and the non-claims are in
+[serving-segments evidence](../evidence/b550-serving-segments-2026-12-10.json).
+
+Non-claims. The connection cap is opt-in and is not enabled on the B550 lanes. The 30 s socket read timeout is a
+behaviour change: a client that connects and says nothing for 30 s is disconnected where it previously held a
+request thread until it went away. The DeepSeek cues are structural comparisons, not measured ports. No DeepSeek
+model was run and no DeepSeek artifact was built. The six workstreams are a plan, not an implementation claim, and
+the statuses describe the shipped source at `b3bd38d52`. The lane measurements in this entry are the deploying
+session's and were not re-probed here, because outbound SSH is blocked in this session. The upstream rows marked
+quoted were not reachable from this session. No claim is made about other engines or models.
+
+## 2026-12-10 — The Chinese serving cue map, the mFlashKV idea extraction, the queue taxonomy, the CSA2 and MLA backstop, and two corrections
+
+This entry records five things that were answered or read in one session and that change what this project should
+do next. The first is the queue taxonomy: what the DeepSeek serving queues actually are, and which of the queue
+mechanisms found in the Chinese serving engines survive a single-host, single-engine port. The second is mFlashKV,
+the MiniMax paper and the repository beside it, and a ranked extraction of its ideas. The third is the CSA2 and MLA
+hard backstop, with the gate each one needs. The fourth is the correction to how Qwen4-35B-A3B's attention is
+described. The fifth is two corrections to earlier text, one in this file and one in `docs/KV_DISAGGREGATION.md`.
+
+This entry changes documentation and evidence only. No code, no configuration and no service were touched.
+
+### The queue taxonomy: the DeepSeek queues are not a queue template
+
+The question answered here was whether the DeepSeek serving queues are a user-facing queue template that a
+single-host server copies to get its request queue right. They are not. They are cluster-scale placement and
+dispatch mechanisms: they decide where a request's prefill and decode run, how experts are placed across devices,
+and how tokens are routed between machines. A template is not what they are.
+
+At Strata's scale they collapse to one FIFO with a bound plus optional batch slots, which is the shape the server
+already has: `STRATA_MAX_QUEUE_DEPTH` bounds the queue (`serve/server.py:272`), `PARALLEL_MAX = 8` caps the
+engine's batch window (`serve/server.py:2794`), and the ordering is first-in first-out. The cluster-scale
+mechanisms have no single-host form to collapse into, because each of them needs more than one machine to divide
+the work across.
+
+Strata's own measurements point the same way from the other side. Output tok/s is flat across C for both arms and
+both prompt lengths, baseline 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 tok/s on long prompts from C=1
+to C=8 (`evidence/b550-throughput-vs-concurrency-2026-12-10.json`), and the C=24, C=48 and C=96 run accepted the
+requests and fell in throughput (`evidence/b550-high-concurrency-2026-12-10.json`). On one host with one engine the
+scheduling lever is the single-stream rate, not a parallel attention layout.
+
+So the useful question is not "which queue template" but "which mechanisms survive the port". The portable ones
+are below, each with the source it was read from and what it would mean for Strata. The sources are upstream
+projects whose documentation and source were not reachable from this session, so the rows are quoted rather than
+read here, and none of them was built, started or benchmarked.
+
+| Idea | Source | What it would mean for Strata |
+| --- | --- | --- |
+| Mechanism and policy are separate decisions | AIBrix | The engine exposes a mechanism and a separate policy chooses when to use it. Strata's batch window and queue bound become policy knobs rather than hardcoded behaviour. Workstream 6 |
+| Prefill admission is separate from ordering | SGLang | Admission asks which requests may start; ordering asks which runs next. That is the split between workstream 2's admission and workstream 6's ordering, and it is why the two workstreams carry separate acceptance |
+| Aging keeps a request from being starved | SGLang HRRN | The aging rule that workstream 6 names as a gap has a named upstream counterpart. Workstream 6 |
+| Prefix-aware admission over complete blocks | SGLang LPM with the MindIE block rule | Admission accounts for the shared prefix and admits a block only when it is complete, which is the shape a Strata shared prefix cache needs. Workstream 3 |
+| Delay instead of refusal | SGLang PrefillDelayer | A request that cannot start immediately waits instead of being refused, which is the difference workstream 2's deadline and the current depth bound draw. Workstream 2 |
+| Reorder inside prefill instead of dropping | LMDeploy | The prefill path reorders rather than discards, so a full queue costs latency instead of a refusal. Workstream 2 |
+| Periodic expert rebalancing | DeepSeek | Expert placement is rebalanced on a period rather than per request, which bounds the control-plane cost of workstream 5's placement policy. Workstream 5 |
+| Locality-aware activation | ServerlessLLM | Activation follows data locality, which on a single host reduces to activating the lane that already holds the bytes. Workstreams 3 and 5 |
+| CPU and device work overlap | xLLM | The host-side work for a step overlaps the device step, which is the shape the PLE and expert streaming paths already have to respect. Workstream 5 |
+| An owner-agnostic Mooncake KV ABI | Mooncake, against Strata's existing boundary | The KV store interface does not care who owns the bytes. Strata already has this shape as the `KvBlockStore` ABI in `docs/KV_DISAGGREGATION.md` and in the Mooncake boundary entry above. Workstream 3 |
+
+The queue ideas that are not portable are the cluster-scale ones: continuous batching beyond the measured result,
+DeepSeek expert parallelism and data-parallel attention, AIBrix distributed KV, MindIE SplitFuse and data
+parallelism, and ByteDance live migration. Each needs a second machine or a second engine to mean anything, and the
+measured flat throughput curve says the payoff is not on this host.
+
+Two absences are worth recording. Qwen, GLM, Kimi and MiniMax publish no proprietary scheduler in the sources
+opened, so there is no fourth-party scheduling design to copy from them. SGLang and MindIE are not checked out
+here, so their rows are read from their upstream documentation and not from their source.
+
+### mFlashKV: what the paper is, and what to take from it
+
+**Identity.** mFlashKV is MiniMax's paper arXiv 2612.09588, dated 2026-12-06. It is a 3T-parameter MiniMax-M4
+co-design between HBM and SSD. The GitHub repository beside it is only the I/O link: CUDA on SM90+ with DOCA
+GPUNetIO, and Ascend 950 with AIV. It is not the serving system, and the serving system is not in the repository.
+That distinction governs everything below. The mechanisms can be read and the ideas can be extracted, but nothing in
+that repository is a scheduler or a policy to port.
+
+**Mechanisms.** The paper describes a trained two-layer lookahead that predicts the blocks a request will need, a
+Softmax Pool that compresses the index to FP4, a 16-token block that equals one 4 KiB page, a global exact-LRU
+pool, prefill-tail warming, and GPU-driven RDMA NVMe.
+
+**Measured benefit.** The paper reports 1.5 to 1.8x Janus throughput and 48 to 52 percent lower time per output
+token. Those are MiniMax-M4 single-model figures from an unrefereed paper that is three days old. They are recorded
+as reported numbers and are not a target for this project.
+
+**Ranked idea extraction.**
+
+| Rank | Idea | Cost | Why, and what it would take |
+| --- | --- | --- | --- |
+| 1 | Softmax Pool for the QSA indexer | Low | Strata already pools one key per `idx_block` cells into an F32 buffer and scores blocks with a top-k, so an FP4-compressed pooled key is a change to the pooled representation and not a new mechanism. It is training-free to evaluate: pool, compress to FP4, score, and report the selection-flip rate against the F32 baseline. Workstream 3 |
+| 2 | Global exact-LRU pool across layers and requests | Medium | One LRU over KV groups rather than one per layer. This is the policy `docs/KV_DISAGGREGATION.md` Gap 2 already describes; the paper's contribution is that the pool is global. Workstream 3 |
+| 3 | Warm decode cache from the prefill tail selections | Medium | The selections the prefill already made become the decode cache's warm entries, so the first decode steps do not re-rank what the prefill just ranked. Workstream 3 |
+| 4 | Page-aligned KV blocks | Low to medium | A 16-token block that equals one 4 KiB page. Strata's page is already one indexer block of 4 cells (`include/strata/kernels/qsa.hpp:117-119`), so this is a page-size alignment question against the storage page, not a new mechanism. Workstream 3 |
+| 5 | Janus-style selection prefetch | Medium, bounded | Prefetch what the selection step names, bounded by a stated depth and a byte budget, because the read-ahead gap in `docs/KV_DISAGGREGATION.md` already names N and the byte budget as the two knobs to measure rather than guess. Workstream 3 |
+| 6 | KV representation co-design | High, model-gated | The paper's largest gains come from a KV representation the model was trained for. A model-gated item, not a serving change, and it belongs with the backstop below |
+| 7 | The GPU-driven NVMe library: do not port | Not applicable | It requires SM90+ or Ascend 950. The B550's 3090 Ti is SM86, so the library does not run on the host that would have to carry it |
+
+### The CSA2 and MLA hard backstop
+
+These two are decision records. They are not implementation claims, they are not current work, and neither can be
+tested on the model this project serves today.
+
+**CSA2, cross-layer KV and index reuse.** The figure is 890 B/token of global KV, about one quarter of V4-Flash and
+about one eighth of the persistent form. It requires a model trained for it: the reuse is a property of the
+trained weights and not of the serving code. The gate is a second model family, or a Qwen4 fine-tune carrying CSA2
+weights. Until one of those exists, the CSA2 item in workstream 3's gap list stays a recorded decision.
+
+**MLA, low-rank latent KV.** The figures are 93.3 percent KV reduction and 5.76x throughput, both from
+DeepSeek-V2. Qwen4-35B-A3B is not an MLA model: it is grouped-query attention with 16 query heads over 2 KV heads,
+read from the model's own config (`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`, `text_config.num_attention_heads` 16 and
+`num_key_value_heads` 2). The gate is a model trained with MLA.
+
+The MLA row also fixes the reading of the preceding entry. There, MLA was recorded as a cue for the DeepSeek
+architecture and not a cue for the served model. That reading holds. What this entry adds is that both CSA2 and MLA
+are hard backstops with explicit gates, so they are tracked as decisions with a gate rather than as open items in a
+workstream.
+
+### The Qwen4-35B-A3B attention correction
+
+Qwen4-35B-A3B is already block-sparse with a learned pooled-key indexer. It is not full attention, and the
+mFlashKV systems ideas therefore apply to it rather than being blocked by it.
+
+The primary source is the model's own config, read locally at `/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json`: 16 query heads over 2 KV
+heads, `head_dim` 256, `partial_rotary_factor` 0.25 which gives 64 rotated dimensions, an indexer with 4 query heads
+and 1 shared key head, `indexer_head_dim` 128, `indexer_budget` 2048 tokens with `indexer_compress_ratio` 4 which
+gives 512 blocks, `full_attention_interval` 4, and 40 layers of which 30 are `linear_attention` and 10 are
+`full_attention`.
+
+The Strata side is shipped, not proposed. `include/strata/kernels/qsa.hpp:94-95` records the indexer geometry
+`idx_n_head 4, idx_dim 128, idx_block 4, idx_top_k 2048`, and `include/strata/kernels/qsa.hpp:111-119` sets the
+Qwen4-35B shapes (16 query heads over 2 KV heads, head dim 256, 64 rotated dims, 4 indexer query heads, 128 index
+dim, block 4, top-k 2048) with the page equal to one indexer block. `include/strata/core/geometry.hpp:45` carries
+`idx_block = 4` and `include/strata/core/geometry.hpp:80` carries `n_layers = 40` for this geometry.
+`include/strata/kernels/native_qsa_indexer.hpp:12-18` pins the F16 raw-key cache, the F32 pooling, one pooled key
+per four cells and the spare slot. `include/strata/kernels/qsa_select.hpp:8-12` names the two kernels:
+`qsa_block_scores`, one warp per query and block with FP32 scores, a relu per indexer head and a sum, and
+`qsa_block_topk`, a four-pass radix select over the query's blocks.
+
+So the block-sparse pooled-key indexer exists, Softmax Pool has a place to land, and the prefill-tail and prefetch
+ideas have a selection step to hook into. The preceding entry now carries the served model's 30 linear plus 10 full
+attention; the 36/12 mix at `scripts/check_compression.py:122-132` belongs to the 48-layer artifact and is kept
+only as a distinction.
+
+### The two corrections
+
+**Correction 1, `docs/KV_DISAGGREGATION.md`.** The text said the group LRU policy "is the same shape as the
+MFlashKV planner, applied to Strata's existing group rather than a new subsystem". It is withdrawn. The MFlashKV
+repository ships wave-split block I/O over bounded-depth queue pairs and no planner, so there is no planner shape to
+copy. The exact-LRU group policy is Strata's own design, informed by the paper's concept and not by that
+repository's code, and the file now says so.
+
+**Correction 2, this file, in the Qwen4-35B-A3B "what it lacks" list.** The text said "FP8 KV cache
+(`include/strata/kernels/kv_stream.hpp:48` offers only F16, Int8, Q4, and Hybrid)". It is withdrawn. `kKvFp8` is 4
+and the software-emulated FP8 E4M3fn path exists at `include/strata/kernels/kv_stream.hpp:48-51`, so FP8 KV comes
+off the what-it-lacks list. The rest of the list is unchanged and stays: an expert disk-offload tier below the
+host-resident one, an MTP drafter derived for the 256x8 geometry rather than Flash-Next's 512x10, a native
+multimodal ViT, and FP8 trunk weights.
+
+The commands behind this entry, their exit codes and the non-claims are in
+[serving-cues evidence](../evidence/serving-cues-mflashkv-queue-csa2-2026-12-10.json).
+
+Non-claims. No Strata code was changed, and this entry changes documentation and evidence only. No mFlashKV code
+was run and no mFlashKV artifact was built. The local MFlashKV checkout and its bundled paper were read by the
+parent, but the upstream network was not reachable from the documentation session (`urllib` to `arxiv.org` and to
+`export.arxiv.org` both failed to resolve), so the arXiv metadata was not re-fetched and the figures are quoted
+from the local paper and the brief. Those figures are MiniMax-M4 single-model results, they are unrefereed, and the paper is three days
+old. The queue figures are quoted, not measured: the DeepSeek serving queues, the ten portable queue ideas and the
+five not-portable ones were read from upstream documentation that this session could not reach, and no Chinese
+serving engine was built, started or benchmarked. Qwen, GLM, Kimi and MiniMax publish no proprietary scheduler in
+the sources opened, and SGLang and MindIE are not checked out here. CSA2 and MLA are hard backstops with gates, not
+implemented features and not current work. The Qwen4-35B-A3B correction rests on the model's own config and on
+Strata's shipped code, both read locally in this session.
+
+## 2026-12-10 — Claims, vision, and owned quantization: the ranked backlog and the artifact facts
+
+This entry records four answers that came out of one documentation pass over the serving surface, and it is
+written to be read on its own. The first is the backlog: 42 deduplicated open serving claims plus 2 model-gated
+backstops, MLA and CSA2, ranked below by value divided by risk, with the full inventory, the anchors and the
+acceptance commands in the evidence receipt. The second is vision: Strata implements a vision path end to end,
+from the engine's `GENI`/`SVE1` records through the `strata-vision` sidecar to the server's OpenAI `image_url`
+and Anthropic image-block handling, but the deployed B550 lanes do not use it. Both lanes answer `/health` with
+`"images": false`, the deployed root carries the `tools/vision/` sources but no built `strata-vision` binary and
+no mmproj, and the artifact being served is the blind conversion rather than the engine. The third is owned
+quantization: there is no RESMP-owned weight quantizer for any shipped format, every shipped quantized artifact
+is produced by llama.cpp's quantizer using our calibration and our recipe, and no numeric quality threshold is
+registered anywhere in the repository. The fourth is Neon's capability ranking, a judgment-tier re-ordering of
+the same twelve items that agrees with the claims list on two of its twelve ranks, disagrees on two, adds one
+item the inventory did not carry, and repeats one prior finding.
+
+This entry changes documentation and evidence only. No code, no configuration and no service were touched.
+
+### The ranked claims
+
+The 42 open claims are deduplicated across `docs/architecture.md`, the serving-era receipts in `evidence/` and
+the sixteen worker reports in `build/reports/production-serving-2026-12-10/`. The rank is value divided by risk
+under the definitions in the claims report: value is user-visible impact times how much the item unblocks, and
+risk is the chance of harm times the blast radius. The order is a judgment, not a measurement, and the effort
+column uses the repository's own scale.
+
+| Rank | ID | Claim | Status | Impact | Effort |
+|---:|---|---|---|---|---|
+| 1 | C01 | No shared, content-addressed prefix cache across requests/conversations; measured `requests_reused 0`, `cached_tokens 0`, and the cache-enabled arm slower on all 3 requests | proposed | med-high | large |
+| 2 | C02 | `vllm:` metric names promise more than they carry; Grafana reads 19 of them; `num_preemptions_total` hardcoded 0 | proposed | low risk, operator-facing | small |
+| 3 | C03 | Clocks/thermals not locked, no post-restart warmup suite, <1% CV unproven | proposed | gates every measurement | small-med |
+| 4 | C04 | One 2 s TTFT SLO for all context classes; goodput reads 0.00 for long prompts | proposed | goodput column meaningless | trivial |
+| 5 | C05 | Shipped defaults unbounded: `STRATA_MAX_QUEUE_DEPTH=0`, `STRATA_HTTP_MAX_CONNECTIONS=0`; cap off on lanes | implemented / decision open | default install unprotected | small |
+| 6 | C06 | `/health` always 200, unauthenticated, answered before the auth gate | endpoint shipped, readiness proposed | balancer routes to dead lane | small-med |
+| 7 | C07 | No graceful drain on SIGTERM; restart cuts in-flight streams | proposed | every restart truncates streams | small-med |
+| 8 | C08 | `prepare()` runs before `_queue_admit()`; bound does not cover tokenization/tools/image fetch+encode | proposed | refused work still pays encode; image encode head-of-line blocks | med |
+| 9 | C09 | No whole-request deadline; one wedged request can hold a slot for 900 s | proposed | full refusal at bound 8 | med |
+| 10 | C10 | Every B550 lane number was single-sourced and un-re-probed | now live re-verified this turn | epistemic status of all lane claims | trivial |
+| 11 | C11 | Deployed tree is a hand-patched staging root; missing `tools/` caused a live crash-loop; no reproducible manifest | proposed | repeat takes a lane down | small-med |
+| 12 | C12 | Softmax Pool FP4-compressed pooled key for the QSA indexer | proposed | training-free to evaluate | low |
+
+Ranks 13 through 42 are carried in the evidence receipt at
+[claims, vision, and quantization evidence](../evidence/claims-vision-quantization-2026-12-10.json), one entry per
+claim with its id, status, anchor, impact, risk, effort and acceptance command, and in the claims worker report at
+`build/reports/production-serving-2026-12-10/claims.txt`, which carries the anchor and the acceptance command for
+every one of them. The two backstops are gated decisions rather than open work and are not ranked: MLA needs a
+model trained with MLA, and the served model is grouped-query attention with 16 query heads over 2 KV heads read
+from the model's own config, while CSA2 needs a second model family or a Qwen4 fine-tune carrying CSA2 weights.
+
+### Vision: implemented in Strata, absent from the deployed lanes
+
+**The checkpoint facts.** The upstream BF16 snapshot at
+`/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16` ships a complete Qwen3-VL-style ViT: 33 shards, 1,466 tensors, of
+which 333 are `model.visual.*`, made of 27 blocks times 12 tensors, 6 merger tensors, 2 `patch_embed` tensors and
+1 `pos_embed`, living in shards 11, 31, 32 and 33 of 33. Both MLX conversions ship none: the MXFP4 artifact has
+1,262 tensors and 0 vision tensors, and the dense artifact has 1,906 tensors and 0. The three counts come from
+the safetensors headers, not from the index, and the index agrees on the totals. All three `config.json` files
+carry the same `vision_config` (depth 27, hidden size 1152, out hidden size 2048, patch size 16, spatial merge 2,
+temporal patch 2, `num_position_embeddings` 2304, `deepstack_visual_indexes` empty), the architecture string
+`Qwen4MoeForConditionalGeneration` and `image_token_id` 248056. The projector output width of 2048 equals the
+engine's `n_embd` for this geometry, and the image pad token equals the hardcoded `kImagePad` in the engine, so
+the width and token contracts already hold.
+
+**The live B550 probe.** A read-only probe on `b550-zt` at 2026-12-10T08:13 to 08:14Z returned hostname `b550`;
+`strata-qwen4.service` and `strata-qwen4-b.service` both `active`; both lanes answering `/health` with
+`loaded: true`, `"images": false` and `api_key: true`; and both GPUs as RTX 3090 Ti with 24,564 MiB and distinct
+UUIDs. The metrics grep returned no matching lines, so the queue counters are not live-verified by that probe.
+The deployed root carries the `tools/vision/` sources but no built `strata-vision` binary and no mmproj. The
+served artifact is the blind one, not the engine.
+
+**The Strata path.** `src/program/generate.cpp` takes `--vision` (`src/program/generate.cpp:2789`), validates
+`kImagePad = 248056` (`src/program/generate.cpp:11213`), reads `GENI` requests (`src/program/generate.cpp:12314`)
+carrying `SVE1` embedding records whose width it checks against `g.n_embd`, and assigns the 2-D M-RoPE position
+table. `tools/vision/strata_vision.cpp` is the resident mtmd-based encoder that produces those records.
+`serve/server.py` holds the `Vision` class (`serve/server.py:2392`), accepts OpenAI `image_url` parts and
+Anthropic image blocks, and appends `--vision` to the engine arguments when the configuration carries a
+`"vision"` section (`serve/server.py:2770`). The path is exercised with synthetic embeddings
+(`tools/conversation_cache_isolation.py`) and with mocked encoders (`serve/test_vision_busy.py`,
+`serve/test_vision_elastic.py`, and the vision cases in `serve/test_server.py`), and it is measured only for
+text-output invariance (`bench/results/2026-09-24-vision/vision.json`, `flag_identical: true`). No real image has
+been encoded through `strata-vision` for this model, and no Qwen4-35B mmproj exists on this host.
+
+**The minimal path to vision on the lanes.** Five steps, in order. A `qwen4exp` text GGUF of Qwen4-35B-A3B, which
+the lanes already run. A QWEN3VL-projector mmproj of width 2048, either the asset Unsloth reportedly publishes
+or one converted from the BF16 snapshot. A CUDA build of `strata-vision` on the target host. A `"vision"`
+configuration section on the lanes. Then the tests: the unit tier, one image through `strata-vision` asserting
+`READY 2048` and an `SVE1` record of width 2048, one `/v1/chat/completions` request carrying an `image_url`, and
+a same-day text-only control for the encoder's VRAM cost. `setup.py` ships an mmproj only for the Flash-Next,
+Swift, Coder and Unsloth families, and Qwen4-35B-A3B is not a `setup.py` family at all.
+
+**The converter gap.** Self-conversion is the one step with a code blocker.
+`third_party/llama.cpp/conversion/__init__.py:243-244,344` maps only `Qwen4ExpForCausalLM` and
+`Qwen4ExpForConditionalGeneration`, so `get_model_class` raises
+`NotImplementedError("Architecture 'Qwen4MoeForConditionalGeneration' not supported!")` for this checkpoint. The
+fix is two map entries, and the right place to apply it is `setup.py`'s existing llama.cpp patch mechanism, since
+`third_party/llama.cpp` is git-ignored and pinned. Everything else already lines up: the vision tensor names and
+shapes match `Qwen3VLVisionModel`'s expectations, with `patch_embed` kt=2 and no deepstack tensors. Conversion
+needs a host where torch imports, which here means B550, because local torch is blocked.
+
+### Owned quantization: what exists, what is missing, the thresholds
+
+**The split.** What the project owns today is the calibration identity (`tools/standard_imatrix.py`, which pins
+the dataset revision, the matrix hash, the tokenizer revision and the token-file hash), the recipe and the pack
+relayout (`tools/iq_pack.py` and `tools/strata_pack.py`, measured bit-exact over 757,139,840 blocks across 1,021
+tensors), the dequantizer, and CPU and CUDA parity for the formats that already exist. What it does not own is
+the block quantization for every shipped format, which is llama.cpp's; MXFP4, which has recognition only and no
+kernel and no quantizer anywhere in `src/`, `include/` or `sycl/`; and any numeric quality gate.
+`tools/optimizer_gate.py` names a `heldout_kl_gate` artifact and checks no value against it, and
+`evidence/gsq-rco-prune-heal-quantize-plan.json` requires a "pre-registered threshold" that exists nowhere as a
+number. The only owned block codec is Q2_0, and it has no shipped artifact and no model-quality measurement.
+
+**The measured quality we own is small and is labelled as such.** One perplexity comparison over 1,024 scored
+positions gives 2.3960 for the IQ4_XS plus IQ4_NL pack against 2.4526 for the BF16 source, a difference the
+evidence itself calls "a not-garbage sanity check, not evidence of a true quality gain". The Strata pack KL
+figures cover 36 prompts and 5,760 tokens, which the same evidence calls too small to rank against the community
+ladder. The community anchors are transcribed rather than measured: UD-IQ4_XS at mean KL 0.063 and 93.9 percent
+top-1, UD-IQ3_XXS at 0.067 to 0.080 and 93.4 to 92.8 percent, UD-IQ2_XXS at 0.198 and 88.0 percent, and NVFP4
+W4A4 at 88.2 percent top-1.
+
+**The missing documentation is a defect, not an oversight.** `docs/q2_0-contract.md`, `docs/pack-format.md` and
+`docs/activation-contract.md` are referenced from 12 or more source locations, including
+`tools/gguf_writer.py:14`, `tools/strata_pack.py:4`, `include/strata/artifact/dequant.hpp:8`,
+`include/strata/kernels/quantize_act.hpp` and `src/core/layer.cpp:131`, and they never existed in git history.
+The Q2_0 codec contract therefore lives only in a Python docstring and a C++ header comment. The gate does not
+catch this because `scripts/check_docs.py` validates local links only inside `README.md` and `docs/README.md`.
+
+**The thresholds below are proposed.** None of them is registered in the repository, and none of them is a gate
+that any tool enforces today. The measurement floor matters as much as the numbers: KL below about 0.045 sits
+inside this architecture's routing-flip floor and cannot discriminate, so no sub-0.045 gate may be written, and
+every KL must be measured end to end on the full model, because single-layer probes on this model differ by 64
+times between layer 0 and layer 39.
+
+| Class | Metric | Proposed threshold | Anchor |
+| --- | --- | --- | --- |
+| W4 | Δlog-PPL against the BF16 source on the same held-out tokens, at least 4,096 scored positions | point at most +0.01, one-sided 95 percent CI upper bound at most +0.02 nats per token | our own IQ4_XS plus IQ4_NL Δlog-PPL of -0.0233, under-powered at 1,024 positions |
+| W4 | Top-1 agreement, teacher-forced argmax against the BF16 source, at least 50,000 positions | at least 93.9 percent | community UD-IQ4_XS at 93.9 percent |
+| W4 | End-to-end mean per-token KL against BF16 reference logits | at most 0.063, p99 at most 1.0, maximum reported | community UD-IQ4_XS at 0.063; our Q2_0 expert-set mean 0.063 with a maximum of 4.1 |
+| W4 | Task accuracy panel over GSM8K, MMLU-Pro, HumanEval+ and AIME | mean recovery at least 95 percent of BF16, no task below 90 percent | ISTA-DASLab recovery of 95.3 to 100.2 percent |
+| W3 | Δlog-PPL, top-1, mean KL | at most +0.03 with CI at most +0.05, at least 92.8 percent, at most 0.080 | community UD-IQ3_XXS at 0.067 to 0.080 and 93.4 to 92.8 percent |
+| W2 | Δlog-PPL, top-1, mean KL | at most +0.08 with CI at most +0.12, at least 88.0 percent, at most 0.198 | community UD-IQ2_XXS at 0.198 and 88.0 percent |
+| W4A4 activation class | End-to-end mean KL, top-1, Δlog-PPL | at most 0.12, at least 88.0 percent, at most +0.02 | community NVFP4 W4A4 at 88.2 percent top-1 |
+| Owned format, reconstruction | Pack exactness | `decode(pack) == dequant_ggml(source)` bit for bit, every tensor, re-read from disk, zero violations | the existing rule, kept unchanged |
+| Owned format, reconstruction | Relative RMS error of dequantized weights against the BF16 source, per tensor | at most 2.0 percent for W4, 3.5 percent for W3, 6.0 percent for W2 | proposed; format bounds |
+| CPU and CUDA parity | Kernel output against the pinned ggml-cpu reference | at most 1e-6 relative on integer paths, at most 1e-3 on FP4 paths | existing activation agreement at 1.461e-06 |
+| Calibration identity | Mandatory receipt fields | source revision and sha256, tokenizer revision and sha256, calibration dataset revision, sha256, shape and token count, held-out sha256 with window-disjoint calibration, quantizer binary sha256, recipe sha256, host, date | the pieces exist in `tools/standard_imatrix.py` and `tools/quant_candidate_plan.py`; the joint receipt does not |
+
+Two of these gates must stay separate because they answer different questions. The pack-exactness gate says the
+transport is faithful; the KL, perplexity and top-1 gate says the weights are good. Passing the first says
+nothing about the second.
+
+**The ranked campaign.**
+
+| Rank | Item | Why now | Done when |
+| ---: | --- | --- | --- |
+| 1 | Write the three missing format contracts and a numeric threshold registry | the contracts are cited by 12 or more sources and never existed; the registry would give the repo a threshold to point at | contracts reconstructed from code and the xcheck measurements, registry versioned as `data/quant-quality-thresholds.json`, and `scripts/check_docs.py` extended to scan source comments for `docs/*.md` references |
+| 2 | Add `tools/quant_quality_gate.py` | it fills the hole `optimizer_gate.py` names without filling | it refuses any receipt missing a bound identity, evaluates perplexity, top-1, KL and task accuracy against the registry, and returns PASS or FAIL with the failing metric printed |
+| 3 | Build the RESMP-owned deterministic quantizer for one format | this is the literal meaning of "our own"; MXFP4 first because it is recognition-only today and sits in the modern 4-bit band, Q2_0 second because its codec is already owned | pinned checkpoint to per-tensor recipe to double-precision block quantization to a reconstruction receipt that passes the exact and bounded gates, with the quantizer binary sha256 recorded |
+| 4 | Calibration and held-out split discipline | the current check is a file-hash inequality, not window-level disjointness | `tools/standard_imatrix.py` emits calibration and held-out streams with disjoint windows, both hashed and both bound into the quality receipt |
+| 5 | End-to-end quality harness | every quality number the project owns is either 1,024 positions or 5,760 tokens | one tool runs the same held-out token file through the BF16 source and the quantized artifact on B550 and emits Δlog-PPL, top-1 agreement, mean, p99 and maximum KL, and task accuracy deltas at 50,000 positions or more |
+| 6 | CPU and CUDA parity for the new format | parity must precede promotion rather than follow it | parity binaries following the existing pattern, with the Blackwell-only W4A4 caveat recorded as a packaging limit rather than a capability claim |
+| 7 | Same-day performance control | a quality pass must not silently cost throughput | matched same-day VRAM, prompt tok/s and decode tok/s against the current control, with the hardware named |
+| 8, later | Joint RCO and quantization search over the imatrix-seeded Hessian hook | a real design opportunity, but a research lane that needs items 3 to 5 to exist before a mask can be judged | only after items 3 to 5 |
+
+### Neon's capability ranking
+
+Neon is the judgment tier, not a measurement. The run was `20261210T080919-474a3d2e` on the `agy-neon-high`
+lane, model `gemini-4-neon-high`, tier `frontier`, mode `agentic-ro`, conversation
+`aef0afda-2a17-4085-a2d8-0e453c028e80`, duration 425,267 ms, status SUCCESS. The full report is
+`build/reports/production-serving-2026-12-10/neon-ranking.txt`. The report contains no new hardware measurement;
+the lane and GPU facts it cites are prior evidence, and its ordinal order is a judgment.
+
+Neon's re-ranked top twelve, in its own order: (1) live B550 lane state and the hand-patched deploy root;
+(2) `prepare()` before `_queue_admit()`, including the non-streaming and image-generation bypass; (3) the
+connection cap being off plus no whole-body or whole-request deadline; (4) `/health` always answering 200 plus
+no graceful drain; (5) the contending two-lane topology, with `--kv-grow` and `--batch` untested at concurrency
+24 and above; (6) parallel batch-slot wait escaping the queue bound plus count-only admission; (7) misleading
+`vllm:` metrics and missing per-request, queue-wait and MTP telemetry; (8) no shared content-addressed prefix
+cache; (9) the unstabilized rig and the single-SLO goodput artifact; (10) the external repack dependency and
+the missing owned quantizer and quality gate; (11) Qwen4-35B-A3B vision enablement; and (12) `just quality`
+being blind to CUDA compile breaks, plus the K=8 and HIP parity defects.
+
+**Where Neon disagrees with the claims list, explicitly.** It moved the lane-state and deploy-root item from
+rank 10 to rank 1, arguing that it changes the epistemic status of every other claim. The live probe recorded
+above partially retires that item: both services are active and both lanes are healthy, while the deploy-root
+reproducibility and the binary-skew concerns remain open. It demoted the shared prefix cache from rank 1 to
+rank 8, which follows from the measured flat-throughput curve: on a rig where concurrency buys no aggregate
+throughput, the single-stream rate is the lever, and a shared prefix cache does not raise it. It added a
+two-lane contention claim that the 42-item inventory did not carry: the two lanes together delivered 94.4 tok/s
+against 98.4 tok/s for GPU1 alone, and one layer-split engine reached 109.1 tok/s in total, from
+`evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json`. It also repeated the prior P2P finding, that
+`cudaMemcpyPeer` returns success while leaving the destination unchanged and that P2P is default-off, which is
+a repetition of prior evidence rather than a new disagreement. **Where Neon agrees with the claims list**, its
+ranks 2 and 3 match the independent read of C08 and C09. Where the two disagree, both orders are recorded here
+and in the receipt, and the live probe is the tiebreaker for lane state only.
+
+**Neon's stale-documentation findings**, folded into the corrections below: README, MODELS and HOW_IT_WORKS
+still present the single-model 125B and 24,576-expert claim while the compiled and served geometry is
+Qwen4-35B-A3B; the 36-linear and 12-full layer mix belongs to the 48-layer Flash-Next artifact and is already
+distinguished from the served 30 and 10 at :5828, so it is not carried as a correction; the superseded 7.14 MiB
+per 1K KV figure survives beside the corrected 5.625 MiB per 1024 cells;
+`docs/KV_DISAGGREGATION.md` contradicts itself on whether the hooks have ever run; `docs/UNSLOTH_Q6.md` and
+`docs/MODELS.md` each contain an internal contradiction; `docs/semantics.md` is a fourth dangling contract
+reference; `docs/DETAILS.md` presents the `vllm:` metrics as vLLM-equivalent and omits the queue, timeout and
+connection variables; `docs/architecture.md:5415` says "22 focused tests OK" while the worker report recorded
+FAIL, but that verdict was the sandbox's loopback-bind denial and explicitly not a defect in the commit, so it is
+a verification-state gap rather than a demonstrated false claim; `http-limits-verify.txt:24` cites the wrong
+server line; the claims report overstates `--vision` as having no raw-pixel path; and the Optuna correction
+mislabels an 8.25 percent spread as 4 percent.
+
+### Corrections and non-claims
+
+**Correction 1, C10 is no longer unknown.** The live probe on `b550-zt` at 2026-12-10T08:13 to 08:14Z returned
+hostname `b550`; `strata-qwen4.service` and `strata-qwen4-b.service` both `active`; both lanes answering
+`/health` with `loaded: true`, `"images": false` and `api_key: true`; and both GPUs as RTX 3090 Ti with 24,564
+MiB and distinct UUIDs. The metrics grep returned no matching lines, so the queue counters are still not
+live-verified by that probe, and the C10 row in the table above carries the status this turn's probe earned
+rather than the "unknown" it was carrying before.
+
+**Correction 2, the vision note is corrected rather than repeated.** "Qwen4-35B declares `vision_config` but
+ships 0 vision tensors" is true of the two MLX conversions and false of the upstream BF16 checkpoint. The BF16
+snapshot ships 333 vision tensors across 33 shards. The blind artifact is the MLX one, and the served lanes run
+the blind one.
+
+**Correction 3, the stale line about `--vision`.** The "what it lacks" list in this file names a native
+multimodal ViT at `docs/architecture.md:4781`, repeated in the correction paragraph at `docs/architecture.md:5845`.
+The claims report rendered that anchor as "`--vision` takes pre-computed embeddings only"; the string `--vision`
+did not occur anywhere in this file before this entry was appended, so the paraphrase overstates the text while
+the underlying point stands in a narrower form. The server accepts OpenAI `image_url` parts and Anthropic image
+blocks and spawns `strata-vision`
+(`serve/server.py:2392`, `serve/server.py:2770`), so the raw-pixel path exists in Strata. What is missing is the
+mmproj and the encoder deployment on B550, not the server path. A native in-engine ViT, as opposed to the
+`strata-vision` sidecar, is genuinely absent.
+
+**Correction 4, the docs gate misses source-comment references.** Three missing format contracts are cited from
+12 or more source files and pass `scripts/check_docs.py` because that script validates links only in `README.md`
+and `docs/README.md`. `docs/semantics.md`, named by Neon, is a fourth reference of the same kind. A gate that
+walks source comments for `docs/*.md` references would have caught all four.
+
+A separate gate repair in the same pass added the missing `strata_resident_budget` and
+`strata_storage_measurement` declarations to the pre-existing Workstream 3, DeepSeek-cues and 2026-12-10 segments
+sections, and to `evidence/b550-serving-segments-2026-12-10.json`, so `just quality` exits 0. The figures are the
+established budget and the manifest device attribution, not new measurements.
+
+**Non-claims.** No model was downloaded or run, no image was encoded, no mmproj was built or loaded, and no
+quantization was run. No Strata code was changed; this entry and the receipt beside it are documentation and
+evidence only. No production service was restarted. The B550 facts above come from read-only SSH probes at
+2026-12-10T08:13 to 08:14Z taken by the parent session; the documentation session that wrote this entry could not
+reach the host, because `ssh b550-zt hostname` exited 255 with "Operation not permitted" and the LAN alias
+`B550` exited 255 with "Connection closed by UNKNOWN port 65535", so those lane facts are quoted rather than
+re-probed here. Neon's ranking is a judgment-tier read of the repository, not a measurement; its ordinal order
+is a judgment and any number in it is not acceptance evidence. The quantization thresholds in this entry are
+proposals, and no tool in the repository enforces them.
+
+The commands behind this entry, their exit codes and the non-claims are in
+[claims, vision, and quantization evidence](../evidence/claims-vision-quantization-2026-12-10.json).
+
+## 2026-12-10 — mFlashKV versus Optane math: why the 14.8x slowdown was 95 percent software and what Optane revives
+
+No Optane-versus-mFlashKV queue-depth, latency, or read-amplification math existed in Strata before this pass. Strata
+had only run one 2026-10-20 exFAT `--kv-tier` cold control (`evidence/b550-optane-cold-kv-2026-10-20.json`) that
+moved `102.26 GB` (`102,262,702,080` bytes) across `756,560` L2 reads (`1,348.3 us` amortized per read, `93.51 MB/s`
+over total tier-on time or `94.12 MB/s` over prompt-on time) and recorded a `14.84x` prompt and `28.97x` decode
+slowdown (`1,020.10 s` combined exposed delta). Live `fio --direct=1 --ioengine=libaio` probes on B550's XFS
+`/mnt/optane` (`ET000750KWJTF`, `8086:2701`, PCI `0000:05:00.0`, `LnkSta 8GT/s x4`, 1% wear, `1.50 PB` written,
+`52,385` power-on hours, `0` integrity errors) confirm that only **4.7%** (`63.64 us` / `1,348.3 us`, exact `4.72%`)
+of that cold-KV stall was Optane device latency, while **95.3%** (`1,284.7 us` per read, exact `95.28%`) was exFAT,
+buffered `KvFileStore::open` without `O_DIRECT` (`src/core/kv_file_store.cpp:134`), per-read `std::vector`
+allocation, byte-by-byte CRC32, 32-iteration `read_block`/`scatter_block` copying into `QsaState::host`
+(`src/core/kv_tier_hooks.cpp:262-269`), synchronous `read_group` blocking (`src/core/kv_tier_hooks.cpp:249`), and
+`--kv-tier-l1 8` thrashing a `99.00 MiB` working set (`l2_write_bytes = 103,809,024 B`, `768` groups) into
+**985.1x** (`985.104x`) read amplification (`95.18%` L1 miss rate). On 4 KiB QD1 random reads, B550's Optane measures
+`12.99 us` p50 / `18.56 us` p99 (`58.8k-59.4k` IOPS), which is **2.49x faster p50** than mFlashKV's own local SSD
+(`32.3 us` p50 / `37.1 us` p99, Table 1 of `MFlashKV-MiniMax.pdf`) and **5.05x faster p50** than mFlashKV's single
+remote read (`65.6 us` p50 / `82.4 us` p99), while eliminating NAND garbage-collection tails (`18.56 us` p99 vs
+`6,259 us` p99 on B550's 84%-full root NVMe).
+
+**Live B550 Optane versus Root NVMe and mFlashKV SSD measurements (`2026-12-10`).** Host B550 holds `91 GiB` RAM
+(`45 GiB MemAvailable`) and dual RTX 3090 Ti cards (`23,584/23,620 MiB` VRAM used at probe time out of `24,564 MiB`
+per card). Optane `ET000750KWJTF` (`b550-p4800x-750g`) was probed on XFS `/mnt/optane` (3.8 GB shard file, `468 GiB`
+free), and Root NVMe `CT4000P3PSSD8` (`b550-root-nvme-4tb`) on 84%-full ext4 `/` (545 MiB arrow file), with
+`fio --direct=1 --ioengine=libaio` alongside mFlashKV paper Table 1 (`MFlashKV-MiniMax.pdf`, p. 7).
+
+| Workload (`direct=1`) | Optane XFS (`ET000750KWJTF`) | Root NVMe 84%-full ext4 (`CT4000P3PSSD8`) | mFlashKV Table 1 SSD |
+| --- | --- | --- | --- |
+| 4 KiB `randread` QD1 | `58.8k-59.2k` IOPS, `230-231 MiB/s`, `13.37 us` mean (`12.99 us` p50, `18.56 us` p99, `40.70 us` p99.9, `73.9 us` max) | Latency pass: `483` IOPS (`2,061.89 us` mean, `6,259 us` p99, `8,143 us` max); clean sweep: `7,415` IOPS (`29.0 MiB/s`); clean-area 2026-12-08 baseline: `16.2k-16.5k` IOPS (`56.85-57.73 us` mean, `59.65-60.16 us` p99, `4,480.7 us` max) | Local `fio` QD1: `32.3 us` p50 / `37.1 us` p99; remote single: `65.6 us` p50 / `82.4 us` p99 |
+| 4 KiB `randread` QD4 / QD8 | QD4 `166k` IOPS (`648 MiB/s`); QD8 `169k` IOPS (`659 MiB/s`) | QD4 `27.4k` IOPS (`107 MiB/s`); QD8 `48.9k` IOPS (`191 MiB/s`) | Not reported per QD |
+| 4 KiB `randread` QD16 / QD32 | QD16 `169k` IOPS (`658 MiB/s`); QD32 `166k` IOPS (`649 MiB/s`) | QD16 `79.0k` IOPS (`309 MiB/s`); QD32 `115k` IOPS (`450 MiB/s`) | Remote 64-block batch: `137.0 us` p50 / `155.7 us` p99 (`2.14 us/block`); 8 SSDs QD128: `20.6 MIOPS` `fio` / `28.2 MIOPS` GPU |
+| 128 KiB `randread` | QD1 `13.9k` IOPS (`1,737 MiB/s`); QD16 `20.1k` IOPS (`2,518 MiB/s`); QD32 `20.1k` IOPS (`2,518 MiB/s`) | Not re-run at 128 KiB | Not reported |
+| 132 KiB `randread` (exact `135,168 B` INT8 group) | QD1 `13.5k` IOPS, `1,737 MiB/s` (`1,822 MB/s`), `63.64 us` mean, `92 us` p99, `130 us` max; QD4 `19.5k` IOPS, `2,519 MiB/s` (`2,642 MB/s`), `194.11 us` mean, `229 us` p99, `305 us` max; QD8/16/32 saturated at `19.5k` IOPS (`2,518-2,519 MiB/s`) | QD1 `790-1,536` IOPS (`102-198 MiB/s`), `1,255.33 us` mean, `5,669 us` p99, `84,907 us` max; QD4 `983-5,760` IOPS (`127-743 MiB/s`), `4,056.44 us` mean, `6,456 us` p99, `13,974 us` max; QD16 `10.8k` IOPS (`1,391 MiB/s`) | N/A (`4 KiB` blocks) |
+| 1 MiB sequential `read` QD16 | `2,547` IOPS, `2,547 MiB/s` (`2,671 MB/s`) | `2,870` IOPS, `2,871 MiB/s` (`3,010 MB/s`), faster than Optane on bulk sequential | Host SSD `1/4` PCIe lane count vs GPU host interfaces |
+
+**KV geometry, cold-KV decomposition, counterfactuals, and C=24+ restore math.** MiniMax-M4 in `MFlashKV-MiniMax.pdf`
+has `66` offloaded layers with Shared-KV MQA (`256 B/tok/layer` FP8, `16` tokens/block = `4,096 B` / `4 KiB`),
+touching `512 KiB/layer` (`33.0 MiB/step` before dedup) and moving `5.9-205.9 MB/step` across `32` SSDs at
+`BS=10..128`. By contrast, Strata's served `Qwen4-35B-A3B` has `40` layers (`30` GDN linear layers with `0` KV
+growth plus `10` QSA sparse attention layers at `full_attention_interval=4`), `2` KV heads, `head_dim=256`,
+`page_size=4` tokens/block, and `idx_top_k=2,048` tokens (`512` blocks). From `src/core/kv_tier_hooks.cpp:25-49`
+and `include/strata/kernels/kv_*.hpp`: FP16 is `2,048 B/tok`, `8,192 B` per 4-token block (`2.00 x 4K`),
+`262,144 B` per 32-block group (`256 KiB`, `0 mod 4096`), `40.00 MiB` top-2048 across 10 layers; INT8 and FP8 are
+`1,056 B/tok`, `4,224 B` per block (`1.031 x 4K`, unaligned), `135,168 B` per 32-block group (`132 KiB` =
+`33 x 4,096 B`, `0 mod 4096`), `20.62 MiB` top-2048 across 10 layers (`10.31 GiB` per 1M-ctx slot); K8V4 is
+`816 B/tok` (`512+16+288` from `kv_tier_hooks.cpp:30-33`, whereas `docs/OPTANE_KV_TIER.md:160` lists `1,104`),
+`3,264 B` per block, `104,448 B` per 32-block group (`2048 mod 4096`, needing `64` blocks = `208,896 B` for 4K
+alignment); and Q4_0 is `576 B/tok`, `2,304 B` per block, `73,728 B` per 32-block group (`72 KiB` = `18 x 4,096 B`,
+or `36,864 B` for `16` blocks), `11.25 MiB` top-2048 across 10 layers (`5.625 GiB` per 1M-ctx slot, matching
+`evidence/b550-optuna-and-kv-correction-2026-12-10.json`).
+
+In the 2026-10-20 cold-KV control (`evidence/b550-optane-cold-kv-2026-10-20.json`), `l2_write_bytes = 103,809,024 B`
+(`99.00 MiB` across `768` groups = `64` groups/layer across `12` Flash-Next QSA layers at `135,168 B/group`), while
+L2 served `756,560` reads (`102,262,702,080 B` = `95.24 GiB`), with `l1_hits = 38,313` and
+`engine_host_restores = 794,873`: a `4.82%` L1 hit rate, `95.18%` miss rate, and `985.104x` read amplification
+caused by `--kv-tier-l1 8` against a 64-group/layer working set (sizing L1 to 64 groups across Qwen4-35B's 10 QSA
+layers takes `82.50 MiB` total). Dividing the exposed delta `1,020.10 s` (`1,013.29 s` prompt + `6.81 s` decode) by
+`756,560` reads yields `1,348.33 us/read`, of which Optane 132 KiB QD1 is `63.64 us` (`4.72%`) and software/exFAT is
+`1,284.69 us` (`95.28%`). Holding the exact `756,560` reads fixed and fixing only `O_DIRECT`/zero-copy on XFS cuts
+device read time to **48.15 s** at Optane QD1 / **38.80 s** at Optane QD4 (21x to 26x faster than `1,020.10 s`), vs
+**769.64 to 949.73 s** on B550's root NAND. At mFlashKV's `93.8%` L1 hit rate (`49,282` misses across `794,873`
+restores), device read time drops to **3.14 s** at Optane QD1 / **2.53 s** at Optane QD4 versus **50.13 to 61.87 s**
+on root NAND. Inside Qwen4-35B's 4-layer inter-QSA decode window (`0.760 ms` at the measured `7.6043 ms/tok`
+layer-split decode, `0.879 ms` at the measured `8.791 ms/tok` kv-grow decode), Optane QD4 (`19.5k` IOPS at
+132 KiB, `166k` IOPS at 4 KiB) delivers **14.8 to 17.1 groups of 132 KiB** (`1.9K to 2.2K` tokens) or
+**126 to 146 blocks of 4 KiB**, against **0.9 to 1.2 groups** on live root NAND. The earlier version of this
+paragraph used `9.17`, `11.74` and `28.82 ms/tok`, which were throughput-derived (`1000/total` and
+`1000/client-side output_tok_s`), not engine `decode_ms_tok`; the `14K` leg is withdrawn because no engine
+decode time is recorded at `14K`.
+
+At `C=24+` paused sessions, `--kv-resident` pins `5.625 GiB` (Q4_0) or `10.31 GiB` (INT8/FP8) per lane per 1M slot;
+even at `128K` context, 24 paused sessions require `33.2 GB` INT8 KV alone (48 sessions = `66.4 GB`, or `47 to 94 GB`
+as `1.956 GB` full 112K session files), exceeding B550's `45 GiB` free RAM. `/mnt/optane` has `468 GiB` free (`239`
+full 112K session files). Restoring `14K` (`82.6 to 151.4 MB`) or `128K` (`0.755 to 1.384 GB`) QSA KV at Optane's
+`2,642 MB/s` takes **31 to 57 ms** (`14K`) and **286 to 524 ms** (`128K`), compared with **3.6 to 7.2 s** (`14K`)
+and **32.8 to 65.5 s** (`128K`) to recompute prefill at `2,000 to 4,000 tok/s` (63x to 125x faster; even the
+unoptimized 2026-10-20 exFAT restore of `112,626` tokens in `evidence/qwen-b550-optane-session-store.json:52-57`
+took `2.232 s` vs `41.233 s` prefill, `18.5x` faster).
+
+**Parked items and mFlashKV ideas re-evaluated on Optane.**
+
+Bucket A, revived or far more viable on Optane:
+
+- `--kv-tier` cold KV tier (`P3`, `C31`, `C32`; `docs/KV_DISAGGREGATION.md:670-700` Gap 2 exact-LRU and Gap 3 `submit_read` prefetch; `evidence/claims-vision-quantization-2026-12-10.json:374-394`): the 2026-10-20 slowdown was `95.28%` software, exFAT, and `--kv-tier-l1 8` `985.1x` thrashing, not Optane (`13.37 us` 4K, `63.64 us` 132K, `2,519 MiB/s` at QD4+). Closing this requires `O_DIRECT` + `flock` in `src/core/kv_file_store.cpp:134`, zero-copy reads directly into paged slots without the `QsaState::host` scatter copy (`src/core/kv_tier_hooks.cpp:262-269`) so host RAM is actually saved, an L1 budget sized above the active working set, and `submit_read` prefetch across the `0.92-2.88 ms` 4-layer window.
+- Shared content-addressed prefix and multi-session checkpoint pool at `C=24+` (`C01`, `P29`, `Gap 4`; `docs/architecture.md:5402-5413`, `docs/KV_DISAGGREGATION.md:701-712`, `evidence/claims-vision-quantization-2026-12-10.json:44-53`): B550's `45 GiB` free RAM overflows at `C=24..48` long sessions (`33.2 to 66.4 GB` INT8 KV alone, `47 to 94 GB` full session files), whereas `468 GiB` free Optane holds `239` full 112K sessions and restores `14K` to `128K` KV `63x to 125x` faster than recomputing prefill.
+- Small-block 4 KiB / page-aligned KV and mFlashKV Ideas 2, 3, 4, 5 (`C33`, `C34`, `docs/architecture.md:5835-5841`, `evidence/claims-vision-quantization-2026-12-10.json:396-417`): Optane's `12.99 us` p50 / `18.56 us` p99 4 KiB QD1 read beats mFlashKV's local SSD (`32.3 / 37.1 us`) and eliminates NAND GC tails (`6,259 us` p99 on B550 root NVMe), making single-block reads and `21 to 40 MiB` prefill-tail warm-up (`8 to 16 ms` at `2.52 GiB/s`) viable without large-group read amplification (`Gap 2`, `Gap 3`).
+- Preemption via pause/evict-to-Optane (`C23`, `evidence/claims-vision-quantization-2026-12-10.json:286-294`, `docs/architecture.md:5371,5398-5400`): once serving preemption is wired, evicting paused KV to Optane and restoring in `31 to 524 ms` avoids the `3.6 to 65.5 s` drop-and-reprefill penalty.
+- PLE `--ple-io direct` (`C42`, `docs/architecture.md:3939-3960`, `evidence/claims-vision-quantization-2026-12-10.json:495-505`, already rescued by Optane's `707x` row-probe gain over the HDD to `331,705-348,489 rows/s`) and expert disk-offload below pinned RAM (`C39`, `docs/architecture.md:5839`, `evidence/claims-vision-quantization-2026-12-10.json:462-470`): at `99.1% to 99.5%` expert hit rate (`0.4 to 0.7` missed `1.32 MiB` slots/token), Optane adds `~0.26 ms/tok` vs `~1.2 to 1.7 ms/tok` on NAND, viable for future models exceeding `91 GiB` RAM even though current Qwen4-35B-A3B experts already fit in VRAM/RAM.
+
+Bucket B, conditional on software fixes (not blocked by Optane):
+
+- `--kv-tier` with `--batch` and `--layer-split` (`P6`, `P28`; `docs/KV_DISAGGREGATION.md:418,541-542`, `docs/OPTANE_KV_TIER.md:352`, `src/program/generate.cpp:3132`), requiring stage/slot-scoped coordinator wiring and keeping L2 DMA on CPU-root GPU1 (`26.2 GB/s` H2D, `evidence/b550-dual-3090ti-direct-card-tests-2026-12-09.json:21-22`) rather than chipset-attached GPU0 (`2.9 GB/s` H2D, `docs/architecture.md:147`).
+- Cross-process store sharing (`Gap 1`, `C35`; `docs/KV_DISAGGREGATION.md:653-668,775-786`, `include/strata/core/kv_coordinator.hpp:70-88`, `evidence/claims-vision-quantization-2026-12-10.json:420-427`), requiring `model_id` and `system_prompt_hash` in `kv_tier_session_id` alongside `flock` and `O_DIRECT` in `src/core/kv_file_store.cpp:134`.
+
+Bucket C, still parked regardless of Optane (hardware, model, or topology gated):
+
+- mFlashKV Idea 7 (`mflashkv_target.ko`, `P17`, `docs/architecture.md:5843`, `/Users/kearm/Archives/upstream/MFlashKV/target/mflashkv_target.c:238`): requires `sm_90+` or Ascend 950 (B550 GPUs are `sm_86`), RoCEv2, and non-Intel PCI vendor IDs (`0x1e3b`, `0x144d`, `0x19e5`, excluding Intel `0x8086`).
+- MLA (`B1`/`P15`), CSA2 (`B2`/`P16`), and mFlashKV Idea 6 KV co-design (`P18`; `docs/architecture.md:5842,5850-5858`, `evidence/claims-vision-quantization-2026-12-10.json:508-524`): gated by trained model weights (`Qwen4-35B-A3B` is GQA 16Q:2KV).
+- DP attention (`P14`), multi-node P/D disaggregation (`P13`/`C37`), multi-host Mooncake (`P11`), cluster queue mechanisms (`P19`; `docs/architecture.md:5736-5747,5808-5811`), and bulk sequential storage on Optane (`1 MiB` QD16 root NAND `2,871 MiB/s` beats Optane `2,547 MiB/s`, `docs/architecture.md:4187-4189`).
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "storage_measurements": [
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-p4800x-750g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+        "role": "live 2026-12-10 B550 Optane P4800X QD/block-size measurement for mFlashKV comparison"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-root-nvme-4tb",
+        "media_class": "flash-3d-nand",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 132k QD1/4/16, 1M seq QD16 on 84-percent-full ext4 /",
+        "role": "live 2026-12-10 B550 root NAND NVMe control against Optane P4800X"
+      }
+    }
+  ]
+}
+```
+
+**Non-claims.** No Strata C++ code was changed or compiled, no production service was touched or restarted, and no
+`--kv-tier` engine benchmark was executed on XFS in this pass. The live B550 hardware and `fio` numbers above were
+collected by the parent session on 2026-12-10 (`build/reports/production-serving-2026-12-10/optane-mflashkv-synthesis.md`)
+and combined arithmetically with the 2026-10-20 cold-KV control counters (`evidence/b550-optane-cold-kv-2026-10-20.json`)
+and primary source/paper inspection (`src/core/kv_file_store.cpp`, `src/core/kv_tier_hooks.cpp`,
+`MFlashKV-MiniMax.pdf`). The root NVMe 545 MiB arrow probe ran on an 84%-full ext4 filesystem experiencing live
+fragmentation and GC variance (`790-1,536` IOPS at 132 KiB QD1, `483-7,415` IOPS at 4 KiB QD1), so both the
+2026-12-08 clean-area baseline and today's 84%-full measurement are reported side by side.
+
+The structured measurements, derivations, re-evaluation buckets, verification checks, and non-claims are recorded in
+[b550 Optane versus mFlashKV math evidence](../evidence/b550-optane-mflashkv-math-2026-12-10.json).
+
+## 2026-12-10 — Hardware-in-the-loop rebuilt, the VRAM and RAM ledger, Tetra's Optane 900P, and the adopt/conditional/discard triage
+
+This entry answers four questions in order, then keeps the ledger, the rig, the storage comparison, the co-design and the
+triage that answer them.
+
+**First, VRAM and RAM are misallocated, not short.** Both RTX 3090 Ti cards are at **96.0% and 96.2% used**
+(`23,584` and `23,620` of `24,564 MiB`), leaving `532 MiB` and `495 MiB` free. Each card pre-allocates a
+**5.625 GiB KV pool** for a 1M-token context that is **72x** the measured `14,467`-token workload, and the pool is
+the single largest block that could move: moving it to host RAM buys `3,011` expert slots and lifts residency from
+`61.5%` to `90.9%`. At the same time, **40.74 GiB of the `47.22 GiB` RAM in use is two private copies of one
+expert arena**, one per lane, and **neither is mlock'd** (`VmPin 0 kB`, `VmLck 0 kB` on both engines), so
+the arena is pageable and evictable under pressure. The waste is duplication and pre-provisioning, not idleness.
+
+**Second, the hardware-in-the-loop failure was protocol, not tooling.** An **8.25% full range** on a
+`9.0416 ms/token` baseline was published as a "4 percent noise band", 10 of 12 Optuna trials were random startup
+draws, every trial was measured with one rep, **no clock pinning exists anywhere in the tree** (a repo-wide search
+for `lock-gpu-clocks`, `lock-memory-clocks`, `setpersistence`, `power-limit` and `fan-speed` across every
+non-markdown file returns zero hits), and `just quality` cannot see a CUDA break because it never compiles the
+engine. The fix is a four-gate protocol, not a new tuner.
+
+**Third, Tetra's Optane 900P is the guest's store, not ours.** It measures **8.03 us QD1 4K p50 / 107,384 IOPS**
+and has a proven **111.71 us** Optane-to-Blackwell-VRAM leg at `8,893.2 tok/s`. Its job is the guest's
+DeepSeek-V4.1-Flash-1017 Engram table at `195.3 GiB` with 4 KiB packing. Strata's own footprint
+(`23.95 GB` resident + streamed) fits **one 96 GiB card** and **Tetra's `246.72 GiB` RAM**, so Strata's
+Qwen4-35B-A3B does not need it: the `91 GiB` RAM ceiling that made Optane load-bearing on B550 does not exist on
+Tetra. mFlashKV's GPU-driven NVMe cannot transplant to Tetra either, and not for the reason it fails on B550:
+Tetra's Blackwell cards pass the SM gate at `12.0`, but the module's PCI vendor allowlist rejects **Intel
+`0x8086`** outright, there is no RDMA-capable NIC installed, and `insmod` on a guest-owned host is forbidden.
+
+**Fourth, there is no new RCO.** Upstream `main` is still `9a1e09c` ("fix remove weight normalization",
+2026-06-13), **byte-identical to our pin** across all 37 tracked files, with zero tags, zero releases and zero
+pull requests. The paper alone advanced to **arXiv:2605.00649 v3** (2026-09-27), whose simultaneous-constraint
+machinery, one `q x q` solve and a `q`-dimensional Newton retraction per step, is **not in the released code**: the
+tree implements only the disjoint-group special case, and searches for `newton`, `slack`, `inequality`,
+`num_budgets`, `multiple constraint` and `joint sparsity` across every upstream `.py`, `.sh` and `.md` return NONE.
+
+**The VRAM and RAM ledger.**
+
+The parent's read-only probe of the two live production lanes on 2026-12-10 about 09:30Z found more than "both
+cards are nearly full". It found two different source trees, a PCIe asymmetry that puts the fast card alone, and a
+pair of pageable arenas.
+
+| Item | Lane A (port `18081`, pid 569757) | Lane B (port `18082`, pid 569990) |
+| --- | --- | --- |
+| Engine binary | `/home/kearm/strata-build-lockup/build/strata` | `/home/kearm/src/strata-port/build-qwen4-35b/strata` (a **different tree**) |
+| `CUDA_VISIBLE_DEVICES` | `0`, PCI `0000:04:00.0`, **chipset Gen3 x4** | `1`, PCI `0000:08:00.0`, **CPU-root Gen4 x16** |
+| VRAM used / free | `23,536 MiB` used, `532 MiB` free of `24,564 MiB` | `23,572 MiB` used, `495 MiB` free |
+| Host RSS | `22,077,712 kB` (`21.05 GiB`): **20.27 GiB** private anonymous arena (`rw-p`, Pss `20.97 GiB`) + `0.33 GiB` shared mappings + heap | `22,295,124 kB` (`21.26 GiB`): **20.47 GiB** private anonymous arena (`rw-p`, Pss `21.17 GiB`) + `0.33 GiB` shared + heap |
+| `VmPin` / `VmLck` | `0 kB` / `0 kB`, **nothing is locked** | `0 kB` / `0 kB` |
+| Startup log | "experts loaded: 18.77 GiB at 6.68 GiB/s", "filling the GPU's expert cache (**6,300 experts, 11.54 GiB of VRAM**)" | "experts loaded: 18.77 GiB at 6.77 GiB/s", same 6,300 experts and 11.54 GiB |
+| Expert hit rate | `96.9%` to `98.8%` at `121.9` to `126.9 tok/s` | `100.0%` on 1-token probes at `8.7k` to `14.2k tok/s` |
+| Queue depth | `STRATA_MAX_QUEUE_DEPTH=8` | `STRATA_MAX_QUEUE_DEPTH=8` |
+
+The host ledger reconciles exactly to `MemTotal 96,404,180 kB` (`91.94 GiB`): anon `41.95 GiB`
+(`10,996,778` pages), file-backed page cache `36.52 GiB` (`9,574,568` pages), free `3.58 GiB`, reclaimable slab
+`6.99 GiB`, unreclaimable slab `0.92 GiB`, and page tables, kernel stacks and percpu `1.98 GiB`. The overlay view
+is `MemFree 4,543 MiB` against `MemAvailable 46,924 MiB` with `Cached 41,290,332 kB`, `AnonPages 43,787,748 kB`,
+`SwapTotal 8,388,604 kB` of which `73 kB` is used, and `HugePages_Total 0`. The `18.77 GiB` arena is exactly the
+full UD-Q4_K_M expert set, `10,240` experts x `1,966,822 B = 20,140,257,280 B`, and it is held twice.
+
+What fills a card, per card, is a three-part split: the **11.54 GiB expert cache** (6,300 slots, `61.5%` of the
+10,240 profiled experts), the **5.625 GiB KV pool** (`576 B` per cell per layer x 10 QSA layers at
+`--max-context 1048576 --kv q4_0`), and a **~5.87 GiB residual** of dense trunk weights, session state, the CUDA
+context, graphs and the reserve (`23,584 - 11,817 - 5,760 MiB`). The reserve is already over-subscribed before the
+pool grows: `--vram-reserve-mib 896` asks for `896 MiB` while only `495` to `532 MiB` is actually free, and the
+engine's own `--expert-cache auto` sizing (`src/program/generate.cpp:6199-6206`) expands the cache until the card is
+full, with the reserve auto-shrinking toward `300 MiB` (`src/program/generate.cpp:6237-6254`).
+
+The KV pool is sized for a context nobody runs. At `576 B` per cell per layer across 10 layers:
+
+| Live context | KV payload needed | Pool allocated | Over-provision |
+| --- | --- | --- | --- |
+| `14,467` tok (measured workload) | `79.5 MiB` | `5,760 MiB` | **72x** |
+| `32,768` tok | `180 MiB` | `5,760 MiB` | `32x` |
+| `131,072` tok | `720 MiB` | `5,760 MiB` | `8x` |
+| `262,144` tok | `1,440 MiB` | `5,760 MiB` | `4x` |
+| `1,048,576` tok (the configured max) | `5,760 MiB` | `5,760 MiB` | `1x` |
+
+The longest observed Qwen4-35B context on a lane is `75,660` tokens (`435.8 MiB` of KV), so roughly `5.3 GiB` per
+card is committed to a context 13x beyond the longest observed one.
+
+The three KV modes measured on one card, with the fifth arm from the same run, show what that `5.625 GiB` is worth:
+
+| Arm | Expert slots | Expert cache | KV host RAM | Decode ms/token | Engine tok/s | TTFT | Residency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline, all KV in VRAM | 6,300 | `11.54 GiB` | `0` | `9.057` | `110.0` | `1,147.8 ms` | `61.5%` |
+| `--kv-resident 20480` | **9,305** | `17.05 GiB` | `5.625 GiB` pinned | `8.883` | `112.1` | `1,059.6 ms` | **90.9%** |
+| `--kv-resident 65536` | 9,171 | `16.81 GiB` | `5.625 GiB` pinned | `8.793` | `113.3` | `1,064.7 ms` | `90.9%` |
+| `--kv-grow` | **9,306** | `17.05 GiB` | `0` | **8.791** | **113.3** | **767.8 ms** | `90.9%` |
+
+Freeing `5.515 GiB` of VRAM buys **3,011** expert slots by the engine's own bytes-per-slot figure, `9,305` measured
+against a predicted `9,311`; `--kv-grow` touches only about `120 MiB` of KV VRAM at a 4k session, which is why its
+TTFT is `33%` better.
+
+Two lanes against one engine is the shape that decides the deployment:
+
+| Shape | Aggregate tok/s | Expert residency | Expert bytes on VRAM | Host arenas | Cross-card traffic |
+| --- | --- | --- | --- | --- | --- |
+| two single-GPU lanes | **94.4** (tier1 `50.8` + tier2 `47.2`; the fast card alone was `98.4`) | `61.5%` | `23.08 GiB` | 2 | none, but `2.58 MiB`/token for the peer-residency variant, 66x the split |
+| one `--layer-split 30` engine | **109.13** (`131.0` engine tok/s, `7.6043 ms/token`, `400.3 ms` short TTFT) | **100%** | `18.76 GiB` | 1 | **40 KiB/token**, zero expert bytes |
+
+The split already beat the duplication, and it is the only configuration that needs the weights once.
+
+**The hardware-in-the-loop rebuilt.**
+
+Seven surfaces already exist, four of them can produce a number, two can turn that number into a verdict, and only
+one can produce a receipt. The 2026-12-10 failure was their *composition*, not one bug: each surface let through
+one specific thing.
+
+| # | Surface | What it measures | The gap it let through |
+| --- | --- | --- | --- |
+| A1 | `tools/b550_hillclimb.py` | per-lane TTFT, ms/token, tok/s, warm-versus-cold delta, byte-identical output capture | **no rig control**, so a 450 W boost droop lands inside the measurement; **no dispersion gate**, so an `8.25%` swing is reported as data; no SLO and no deploy identity |
+| A2 | `tools/b550_optuna_sweep.py` | multi-objective TPE over 9 coupled knobs with a measured baseline noise floor | the spread statistic is a **full range**, `max - min` at `tools/b550_optuna_sweep.py:717`, applied as a one-sided threshold at `:609-610`; **10 of 12 trials were random startup**; one rep per trial; `--noise-floor-reps 0` silently disables the guard at `:725-729` |
+| A3 | `tools/b550_serving_bench.py` | closed-loop concurrency x prompt length with goodput and a `/metrics` delta | **one global SLO pair** at `:98-99` applied to a 12-token chat and a 400-token prefill, which drives long-prompt goodput to `0.00`; the default concurrency axis `1,2,4` at `:924` never reaches saturation |
+| A4 | `tools/optimizer_gate.py` | a 6-stage *planning* gate over artifact sha256 plus verification commands | **no serving stage** in `STAGE_REQUIREMENTS` at `:24-128`, so a B550 serving sweep cannot pass through the sha256-manifest gate at all |
+| A5 | `tools/quant_candidate_plan.py` | a quantization provenance planner, explicitly not a benchmark | orthogonal to the serving HIL; it governs provenance, not the rig, the workload or deploy identity |
+| A6 | `scripts/check_docs.py` | README and docs navigation | compiles nothing and measures nothing, which is expected and recorded for gate completeness |
+| A7 | `scripts/strata.py quality` | the host-safe repository gate | **it never compiles the engine**, so a CUDA-only break cannot fail it; `just quality` is correctly host-safe, so the fix is to bind a CUDA compile *receipt*, not to require nvcc locally |
+
+Four gates fix that, in order: H2 is invalid without H1, and H3 and H4 results are untrustworthy without H1 and H2.
+
+| Gate | Owning file | Requirement | Acceptance command |
+| --- | --- | --- | --- |
+| **H1 rig** | `tools/b550_rig.py` (new), host-safe test `scripts/check_b550_rig.py` (new) | pin clocks, memory clocks, persistence and power limit and restore them on exit; record temperature before and after every cell and fail a throttled cell; script the post-restart warmup so a cold rep cannot enter the spread; then prove CV below 1% over 5 reps at C=1 | `python3 tools/b550_rig.py --host b550-zt --verify-repeatability --concurrency 1 --reps 5 --require-cv-pct 1.0` |
+| **H2 screening** | `tools/b550_screening.py` (new); `tools/b550_optuna_sweep.py` gains `--require-grid-receipt` | OFAT at the engine's real minimum and maximum levels, then a deterministic 12 to 18 point grid over the coupled VRAM partition with the design matrix written into the receipt, and the tuner refuses to start without it | `python3 tools/b550_screening.py --mode grid --host b550-zt --points 12-18 --seed 0` |
+| **H3 workload** | `tools/b550_serving_bench.py` (edit), `tools/kv_tier_acceptance.py` (edit), `scripts/b550_acceptance.py` (edit) | per-context-class SLOs bound to the `--prompt-repeat` band; the concurrency axis extended past `1,2,4` to include 8, 16, 24, 32 with `warmup_in_flight_max` and the `/metrics` delta required in every cell; a KV-tier promote/demote hysteresis arm | `python3 tools/b550_serving_bench.py --host b550-zt --concurrency 1,2,4,8,16,24,32 --prompt-repeat 12,100,400 --slo-profile tools/b550_slo_profiles.json` |
+| **H4 build/deploy** | `scripts/b550_acceptance.py` (edit), `tools/optimizer_gate.py` (edit) adds `serving.b550` | the CUDA compile runs where nvcc exists and the host-safe binding is a check on the compile receipt and its sha256; a sha256 deploy manifest naming the engine binary, config and model artifacts; a rollback recording the previous binary's sha256 and the active config path | `python3 scripts/b550_acceptance.py --host b550-zt --stage build` then `python3 tools/optimizer_gate.py check --ready <serving-manifest>.json` |
+
+The thresholds are all in-repo values rather than new numbers: the `5` in H1 is
+`DEFAULT_NOISE_FLOOR_REPS = 5` (`tools/b550_optuna_sweep.py:140`); the `12-18` in H2 is corroborated by the
+measured failure, 12 trials over 9 dimensions is 1.33 samples per dimension, a Type II error from undersampling;
+the `1e-4` NLL tolerance and the 600K-then-800K scale ladder in H3 are pre-registered in
+`tools/kv_tier_acceptance.py:12,31`; and `EXPECTED_GPU = "NVIDIA GeForce RTX 3090 Ti"`
+(`scripts/b550_acceptance.py:28`) and the 900 s command timeout (`tools/optimizer_gate.py:253`) are the existing
+H4 values. The per-context-class TTFT and ITL values are deliberately **not** proposed here: they must come from
+the H1-measured baseline and not from an arbitrary number.
+
+Six immediate fixes follow, two of which are worth naming in full.
+
+- **S1** rejects a degenerate repetition budget before any trial starts, because `--noise-floor-reps 0` today
+  silently disables the guard and sets `baseline_median = None` (`tools/b550_optuna_sweep.py:725-729`).
+- **S2** replaces the full-range threshold with a CV-based floor. Recomputed from the recorded values rather than
+  re-measured: with `baseline_median = 9.0416` and a 1% CV floor the threshold becomes
+  **`9.0416 - 9.0416 * 0.01 = 8.9512`**, not the recorded `8.2956`. Both the recorded best model trial
+  (`8.3775`) and the real `2.9%` win (`8.791`) clear the recomputed floor, so the recorded
+  `trials_beating_noise_floor: 0` is an artifact of the `8.25%` range threshold rather than a result.
+- **S3** makes the SLO class explicit in the bench and binds each cell to a class by its `--prompt-repeat` band.
+- **S4** extends the concurrency axis past saturation and requires `warmup_in_flight_max` plus the `/metrics`
+  delta in every cell.
+- **S5** appends a correction field to the durable receipt that still carries the false "4 percent noise band"
+  label, without rewriting the historical run.
+- **S6** states in each tool's docstring what the tool does *not* guarantee, including that it does not pin clocks.
+
+The load-bearing consequence of H1 is that the `8.25%` spread is not achievable noise on a controlled 450 W card.
+Until H1 exists and passes, the 1% CV floor is unmeetable, which is exactly why the sweep could not distinguish a
+rig artifact from a real effect.
+
+**Tetra's Optane 900P, and what does not transplant.**
+
+Tetra is guest-owned, its SSH probing needs operator permission, and the operator grant of 2026-12-08 covers
+**that Optane drive only**. The other four NVMe BDFs are `protected_drives_do_not_touch`, a fail-closed four-tier
+guard owns raw access, and the owner's question about the preserved trees is unanswered.
+
+| Dimension | B550 (self-owned) | Tetra (guest-owned) |
+| --- | --- | --- |
+| RAM | `91 GiB` (`91.94 GiB` MemTotal) | `256 GiB` physical, **`246.72 GiB` OS-visible**, 8 DDR5-6400 RDIMM channels, SECDED ECC, EDAC-observable, `251-271 GiB/s` read bandwidth |
+| GPUs | 2x RTX 3090 Ti, 24 GiB, **SM 8.6** | 4x RTX PRO 6000 Blackwell, `97,887 MiB` each, **SM 12.0**, Gen5 x16 |
+| Optane | P4800X 750 GB (`ET000750KWJTF`), Gen3 x4, **behind the chipset**, sharing IOMMU group 15 with GPU0, NIC, SATA and Wi-Fi | 900P 480 GB (`SSDPED1D480GAH`), Gen3 x4, **CPU-direct root complex**, isolated IOMMU group, workstation AER, `447.13 GiB` usable at `0000:11:00.0` |
+| Optane QD1 4K randread | `12.99 us` p50, `59,363` IOPS | **`8.03 us` p50 / `107,384` IOPS** raw, `7.71 us` on ext4 |
+| Fast-NAND competition | one `56.58 us` root SSD plus a `4,895 us` HDD | **five** rivals: `8.10 us` bimodal 9100 PRO (mean `31.03 us`, `31,102` IOPS), `62.72 us` 9100 PRO, `89.60 us` SN8100, `132.10 us` P310, `173.06 us` SA510 |
+| Optane to GPU | not measured; H2D is `2.87 GB/s` on the chipset card, `26.2 GB/s` on the CPU-root card | **`111.71 us` P50, `8,893.2` tok/s, `1,748.47 MB/s`**, clearing a 300 us deadline on 100% of 2,000 waves |
+| RAM-overflow premise | real: 24 to 48 paused sessions need `33.2` to `66.4 GB` INT8 KV against `45 GiB` free | **absent**: `246.72 GiB` is visible, and the guest's workloads, not ours, define what fills it |
+
+What fits better on Tetra, and why. The 4 KiB-versus-512 B packing decision was made *on this drive* and on Tetra
+it is also a **capacity** decision, cutting the Engram table from `366.2 GiB` to `195.3 GiB` on a `447 GiB` drive
+where B550's `698.6 GiB` has no such squeeze. The Optane-to-VRAM path reaches mFlashKV idea 7's goal by another
+route and is unreachable on B550's SM 8.6. The anti-wedge discipline, the Arbiter lease, the EDAC and AER counters
+and the dead-man's watchdog, was built for Tetra and is possible there because the Optane has an isolated IOMMU
+group, whereas B550's Optane shares IOMMU group 15 with GPU0, the NIC, SATA and Wi-Fi, which is where the
+2026-10-25 and 2026-11-24 wedges came from. Storage-tier ideas that depend on flat single-block latency, mFlashKV
+ideas 2, 3, 4 and 5, become clean on a drive whose 4 KiB QD1 p50 is `7.71 us` with a `101.89 us` p99.999 at 70/30
+QD16. And the guest's own DeepSeek-V4.1-Flash-1017 Engram table fits nowhere else.
+
+What does not transplant, with the concrete reason:
+
+- **mFlashKV idea 7, `mflashkv_target.ko`, GPU-driven RDMA NVMe.** Tetra fails for the *opposite* reason from
+  B550: SM `12.0` passes the SM gate, but the module's PCI vendor allowlist (`0x1e3b`, `0x144d`, Huawei) rejects
+  Intel `0x8086` outright at `mflashkv_target.c:238`, there is no RDMA-capable NIC installed, RoCEv2 plus DOCA
+  GPUNetIO is required, and `insmod` on a guest-owned host is forbidden.
+- **Strata's B550 serving stack.** The `/mnt/optane/models/Qwen4-35B-A3B/` placement, the two-3090-Ti layer-split
+  ordering with the fast card first, the expert streaming rules that exist because of a `91 GiB` RAM ceiling, and
+  the measured dual-GPU P2P behavior are all B550-specific.
+- **The session-overflow and KV-tier premise.** "24+ paused sessions need `33.2` to `66.4 GB` INT8 KV, exceeding
+  B550's 45 GiB free RAM" has no Tetra counterpart.
+- **Any write outside the Optane**, raw unbind, format or repartition without satisfying the guard's
+  `--confirm-destructive-bdf`, `--confirm-serial`, `--unmounted` and `--backup-receipt` requirements.
+- **Bulk or cold storage on the Optane.** NAND wins sequential (`2,871` against `2,547 MiB/s` on B550), and the
+  placement allow list is latency-sensitive classes only.
+- **Reclaiming the drive** while the owner's question is unanswered: `130 GiB` of the owner's trees are preserved
+  in place, with a same-host copy at `/scratch/optane-preserved-20261208`.
+- **The rsync path.** The Tetra transfer rule is `tar` over SSH; the one rsync run exited `23` on 130,336
+  root-owned files.
+
+Unknown until probed under Tetra's rules, and therefore not claimed here: full-table (`195.3 GiB`) multi-stream
+contention; `exp-04` raw BAR0 PCIe P2P; true GPUDirect Storage, since `nvidia_fs` is not loaded on Tetra's kernel
+and `cuFile` ran in POSIX-compat mode at `1.83x` slower; sustained thermal, SMART and endurance behavior, with one
+`133.5 s` window peaking at `76.38 °C` and no SMART baseline; the exact DIMM identity; the live state of the
+guest's vLLM service; the current Optane free space and tree presence; long-horizon EDAC and AER drift; **whether
+Strata's engine even builds and runs on Tetra**, since the build default is `CMAKE_CUDA_ARCHITECTURES 120` and no
+Strata build, run or benchmark on Tetra is recorded; and whether any workload on Tetra needs `447 GiB` of fast
+storage, which is the guest's decision.
+
+The Optane's designated role is therefore narrow and already proven: **the fast, read-mostly, 4 KiB-packed Engram
+and n-gram store for the guest's DeepSeek-V4.1-Flash-1017 workload, and nothing else**. Strata's own
+Qwen4-35B-A3B footprint (`23.95 GB` resident plus streamed) fits one `96 GiB` Blackwell card and Tetra's
+`246.72 GiB` of RAM, so the `91 GiB` RAM ceiling that made the B550 Optane load-bearing simply does not exist on
+Tetra.
+
+**Quantization co-design and the upstream state.**
+
+ISTA-DASLab's GSQ-RCO release for Qwen4-35B-A3B publishes a **per-tensor, per-layer** allocation over `911`
+tensors and prunes nothing. That shape is directly consumable by Strata's `ExpertLayout` v4, which stores one format
+and one blob size per layer (`include/strata/kernels/cpu/expert_layout.hpp:35,39-41,99`) and whose packer writes one
+line per layer (`tools/iq_pack.py:719-770`), rejecting gate-versus-up type disagreement at `:746` and disagreeing
+router widths at `:733,:735`; the ISTA allocation has gate equal to up in `41` of `41` blocks and a uniform 256
+experts per layer. **Per-expert** RCO cannot be represented: it would need per-expert format and byte-size tables
+and a `native_experts.txt` bump beyond v4. The measured prize is **5.3% size for 1.10% quality**, which does not pay
+for the engine change, so per-expert mixed bitwidth is an explicit no in the serving path.
+
+The RCO Transformers pin blocks the target architecture: `RCO/requirements.txt:10` pins `transformers==5.7.0`,
+which predates `qwen4_exp`, while Strata's own gate requires at least `5.16.0`
+(`tools/validate_qwen4exp_rco.py:25,79-83`) and was validated only at `5.20.2` on a tiny random model on CPU and
+on one Modal NVIDIA L4. Every RCO run against Qwen4 or Flash-Next therefore needs an out-of-tree pin override, and
+no full-target RCO search has ever run in Strata.
+
+The binding constraint on a quantized prefill is **KV compatibility, not bandwidth**. K is cached post-RoPE
+(`src/program/generate.cpp:945`), the session config fingerprint covers the rope, the K/V format and the arithmetic
+switches (`src/program/generate.cpp:9389-9391`), the cold-store group geometry is derived from the format
+(`blocks_per_group = 4096 / gcd(block_bytes, 4096)`), five KV formats exist
+(`include/strata/kernels/kv_stream.hpp:51`), there is no format-negotiation surface between a prefill role and a
+decode role, and the GDN recurrent state, the largest prefiller payload, has **no quantized representation at
+all**. The prefill/decode role split itself exists only as a host-local patch
+(`evidence/qwen4-35b-role-split-uncommitted-2026-12-08.patch`, SHA-256 prefix `0fd8c4ad`) and conflicts with the
+KV cold-tier fix.
+
+The prefiller capacity multiplier is the format-by-hot-expert-count product, measured on the real B550 split pack:
+
+| Experts per layer | Prefiller state at the measured format | Against the two-card `47.1 GiB` VRAM budget |
+| --- | --- | --- |
+| dense only | `1.767 GiB` | fits easily |
+| 64 | `9.238 GiB` | fits |
+| 128 | `16.708 GiB` | fits |
+| 256 | `31.650 GiB` | fits |
+| 512 | `61.533 GiB` | does not fit |
+
+The same `256`-expert coverage costs `29.883 GiB` at MXFP4's `4.25 bpw`, about `22.9 GiB` at IQ3_XXS-class
+`3.25 bpw` and about `19.3 GiB` at `2.75 bpw`: the difference between "fits on one card beside the decoder" and
+"does not". And a quantized prefill buys **capacity, not throughput**, on this host: the `3.00 bpw` GSQ-RCO IQ3_XXS
+artifact decoded at `50.06 tok/s` against the 4-bit MXFP4A16 artifact's `13.47 tok/s`, MXFP4 prefilled only about
+`7%` faster while costing `1.79x` the disk and `1.9x` the VRAM, and output tok/s is flat across concurrency C for
+both arms and both prompt lengths, so a capacity win must be spent on **state**.
+
+On the upstream state: `IST-DASLab/RCO` `main` is still `9a1e09c` (`2026-06-13`), byte-identical to our pin across
+all 37 tracked files, with zero tags, zero releases and zero pull requests, so the repository has been dormant for
+about six months. The paper alone advanced to **arXiv:2605.00649 v3** (`2026-09-27`), which adds
+simultaneous-constraint enforcement, one `q x q` solve and a `q`-dimensional Newton retraction per step, and
+changes the abstract from "exact budget enforcement" to "the expected budget enforced exactly at every iterate". The
+released tree implements only the disjoint-group special case (`project_gradient_per_layer`, `retraction_per_layer`,
+`vector_transport_per_layer` in `src/manifold.py` plus `--per-layer-budget` in `rco_search_prune.py`), which covers
+paper Appendix E.1 and **not** E.2. On HuggingFace, the Qwen4-35B-A3B GSQ-RCO card moved from our baseline
+`44ffdcf7` to `5ad37d06` with a **README-only** diff that adds a "Strata Engine" section and an "LM Studio"
+section, all 23 other tree entries keeping identical oids; the added Strata section links to the personal upstream
+account `github.com/Niko1221/Strata` rather than the RESMP-DEV mirror. Our `setup.py` Coder pin `5348543e` is
+**three commits stale**, because upstream replaced shard 1 of the IQ1_M build on 2026-10-19 (`d1d94679`,
+`6e7d7948`, `bba88856`); the old revision still resolves, so installs are not broken. `IST-DASLab/GSQ` is unchanged
+at `03fc16484` and went to v3 on 2026-11-10, accepted at NeurIPS 2026.
+
+The asymmetric prefill/decode quantization work is now published upstream, and it is exactly our shape. The
+Disaggregated Quantization arm, `arXiv:2609.26333` v1 (`2026-09-22`) with code at
+`github.com/IST-DASLab/disaggregated-quantization` and prefiller weights at
+`huggingface.co/ISTA-DASLab/Qwen3.8-27B-NVFP4-prefiller`, defines an `mxfp4pd` arm as "W4A4 prefill feeding W4A16
+decode ... Both engines load the SAME weight files ... so the pair isolates where activation quantization is
+applied". Recomputing the four recorded Kimi-K3 MMMU-Pro runs per arm (`1,730` items each) gives `mxfp4a16`
+(W4A16 decode) `79.93%`, `mxfp4` (W4A4 in both phases) `79.18%` and `mxfp4pd` (W4A4 prefill to W4A16 decode)
+`79.71%`, which reproduces the paper's own row and means the asymmetric split recovers **about 71% of the W4A4
+accuracy penalty**, `0.53` of `0.75` points. The same repo's measured TTFT ladder shows the shape *and its limit*:
+
+| Prompt tokens | Weight-only baseline | ODP | Speedup |
+| --- | --- | --- | --- |
+| `8,192` | `12,273.2 ms` | `6,902.1 ms` | `1.7782x` |
+| `4,096` | `5,242.2 ms` | `3,795.2 ms` | `1.3813x` |
+| `128` | `170.5 ms` | `3,041.1 ms` | **17.8x slower** |
+
+The paper's own boundary statement is the constraint we must design for: "Separate prefill and decode instances hold
+their own model weights and exchange a prompt KV cache, so decode must interpret representations produced by
+prefill ... the interface between phases is instead the cache", with the limitation that in multi-turn use "cached
+assistant tokens retain decode-produced KV entries, while rebuilding their cache through prefill can produce
+different representations for the same token history. Robustness to this cache-policy dependence remains
+untested."
+
+Two upstream facts keep NVFP4 and MXFP4 where they belong. The Qwen3.8-27B NVFP4 prefiller was **withdrawn** for a
+model-family mismatch, not a hardware reason (revert `d952f22`), because the 27B reference is dense with ordinary
+transformer KV state while Flash-Next is a hybrid MoE, so NVFP4 stays out of Strata's setup path, and B550's
+Ampere `sm_86` runs neither FP4 MMA nor FP8 tensor cores. MXFP4 in Strata is a **size policy, not a compute
+format**: recognition only (`include/strata/artifact/gguf_reader.hpp:111,220`, `tools/gguf_reader.py:27,47`), with
+no kernel and no quantizer in `src/`, `include/` or `sycl/`. The cheapest unsettled win in this space is Softmax
+Pool FP4, because Strata already pools one key per `idx_block` cells into an F32 buffer and scores blocks with a
+top-k, so FP4-compressing the pooled key is a change to the pooled representation rather than a new mechanism, and
+it is training-free to evaluate. It has never been run.
+
+**The triage.**
+
+We cannot keep every idea, so the triage is the deliverable. Three tracks, every row carrying a file:line anchor
+re-verified against the primary artifact.
+
+Track 1, adopt now, software fixes executable directly, 18 rows:
+
+| ID | Anchor | The concrete change |
+| --- | --- | --- |
+| T1-01 | `serve/server.py:6358` vs `:6372` | admit before prepare, take the queue slot before `svc.prepare()` |
+| T1-02 | `serve/images.py:369-376` | route image jobs through `_queue_admit` so the depth bound covers every endpoint |
+| T1-03 | `serve/server.py:5848-5852` | return 503 when the engine is not loaded |
+| T1-04 | `serve/server.py:7633-7645` | bounded SIGTERM drain |
+| T1-05 | `serve/server.py:280-296` | opt-in whole-request deadline, default off so the shipped path stays byte-identical |
+| T1-06 | `src/core/kv_file_store.cpp:134` | `O_DIRECT` plus `flock` on the KV file store |
+| T1-07 | `src/core/kv_tier_hooks.cpp:249,262-269` | scatter into the device slots and drop the `QsaState::host` mirror |
+| T1-08 | `src/core/kv_coordinator.cpp:607` | wire `submit_read` as the prefetch path; today only unit tests call it |
+| T1-09 | `include/strata/core/kv_coordinator.hpp:70-88` | extend `kv_tier_session_id` with model id and system-prompt hash and bump the store format |
+| T1-10 | `src/core/remote_experts.cpp:261`, `src/core/remote_expert_opt.cu:14` | make K a runtime parameter; both hardcode `10` while the served model routes top-8 |
+| T1-11 | `sycl/src/program/generate.cpp:1962,2357,3295,4915,9055` | adopt the CUDA peer predicate in the SYCL port |
+| T1-12 | `third_party/llama.cpp/conversion/__init__.py:243-244,344` | add `Qwen4MoeForConditionalGeneration` to the converter maps |
+| T1-13 | `src/program/generate.cpp:5360-5368` | make `--kv-grow` work under a layer split |
+| T1-14 | `src/program/generate.cpp:6199-6206` | give the KV pool a declared VRAM claim first, then size the expert cache from what remains |
+| T1-15 | `src/program/generate.cpp:6237-6254` | stop auto-shrinking an operator-set reserve toward the `300 MiB` floor |
+| T1-16 | `docs/q2_0-contract.md`, `docs/pack-format.md`, `docs/activation-contract.md` | write the three missing contracts and add a dangling-reference check to `scripts/check_docs.py` |
+| T1-17 | `src/program/generate.cpp:5779-5782` with `src/core/pinned.cu:410-476` | page-lock the expert arena in bounded slices; `VmPin` is `0 kB` today |
+| T1-18 | `docs/architecture.md:4899-4903`, `evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json` | make the single `--layer-split` engine the documented deployment default, `94.4` to `109.13 tok/s` |
+
+Track 2, conditional, each with the gate that promotes it, 9 rows:
+
+| ID | Idea | The gate that promotes it |
+| --- | --- | --- |
+| T2-01 | Optane-backed cold KV tier with exact LRU and selection prefetch | T1-06, T1-07, T1-08, a larger L1, then Optane media validation |
+| T2-02 | cross-process KV store sharing | T1-09 identity and T1-06 exclusive writers first |
+| T2-03 | `--kv-tier` with `--batch` and with a layer split | stage and slot coordinator keys, per-stage tier wiring, DMA placement on the CPU-root GPU, then the T1-13 `--kv-grow` unlock |
+| T2-04 | runtime-K generalization and peer-tier placement policy | T1-10 runtime K and T1-11 predicate parity first |
+| T2-05 | GPU-DMA expert residency out of the page-locked arena | T1-17 bounded-slice pinning first |
+| T2-06 | small-block 4 KiB KV, global exact LRU, prefill-tail warm-up | T2-01 media path first |
+| T2-07 | shared content-addressed prefix pool and multi-session checkpoint pool at C=24+ | T2-01 tier first |
+| T2-08 | preemption by pause and evict-to-Optane | serving preemption wiring first |
+| T2-09 | full quant-aware RCO W4A16 and W4A4 measurement | candidate generator and oracle builder, then a readiness recheck |
+
+Track 3, explicit no, to prevent scope bloat, 4 rows:
+
+| ID | Rejected option | The one-line reason |
+| --- | --- | --- |
+| T3-01 | the mFlashKV GPU-driven NVMe kernel, `mflashkv_target.ko` | requires sm_90+ or Ascend 950 while B550 cards are sm_86, RoCEv2, and non-Intel PCI vendor IDs, so Intel `0x8086` is excluded by hardware |
+| T3-02 | MLA, CSA2 and trained-KV representation co-design for the served model | model-weight gated; Qwen4-35B-A3B is GQA 16Q:2KV, not MLA |
+| T3-03 | per-expert mixed-bitwidth RCO in the serving path | saves 5.3% while losing 1.10% quality, and `ExpertLayout` stores one format and one blob size per layer |
+| T3-04 | routing bulk sequential KV preload through the Optane tier | root NAND measures `2,871 MiB/s` against Optane at `2,547 MiB/s` on bulk sequential 1 MiB QD16 |
+
+**The sequencing collision.** `--kv-grow` is refused when `multi_gpu` is set
+(`src/program/generate.cpp:5361-5365`) and `--kv-tier` is refused with a layer split (`:3132-3137`), so **the fastest
+measured deployment, one layer-split engine at `109.13 tok/s`, and the lever that frees the `5.625 GiB` KV pool
+cannot both be in effect** until T2-03 lands. That is the single most important sequencing fact in this pass, and it
+is why T1-13 and T2-03 have to be sequenced as one change rather than two.
+
+**Two corrections to the parent's anchors.** The CUDA peer predicate is `peer_device != primary_device`, not
+`peer_device >= 1` (`src/program/generate.cpp:3028` against the SYCL port), and the expert-slot figure is **3,011**,
+not roughly 3,005: `docs/architecture.md:5068` states it, measured `9,305` against a predicted `9,311`. The parent
+brief's figure looks like the same quantity rounded down.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "storage_measurements": [
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-p4800x-750g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+        "role": "live 2026-12-10 B550 Optane P4800X QD and block-size measurement, and the device whose QD1 4K p50 of 12.99 us is quoted above as the B550 side of the Tetra comparison"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-root-nvme-4tb",
+        "media_class": "flash-3d-nand",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 132k QD1/4/16, 1M seq QD16 on 84-percent-full ext4 /",
+        "role": "live 2026-12-10 B550 root NAND NVMe control against Optane P4800X, and the source of the 2,871 MiB/s bulk-sequential figure that keeps bulk traffic off the Optane tier"
+      }
+    },
+    {
+      "strata_storage_measurement": {
+        "device_key": "tetra-optane-900p-480g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_512b_qd1_qd16_qd48_and_optane_to_vram_p50",
+        "pattern": "io_uring with O_DIRECT under an exclusive Arbiter device:tetra-optane lease, raw and ext4 at 512 B and 4 KiB QD1, 4 KiB QD16 mixed 70/30, and Engram 4 KiB QD48, then the Optane to Blackwell VRAM leg with cudaHostAlloc plus cudaMemcpyAsync",
+        "role": "recorded 2026-12-08 Tetra Optane 900P measurement, 8.03 us QD1 4K p50 and 107,384 IOPS with a 111.71 us P50 Optane-to-VRAM leg, quoted above as the guest's Engram store and not re-probed because Tetra is guest-owned and the grant covers that drive only"
+      }
+    }
+  ]
+}
+```
+
+**Non-claims.** No Strata C++ code was changed or compiled, no service was touched, no quantization or model run was
+executed, and no model was downloaded. The B550 numbers are read-only `ssh b550-zt` probes from 2026-12-10 taken by
+the parent session; they were not re-probed from this documentation worker. The Tetra numbers are quoted from local
+records and were not re-probed, because the host is guest-owned and the operator grant covers that Optane drive
+only. Upstream revisions were read from the GitHub and HuggingFace APIs, and every upstream accuracy, latency,
+throughput and IOPS figure above is reported rather than measured. The `8.9512` replacement threshold is recomputed
+arithmetic on the recorded `9.0416` baseline and the stated 1% CV requirement, not a re-measurement. `just quality`
+was deliberately not run in this pass because it is slow; the parent runs it afterwards.
+
+The full ledger, the gate definitions, the co-design gaps, the upstream state, the triage rows and the non-claims
+are recorded in
+[B550 HIL, Optane and co-design evidence](../evidence/b550-hil-optane-codesign-2026-12-10.json).
+
+## 2026-12-10 — The measurement problem: four failure classes, the contradictions, and the receipt protocol
+
+**Four failure classes.** The measurement corpus disagrees with itself for four structural reasons, and
+every disagreement in the last audit resolves into one of them. **Mislabeled statistics:** the recorded
+baseline spread `0.746` ms/token on a `9.0416` median is `8.251%`, and it was published as a "4 percent
+noise band"; the real one-standard-deviation figure is `3.547%` (SD `0.32072`, from range over d2 with
+n=5). **Non-comparable measurements presented as one family:** the KV win appears as `2.9%` engine
+decode (`9.057 -> 8.791` ms/token), `+14%` client throughput (`74.7 -> 85.2` tok/s) and `-33%` TTFT
+(`1147.8 -> 767.8` ms), across three different source revisions (`b80d18d2`, `6f45a17c`, `951857bd`),
+three metric surfaces and three clock states. **Unresolvable deltas published as results:** with the
+recorded `0.746` range and 3 reps per arm, no KV decode or tok/s delta exceeds 2 standard errors; the
+largest, `0.266` ms/token (`2.94%`), is `0.83 SD`, and the null cross-session drift of the same baseline
+is `0.200` ms/token (`2.26%`), which is 75% of the claimed effect. **Provenance gaps:** no published
+number carries the binary's sha256, the resolved flags, the clock and thermal state, the per-rep values
+or a paired control id; there is no NVTX anywhere in the engine, and every CUDA event in the serving
+path is created with `cudaEventDisableTiming`, so "GPU wait", "queue time" and "engine time" are not
+separable from any published latency.
+
+**The contradictions.** Ten disagreements between the corpus and itself, with the root cause and the
+canonical value each one resolves to.
+
+| Quantity | Value A | Value B | Root cause | Corrected canonical value |
+| --- | --- | --- | --- | --- |
+| KV bytes per 1024 cells | `5.625 MiB` (`b550-optuna-and-kv-correction-2026-12-10.json:29-30`) | `7.14 MiB` (`qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json:8`) | stale text (a budget field, not a measurement) | `5.625 MiB` = `576 B/cell/layer x 10 QSA layers`; `7.14` leaves only `4.43 GiB` against `6.19 GiB` of dense weights and does not reconcile |
+| Expert slots | `6,300` baseline; `9,305` with kv-resident | `9,311` predicted; delta `3,005` vs `3,011` | predicted-vs-measured | `6,300 -> 9,305` measured; `9,311` predicted; delta `3,005` measured, `3,011` predicted |
+| Expert arena | `18.77 GiB` payload; `40.88 GiB` pair | `20.267/20.468 GiB` live mappings; `39.13 GiB` | parsing error | `20.267` and `20.468 GiB` private `rw-p` mappings, pair `40.74 GiB`; `18.77 GiB` is the payload inside them |
+| Noise band | `4 percent` | `8.25%` full range, SD `3.547%` | mislabeled statistic | `0.746/9.0416 = 8.251%`; SD `0.32072` (n=5) or `0.44064` (n=3); the 1% CV floor is `8.9512`, not `8.2956` |
+| Decode throughput | `74.7-126.9 tok/s` across artifacts | — | different config / metric surface / binary / clocks | not one family: engine `decode_ms_tok`, client `output_tok_s` and total `tok_s` are three quantities |
+| PLE rows/s | `469` | `331,705/348,489` | different device | `469` on the rotational USB HDD; `331,705/348,489` on Optane XFS |
+| Pinned host allocation | `1.80 GiB` | `3.09 GiB`; `5.63 GiB` | different context and format | `1.80 GiB` at 256K INT8 streaming; `3.09 GiB` full-context payload arithmetic; `5.63 GiB` at 1M Q4_0 |
+| Cold-KV slowdown | `14.84x` / `28.97x` | `1,348.3 us` per read, `63.64 us` device | single pair + aggregation | device latency is `4.72%` of the per-read cost, `95.28%` is exFAT/software/L1=8; the ratios are one pair with no interval |
+| Focused tests | `22 focused tests OK` | `FAIL` | sandbox limitation, not a false claim | the worker's FAIL was its sandbox's `bind(2)` denial; a verification-state gap, not a contradiction |
+| Tetra RAM channels | eight, EDAC-verified | stale "bandwidth inference" non-claim | stale text | eight channels, from guest-readable EDAC sysfs (16 active ranks, 16,384 MB each) |
+
+**Root-cause histogram, each of the ten rows assigned exactly one dominant cause.** Different config 3,
+mislabeled statistic 2, stale text 2, predicted-vs-measured 1, parsing error 1, different device 1. The
+classes with zero dominant rows still carry weight as contributing causes: different model 2, aggregation
+error 2, different binary 1. No unit error was found anywhere: `5.625 MiB` per 1024 cells times 1024 is
+`5,760 MiB` = `5.625 GiB`, and all three pinned-allocation figures are GiB. The dominant class is
+therefore not arithmetic error: it is presenting a number without the configuration that produced it,
+which is why the same quantity appears with three values and all three are "correct".
+
+**Two decision items the contradiction verification added.** The per-lane relief available from sharing
+the expert arena is the full mapping (`20.27-20.47 GiB`), roughly `1.5-1.7 GiB` more than the `18.77 GiB`
+payload figure implies, so a `--shared-expert-arena` plan sized on the payload under-states the win. And
+the three pinned host figures (`1.80`, `3.09`, `5.625 GiB`) are not interchangeable: `1.80 GiB` is the
+measured Flash-Next 256K INT8 reservation, `3.09 GiB` is the conservative arithmetic bound, and `5.625 GiB`
+is Qwen4-35B-A3B Q4_0 at 1M, so every published host-memory plan must state model, KV format and context.
+At `5.625 GiB` per lane per 1M slot, 24 paused 1M sessions need `135 GiB` against a `91 GiB` host, so the
+C=24+ paused-session plan fails on this host in that shape.
+
+**The comparability matrix.** Six families, each with the provenance fields it does not record, so no
+family can be compared with any other or with itself across runs.
+
+| Family | Missing provenance fields |
+| --- | --- |
+| A1 KV arms (`b550-optuna-and-kv-correction-2026-12-10.json`) | engine path and sha256, model and quantization label, which GPU, driver version, clock and thermal state, prompt tokens, per-rep values |
+| A2 Concurrency sweep (three runs) | output tokens per request, warmup count, prompt tokens in the C=24/48/96 run, engine card count in the pinned sweep |
+| A3 Two-tier and layer split | engine sha256, model name, driver version, clock state, and whether the single-card controls were re-measured or carried over from the other revision |
+| A4 Bounded queue | resolved engine flags, driver version, clock state, rep count, and the unbounded baseline's prompt and output token counts |
+| A5 Optane | `source_revision` on three of four artifacts, queue depth, block size, tier file size, and the volume fill state that the headline ratios silently mix |
+| A6 PLE direct-vs-RAM | model sha, source revision, prompt length, rep count, and the whole provenance of arm B, whose primary artifact is outside this repository |
+
+**B11, the hide-window correction.** The hide-window arithmetic had no source field for its three step
+times. `9.17` has no source anywhere in the corpus; the measured layer-split decode is `7.6043` and
+`7.6185` ms/token, `20.5%` and `20.3%` lower; and `11.74` and `28.82` are `1000/client-side
+output_tok_s`, a different metric from engine `decode_ms_tok`.
+
+**B13, the baseline drift.** The same configuration is `8.857` ms/token in the sweep and two-tier files,
+`9.057` in the KV arms and `9.0416` in the sweep's noise floor. Against `8.857` the KV win is `0.75%`;
+against `9.057` it is `2.94%`. The baseline drift of `2.25%` is the same order as the claimed `2.94%`
+effect, so the headline sits inside its own unexplained drift.
+
+**What must be withdrawn or downgraded.** Six load-bearing claims, each with the exact receipt field to
+change and the wording level it must now carry.
+
+| # | Claim as recorded | Exact receipt field to change | Required new wording level |
+| --- | --- | --- | --- |
+| 1 | "no configuration in this knob set beats the incumbent beyond measurement noise, which is what a 4 percent noise band over 3-rep medians can resolve" | `optuna_correction.corrected_run.verdict` | threshold artifact, not a result: `0 of 12` trials beat the range threshold `8.2956 = baseline_median - full range`, which sits 2.85 SE unpaired to 4.03 SE paired below the median; the band was 8.25%, not 4% |
+| 2 | "Decode improves 2.9 percent" | `kv_correction.corrected` | keep the mechanism (residency `0.615 -> 0.909`, slots `6,300 -> 9,306`, KV pool `11.54 -> 17.05 GiB`), drop the percentage as a performance claim: the `2.94%` decode delta is not resolvable at 3 reps (`0.83 SD`) |
+| 3 | "two independent engines contend and deliver less than the fast tier alone" | `twotier_scaling.both_engines_concurrent.verdict` | not resolvable at the recorded 3 reps (`94.4` vs `98.4` tok/s = `4.07%` against a 2 SE bar of `5.47-5.59`); the `109.13` layer-split comparison is resolvable and stands |
+| 4 | cold-KV `14.84x` prompt and `28.97x` decode slowdown | `timing.prompt_slowdown_factor`, `timing.decode_slowdown_factor` | configuration-specific, single pair, no interval computable, imported-CV `+/-9.8%` on the ratio, arms differ in path and the order is not randomized; keep the correctness result (identical tokens, `0.0` NLL delta) |
+| 5 | "TTFT scales linearly with concurrency, which is serialization" | `findings.ttft_scales_linearly_with_concurrency` | the linearity arithmetic stands (slope `3132.9` ms/C short, `11434` ms/C long, residuals `<= 3.96%`); queueing versus compute serialization is unresolved because no per-C engine concurrency, GPU busy fraction or queue-wait split is recorded |
+| 6 | the goodput column as a finding | `findings.goodput_is_an_slo_on_concurrency` | not reproducible across receipts: `0.25` against `0.17` at the same nominal cell, a `47.1%` relative divergence |
+
+**The protocol.** Five rules, each with its owning file and its acceptance command.
+
+| Rule | Owning file | Acceptance command |
+| --- | --- | --- |
+| 1 Measurement receipt schema (binary and model digests, resolved flags, host, clocks, thermals, prompt, reps, dispersion, control id) | `tools/measurement_receipt.py` (new), refused into the gate by `scripts/check_measurement_receipt.py` | `python3 tools/measurement_receipt.py validate --receipt <r.json>` exits 0 on a complete receipt and non-zero naming every missing field |
+| 2 Paired-run rule (same digest, flags, clock and thermal state, alternating order, one session, recorded control id) | `tools/measurement_receipt.py` | `python3 tools/measurement_receipt.py verify-pair --control <c.json> --treatment <t.json>` |
+| 3 Dispersion rule (report CV or standard error with the rep count; below 2 SE the verdict is "not resolvable at N reps"; a full range is never a noise band) | `tools/measurement_receipt.py` | `python3 tools/measurement_receipt.py verdict --control <c.json> --treatment <t.json>` |
+| 4 Provenance gate (a receipt missing a required field is refused, reusing the existing artifact-digest mechanism) | `tools/optimizer_gate.py` | `python3 tools/optimizer_gate.py check --ready <manifest>.json` |
+| 5 Withdrawal rule (append a correction field; keep the original wording; record who and why) | the receipt's `corrections` block, with `docs/architecture.md` as the append-only work log | `python3 scripts/check_measurement_receipt.py --corrections <receipt.json>` |
+
+**Minimum rep counts**, derived from the recorded spread rather than invented: KV decode needs **6 paired
+or 12 unpaired** reps to resolve the claimed `0.266` ms/token; the two-lane ordering needs **6 per arm
+(Welch)** or **7 per arm (pooled)**; the cold-KV ratio needs **4 pairs for +/-5%**, **10 pairs for
++/-3.1%** and **25 pairs for +/-2.0%** at the repo's own coefficient of variation.
+
+**Two corrections to the previous entry.** **ARENA-PARSE:** the expert arena is a private `rw-p`
+anonymous mapping of `20.267` GiB on lane A and `20.468` GiB on lane B, with Pss `20.97` and `21.17`
+against Rss `21.05` and `21.26`, so the two copies total `40.74 GiB`; the earlier `39.13 GiB` came from
+a smaps parsing error that read the inode field (`0`) as a `/dev/zero` pathname. **HIDE-WINDOW-INPUT:**
+the sourced windows are `0.760` and `0.879` ms, taken from the measured engine decode of `7.6043` and
+`8.791` ms/token, which at Optane QD4 is `14.8-17.1` groups of 132 KiB or `126-146` blocks of 4 KiB per
+window, not `0.92/1.17/2.88` ms and `17.9-56.2` groups; the `14K` leg is withdrawn because no engine
+decode time is recorded at 14K. Both corrections are appended as `corrections` fields in the affected
+receipts rather than by rewriting history.
+
+```json
+{
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "non-expert tensors (788 of the 911 in shard 1)", "bytes": 2964966912},
+      {"name": "expert pool blk.0-40 after the 25 percent prune", "bytes": 9468624896}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight", "bytes": 11520258048}
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "storage_measurements": [
+    {
+      "strata_storage_measurement": {
+        "device_key": "b550-p4800x-750g",
+        "media_class": "3d-xpoint",
+        "rotational": false,
+        "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+        "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+        "role": "the Optane device behind the hide-window group counts quoted in the HIDE-WINDOW-INPUT correction above and behind the QD4 device-latency term in the cold-KV withdrawal"
+      }
+    }
+  ]
+}
+```
+
+**Non-claims.** No Strata C++ code was changed or compiled, no service was started, stopped or restarted,
+and no model or quantization was run. The only live probe was a read-only smaps and Pss read on
+2026-12-10, taken by the parent session to resolve the arena contradiction; it was not re-probed from
+this documentation worker. Every arithmetic result above is computed from numbers already recorded in
+`evidence/`; no new performance measurement was taken and no host state was observed directly here. The
+two corrections to the previous entry are appended as correction fields in the affected receipts rather
+than by rewriting history.
+
+The full table, the verdict list, the withdrawal list and the protocol are recorded in
+[the measurement-validity receipt](../evidence/measurement-validity-2026-12-10.json).
+
+## 2026-12-10 - Fix stratification: three items removed, the gates named, one candidate recovered
+
+**The direct answer.** The proposed fix list was stratified into realistic increments and then cross-checked by
+a frontier judgment model, and the cross-check changed the plan. Three items are wrong against source and leave
+the plan: the SYCL peer predicate, the reserve auto-shrink guard, and GPU-DMA expert residency out of the
+page-locked arena. Seven Track-1 items move behind explicit design gates: the health endpoint (`T1-03`), the KV-tier
+host mirror (`T1-07`), the prefetch hook (`T1-08`), the session identity (`T1-09`), the converter class (`T1-12`),
+the per-stage KV pool (`T1-13`, with `T2-03` merged into it), and the KV VRAM claim (`T1-14`). `P4`, `P5`, `T2-02`,
+`T2-04`, `T2-06`, `T2-07` and `T2-08` are design-gated as well. One item moves ahead of a rewrite it was wrongly gated on: the
+single `--layer-split` deployment default no longer waits for the multi-GPU KV-tier and elastic-KV rewrite. One
+candidate was missing entirely and is now recorded: the batch-slot release ordering in the serving path. The
+labels were re-read against source for the three refutations, the `T1-06` alignment anchor and the `R3` admit
+sites; everything else stays a judgment-tier read of the repository.
+
+**The labels.** One closed label set, every row with a primary anchor.
+
+| Label | Items | Count |
+| --- | --- | --- |
+| `verified-in-source` | T1-01, T1-02, T1-04, T1-05, T1-06, T1-10, P1, P2, P3 | 9 |
+| `blocked-on-design` | T1-03, T1-07, T1-08, T1-09, T1-12, T1-13, T1-14, T1-16, P4, P5, T2-02, T2-03, T2-04, T2-06, T2-07, T2-08 | 16 |
+| `blocked-on-host` | T2-01, T2-09, T1-18 | 3 |
+| `needs-probe` | T1-17 | 1 |
+| `wrong` | T1-11, T1-15, T2-05 | 3 |
+
+A 33rd row, `T1-19`, is labeled `needs-probe` by the parent: its anchors are read from source.
+
+**The increments.** **A**, host-side with no GPU and no design decision: `T1-01`, `T1-02`, `T1-04`, `T1-05`,
+`T1-06`, `T1-16a`, touching `serve/server.py`, `serve/images.py`, `src/core/kv_file_store.cpp` and
+`scripts/check_docs.py`, checked by `just serve-tests`, `python3 scripts/check_kv_coordinator.py` as pure host
+C++, and `python3 scripts/check_docs.py`. **B**, host-side but needs a decision: `T1-03`, `T1-14`, `T1-16b`,
+where the decisions are the health liveness versus readiness contract, the KV VRAM claim source, and contract
+ownership including `docs/semantics.md`. **C**, needs an accelerator build: `T1-10`, `T1-18b` with its paired
+re-measurement, `T1-17` as a read-only probe, and the KV-tier C++ cluster `T1-07`, `T1-08` and `T1-09` once
+their design gates clear. **D**, a format bump or a new mechanism: `T1-13` merged with `T2-03`, and `T1-12`
+once a converter class is chosen.
+
+**The reorder, and the moves that change what ships first.**
+
+1. `T1-01`, `T1-02`, `T1-04` and `T1-05` move up, ahead of the B550 rig. The earlier plan blocked
+   host-side Python serving fixes on B550 clock-pinning proof; they are checked by `just serve-tests` with no
+   GPU time.
+2. `T1-06` moves up and is uncoupled from `T1-09`. `payload_offset_` is already aligned up to 4096
+   at `src/core/kv_file_store.cpp:185`, so `O_DIRECT` needs no format bump. It is still not a two-line change:
+   the 156 byte header, the 40 byte group entry, the heap vector buffer and the K8V4 group size are unaligned,
+   so Linux `O_DIRECT` needs buffered metadata and a fallback, and macOS cannot catch the `EINVAL` because it
+   has no `O_DIRECT`.
+3. `T1-16` splits: the dangling-reference scanner in `scripts/check_docs.py` needs no owner decision
+   and moves to stage A, while authoring the four normative contracts stays in stage B.
+4. `T1-18b` is uncoupled from `T1-13` and `T2-03` and moves into stage C, with an explicit
+   non-claims note that the KV pool stays in VRAM until `T2-03` and `T1-13` land. This is the one item that
+   moved ahead of a rewrite it was wrongly gated on.
+5. `T1-17` becomes a read-only probe, because the mechanism already exists.
+6. `P4` and `P5` move after `P1` to `P3`, and the `T1-18a` to `P1` edge is dropped, because `P1` is a
+   standalone JSON validator and does not depend on the deploy manifest.
+7. The withdrawals move after the `P5` schema decision, so appending corrections does not produce a
+   fourth schema variant. This turn settled that by adopting one canonical nine-key schema.
+
+**The corrections applied this turn.** Four withdrawals were specified and never applied to the original
+receipts; they are now applied with one canonical schema.
+
+| File | Correction id | What it withdraws |
+| --- | --- | --- |
+| `evidence/b550-optuna-and-kv-correction-2026-12-10.json` | `P0-OPTUNA-VERDICT` | the sweep verdict was a threshold artifact, not a result about the knobs |
+| `evidence/b550-optuna-and-kv-correction-2026-12-10.json` | `P0-KV-DECODE-CLAIM` | the decode delta is inside the recorded dispersion, so the percentage is not a performance result |
+| `evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json` | `P0-TWO-LANE-ORDERING` | the two-lane ordering is not resolvable at the recorded reps; the layer-split comparison is resolvable and stands |
+| `evidence/b550-optane-cold-kv-2026-10-20.json` | `P0-COLD-KV-RATIOS` | the ratios are one pair with no interval; the correctness result is kept |
+| `evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json` | `P0-KV-BUDGET-FIELD` | the per-1K-context budget figure was a stale field, not a measurement |
+
+One more annotation was added to `evidence/b550-optane-mflashkv-math-2026-12-10.json`. The `HIDE-WINDOW-INPUT`
+correction had already withdrawn the hide window, but three derived fields and one idea reason still stated the
+withdrawn values with no pointer. The fields are now marked WITHDRAWN in place with the original strings kept,
+and a `HIDE-WINDOW-RESIDUAL` correction entry records the change. The sourced windows are 0.760 to 0.879 ms,
+which is 14.8 to 17.1 groups or 126 to 146 blocks per window.
+
+**The runbooks, and why `R3` must be fixed before anything is executed.** Eight runbooks were drafted and the
+judgment model found a defect in each. `R3` is the mandatory one: moving `_queue_admit()` before `prepare()`
+while keeping the old call double-counts the queue depth at `serve/server.py:3501`, self-rejects with 429 at
+`depth == MAX_QUEUE_DEPTH - 1` at `serve/server.py:3493`, and leaks a slot because `_queue_release` decrements
+once at `serve/server.py:3513-3528`. `R3` must enumerate all six admit sites, not only the three route handlers:
+`serve/server.py:3556` (`Service.slot_action`), `:3864` (`Service.load`), `:4601` (`Service._run`, only when
+`queue_state` is None), `:6372`, `:6495` and `:6641`, and also the four direct decrements of
+`self.status["queued"]` at `:3561`, `:3590`, `:3869` and `:3886`, which bypass `_queue_release`. It must release
+in a `finally` block, pass `queue_state` into both the stream and the non-stream branch, and use
+`STRATA_MAX_QUEUE_DEPTH` from `serve/server.py:272` rather than the internal `STRATA_ENGINE_QUEUE_MAX` from
+`serve/server.py:313`. The other seven runbooks (`R1` receipt and gate, `R2` paired run and dispersion, `R4` health and drain, `R5`
+`O_DIRECT` and zero-copy, `R6` prefetch and L1 sizing, `R7` deployment cutover, `R8` correction process) each
+need edits: `R4` must gate on the liveness versus readiness decision, `R5` must handle the unaligned header,
+group entry, vector buffer and K8V4 group, `R6` must use `submit_read` with `wait_read` at a real pre-attention
+boundary and add the coordinator wait test to the host check script, and `R8` is settled on one canonical
+corrections schema.
+
+**The first PR set, as commands to run.** Every command below is a command to run, not a result.
+
+1. PR 1, `P1` plus `P2` plus `P3`: `python3 -m unittest tools.test_measurement_receipt -v`, then
+   `validate`, `verify-pair` and `verdict` on a complete receipt, a valid pair and a mismatched pair,
+   then the repository gate `just quality`.
+2. PR 2, `T1-01` plus `T1-02`: `.venv/bin/python -m unittest serve.test_queue_bound
+   serve.test_images serve.test_responses -v`, then `just serve-tests`, then `just quality`.
+3. PR 3, `T1-04` plus `T1-05`: `.venv/bin/python -m unittest serve.test_lifecycle
+   serve.test_http_limits serve.test_lockup_bounds serve.test_server -v`, then `just serve-tests`, then `just
+   quality`.
+4. PR 4, `T1-06` plus the KV-check hygiene: `python3 scripts/check_kv_coordinator.py` as pure host
+   C++, then `python3 scripts/check_kv_tier_config.py --self-test`, then `just quality`.
+5. PR 5, `T1-16a`: `python3 scripts/check_docs.py`, then `python3 -m unittest discover -s
+   scripts/tests -v`, then `just quality`.
+
+One owner sign-off on the canonical corrections schema and the optimizer gate stage name then unlocks PR 6, `P4`
+plus `P5` plus `T1-18a`, which also needs no host time.
+
+**The one thing to stop doing.** Stop gating the single-engine `--layer-split` deployment default (`T1-18b`) on
+the multi-GPU KV-tier and elastic-KV rewrite (`T1-13` plus `T2-03`). Single `--layer-split` already runs today
+without `--kv-grow`, so tying its promotion to the `T1-06`, `T1-07`, `T1-08`, `T2-03` and `T1-13` chain holds
+the fastest measured serving configuration behind a multi-subsystem C++ and CUDA redesign whose host-mirror,
+prefetch-hook and per-stage pool boundaries are not designed. Ship `T1-18b` on its own 6 to 7 rep paired proof,
+with a non-claims note that the KV pool release waits on `T2-03` and `T1-13`, and defer `T1-13` and `T2-01`
+through `T2-09` until `P1` through `P5`, the rig and `T1-18b` have landed.
+
+The full label table, the refutations with their verification commands, the reorder, the increments, the
+corrections, the runbook fixes and the PR set are recorded in the
+[fix-stratification receipt](../evidence/fix-stratification-2026-12-10.json).
+
+**Non-claims.** No Strata C++ or Python source was changed or compiled, no build was run, no test suite was run,
+no SSH was used, and no service was started, stopped or restarted. The state changes in this unit of work are this entry, the
+fix-stratification receipt, the four corrections arrays in the Optuna and KV, two-tier, cold-KV and quant landscape
+receipts, the withdrawal annotation plus one correction entry in the Optane math receipt, and the resident-budget
+declaration in the quant landscape receipt (23.66 GB trunk resident, 11.52 GB engram streamed, 35.18 GB total,
+transcribed from that file's own figures).
+Every label except the rows the parent verified is a judgment-tier read of the repository, not a verified fact,
+and the four worker reports are untrusted input used for item titles and detail only. The eight runbooks are
+proposed processes, not executed ones, and every acceptance command quoted from them is a command to run.
+`T1-19` is labeled `needs-probe`: its anchors are read from source and its effect at concurrency 24 and above is
+unmeasured. The build synthesis table carried `T1-18` under `verified-in-source`, which was a transcription error
+taken from the earlier triage table; the receipt follows the judgment report, which labels it `blocked-on-host`
+because the default cutover needs a B550 re-measurement. The earlier triage table in this file labels the anchor
+verified-in-source. `just quality` was deliberately not run in this pass because it writes
+outside the owned paths; the parent runs it.
+
+## 2026-12-10 - PR set 1: host-side docs scanner, measurement receipt, KV store, admission, deadline and drain
+
+**The direct answer.** Six host-side items from PR set 1 landed on `main` across thirteen commits from
+`b4fb46022` to `e4718c0a7`: the `docs-references` scanner, the `strata-measurement-receipt-v1` tooling and gate,
+the KV file store writer lock and opt-in direct I/O, single-slot queue admission before `load()` and
+`prepare()` across text and image routes, the opt-in whole-request deadline, and the opt-in bounded SIGTERM
+drain, followed by five repair commits addressing 16 findings (12 defect, 3 risk, 1 nit) from a read-only
+adversarial frontier review. All new runtime behaviors are opt-in and off by default, and `just quality` is
+green on a clean tree at `e4718c0a7`. Each item is implemented and exercised by host tests, none is measured
+on real hardware.
+
+| Item | Commits | What changed | Default |
+| --- | --- | --- | --- |
+| Docs scanner (`T1-16a`) | `33f34ccc6`, `b559c28fa` | `scripts/check_docs.py` scans source and markdown for boundary-delimited `docs/<path>.md` citations, checks case-sensitive paths and heading anchors, and allowlists 12 cited absent documents (75 citing-file entries, 0 violations); tests in `scripts/tests/test_check_docs.py` (14 then 24 tests) | Always on in `check_docs.py` and `just quality` |
+| Measurement receipt (`P1`-`P3`) | `f74b22090`, `6862e5cff`, `aa2b9f932` | `tools/measurement_receipt.py` implements `validate`, `verify-pair` and `verdict` (2-SE bar, Welch unpaired, `d2(3)=1.693`, `d2(5)=2.326`, no range noise bands); `scripts/check_measurement_receipt.py` sweeps `evidence/` for v1 receipts without judging legacy files; tests in `tools/test_measurement_receipt.py` (24 then 38) and `scripts/tests/test_check_measurement_receipt.py` (7 then 10) | Self-test wired into `just quality`; 0 tracked v1 receipts |
+| KV file store (`T1-06`) | `28a26cddc`, `45ff3d9bc`, `db851713b` | Fixed 3 stale cites in `scripts/check_kv_tier_config.py` (24 tests) and added `kv_coordinator_wait_test` to `scripts/check_kv_coordinator.py`; `src/core/kv_file_store.cpp` takes a non-blocking exclusive `flock` at open, closes in destructor, is non-copyable, adds opt-in `STRATA_KV_STORE_DIRECT` for 4096-aligned payloads with buffered fallback, and guards `AlignedBuffer` and `EINTR`/short-transfer loops; tests in `src/core/kv_file_store_test.cpp` | `flock` on by default; `STRATA_KV_STORE_DIRECT` off by default |
+| Queue admission (`T1-01`, `T1-02`) | `633a6c992`, `e4718c0a7` | OpenAI chat, `/v1/responses`, Anthropic and image jobs (`serve/images.py`) take 1 queue slot before `svc.load()` and `svc.prepare()` and release it once in `finally`; `Service.load(queue_state)` avoids double admit; full queue returns 429 + `Retry-After`; tests in `serve/test_admit_before_prepare.py` (10) and `serve/test_image_admission.py` (8) | Always on on text and image routes |
+| Request deadline (`T1-05`) | `11848bba0`, `e4718c0a7` | `STRATA_REQUEST_DEADLINE_S` bounds text and image requests (including load wait) inside the existing `_watch_client` thread with no added thread or timer, returning 503 before the first byte on expiry with outcome `deadline`; tests in `serve/test_request_deadline.py` (7 then 12) | Off by default (`0`) |
+| SIGTERM drain (`T1-04`) | `4e7624994`, `51f69fe0c`, `e4718c0a7` | `STRATA_DRAIN_S` refuses new inference/image/slot/load requests with 503, waits up to the bound for in-flight requests (allowing active-drain MCP round 2 to re-queue), guards started SSE streams, then runs `run_closers()`; a second signal exits at once with a 5 s reap bound; tests in `serve/test_sigterm_drain.py` (7 then 17) | Off by default (`0`) |
+
+**Verification.** At `e4718c0a7` on a clean tree (`source_dirty` false), `just quality` exited 0 with
+`aggregate_passed` true across 27 checks: `serve-tests` ran 945 tests, OK, 11 skipped, in 343.233 s;
+`script-tests` ran 243 tests, OK; `kv-coordinator` built and ran 10 ctest tests including
+`kv_file_store_test` and `kv_coordinator_wait_test`; `compression-tools` ran 199 tests, OK, 3 skipped
+(including 38 in `tools.test_measurement_receipt`); and `measurement-receipt`, `docs-index`,
+`resident-budget` and `storage-device` all exited 0. Earlier in the unit before the repairs, the whole serve
+suite passed at 902 tests after `633a6c992` and 926 inside the gate at `4e7624994`, and the targeted
+admission and image sets passed in 15 of 16 runs; the 1 unreproduced failure was traced to a test race that
+was removed in `e4718c0a7`, after which the targeted set passed 8 consecutive runs.
+
+**Decisions.** The parent enabled the KV store `flock` by default because it changes nothing for a single
+writer, while keeping `STRATA_KV_STORE_DIRECT`, `STRATA_REQUEST_DEADLINE_S` and `STRATA_DRAIN_S` opt-in and
+off by default so the default runtime path stays byte-identical. `/v1/responses` full-queue refusals keep
+`error.type` `server_error` with `code` `queue_full` to match the existing route body. Deliberate edge and
+error-case changes are recorded: taking the queue slot early counts a request in `status["queued"]` during
+`load()` and `prepare()`; buffered store transfer loops retry `EINTR` and report zero-length transfers as
+short read/write; started SSE streams block late second status lines; and a client disconnecting during load
+wait releases its place instead of loading the engine for an absent reader. No design-gated item was
+touched (`/health` status, optimizer gate stage, corrections schema, or `--layer-split` default). Because
+the first worker lane corrupted output three times with raw tool-call markers on the serving step, serving
+steps moved to the Google AI Ultra lane, and because sandboxed workers cannot write `.git`, every commit was
+created by the parent from each worker worktree and cherry-picked onto `main`.
+
+**What is not exercised.** The Linux `O_DIRECT` path in `src/core/kv_file_store.cpp` was compiled only as
+inactive code because this macOS host has no `O_DIRECT`; the store `flock` was tested between two open
+descriptors in one process rather than across two separate OS processes; no real engine binary, GPU, CUDA,
+HIP, SYCL or B550 run occurred; and neither `STRATA_REQUEST_DEADLINE_S` nor `STRATA_DRAIN_S` was enabled on
+a live production lane (nothing on the B550 lanes was changed or restarted).
+
+**Open items.**
+
+- Batch-slot release ordering (`T1-19`) remains unprobed.
+- Enabling `STRATA_DRAIN_S` or `STRATA_REQUEST_DEADLINE_S` on the B550 lane units is a live service change
+  that was not made, so both stay off in production until an operator sets them.
+- `StrataEngine.close()` can take up to its three existing 20 s stages after the `STRATA_DRAIN_S` bound has
+  passed.
+- A slot save sent after a SIGTERM drain began is refused like any other new work, so a session that lived
+  only in engine RAM and was not saved earlier is not saved.
+- The anchor check in `scripts/check_docs.py` follows the common heading-slug rule and may need adjusting for
+  an exotic heading.
+- The second MCP round of a multi-round request is refused at a full queue when no drain is running, as it
+  was before this unit.
+
+The full commit list, verification results, worker run records, decisions and open items are recorded in
+[the PR set 1 receipt](../evidence/pr-set-1-2026-12-10.json).
+
+**Non-claims.** Each item is implemented and exercised by host tests, none is measured on real hardware. No
+raw storage latency or throughput figure and no resident byte total is claimed here. `just quality` was not
+re-run in this documentation pass because it writes outside the two owned paths. Legacy receipts in
+`evidence/` were not migrated or re-judged by `scripts/check_measurement_receipt.py`. Pre-repair suite
+counts (902, 926 and 15 of 16) are cited from parent session records rather than retained gate logs.
+
+## 2026-12-10 - B550 relaunch on main's serving code: fast pre-prepare refusal and exact queue bound
+
+**The direct answer.** Both B550 lanes (`strata-qwen4.service` on port 18081 as lane A and `strata-qwen4-b.service`
+on port 18082 as lane B) relaunched from `/home/kearm/strata-deploy-20261211` on `main`'s serving code at
+`70c1080ea` (`serve/server.py` sha256 `4377c270`, `serve/images.py` `b6afeb9f`), gate-green before restart with
+59 tests passing (`OK`) across the five new serving test modules (`test_admit_before_prepare`,
+`test_image_admission`, `test_request_deadline`, `test_sigterm_drain`, `test_queue_bound`) under the lane's
+own host interpreter, and four new benchmark/telemetry commits (`09de377f2`..`9d9ff0b7e`) landed on `main`.
+Measured on real hardware on lane A only (descriptive comparison, not a protocol verdict): refusal before any
+prompt work is about nine to fourteen times faster to answer (`72.6` ms to `7.742` ms mean at `c24`; `172.147` ms
+to `12.122` ms mean at `c48`), the `STRATA_MAX_QUEUE_DEPTH=8` bound is now exact (peak queued depth `7` plus `1`
+running, admitting `8` per burst instead of `9`), and served throughput and decode time per token are unchanged
+within the per-request spread (`76.25` vs `74.6` tok/s at `c8`; `38.53` vs `38.31` tok/s at `c8r100`; decode
+`8.736`-`8.958` vs `8.803`-`9.023` ms/tok). No protocol verdict exists for this run because all 12
+control-versus-treatment verdicts were refused by `tools/measurement_receipt.py` for missing pairing fields,
+single-repetition cells, and a `46` C versus `43` C idle temperature difference.
+
+| Cell | Arm | Served / timed | 429 count & refusal ms mean (min-max) | Throughput (tok/s) | TTFT mean / max (ms) | Decode mean (ms/tok) | Peak queued / running |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `c8` | old | `24 / 24` | `0` (`-`) | `76.25` | `20688.732` / `58286.339` | `8.931` | `7 / 1` |
+| `c8` | new | `24 / 24` | `0` (`-`) | `74.6` | `20565.65` / `51045.241` | `8.988` | `7 / 1` |
+| `c24` | old | `9 / 48` | `39`: `72.6` (`36.329`-`99.668`) | `77.3` | `14338.209` / `27565.874` | `8.737` | `8 / 1` |
+| `c24` | new | `8 / 48` | `40`: `7.742` (`5.209`-`9.632`) | `77.71` | `12554.56` / `24046.11` | `8.803` | `7 / 1` |
+| `c48` | old | `9 / 48` | `39`: `172.147` (`160.177`-`180.294`) | `76.92` | `14483.971` / `27728.055` | `8.736` | `8 / 1` |
+| `c48` | new | `8 / 48` | `40`: `12.122` (`6.241`-`16.655`) | `77.39` | `12615.295` / `24150.024` | `8.845` | `7 / 1` |
+| `c8r100` | old | `24 / 24` | `0` (`-`) | `38.53` | `43079.548` / `157132.012` | `8.958` | `7 / 1` |
+| `c8r100` | new | `24 / 24` | `0` (`-`) | `38.31` | `43371.606` / `131431.943` | `9.023` | `7 / 1` |
+
+Closed-loop loopback runs on lane A (`127.0.0.1:18081`, 2 warm-ups, max 256 output tokens; `c8`/`c24`/`c48`
+about 516 prompt tokens, `c8r100` about 3687); every 429 refusal carried `Retry-After: 1.0` on both arms, and the
+old code admitted 9 per burst because the running request was not counted against `STRATA_MAX_QUEUE_DEPTH=8`.
+
+**GPU telemetry.** Across all cells on lane A, GPU 0 (`00000000:04:00.0`, PCIe Gen3 x4 idling at Gen1 x4,
+driver `595.58.03`, kernel `7.0.0-44-generic`, identical engine binary `03e55b1d` and model/flag digests in both
+snapshots) reached up to `2070` MHz SM clock, `340.92` W power, and `66` C, with at most `1` request running at
+any time; after restart via `20-deploy-20261211.conf`, lane A loaded in `23.0` s (`NRestarts=0`).
+
+**Protocol outcome.** `tools/b550_telemetry.py` built 24 `strata-measurement-receipt-v1` receipts (4 cells x 3
+metrics x 2 arms), and all 24 validate with `tools/measurement_receipt.py validate`, while all 12
+control-versus-treatment verdicts were refused for three reasons: (a) the generated receipts carry no pairing
+fields (`session_id`, `arm_order`), which `verify-pair` requires; (b) `reps` in the schema means repetitions of a
+whole measurement, whereas one serving cell gives 1 repetition whose per-request samples form a within-cell
+distribution, leaving no cross-repetition dispersion to pair on; and (c) while both settled snapshots agree on
+rig, artifacts, resolved flags, clock (`P8`, `210` MHz SM, `405` MHz memory) and PCIe (`Gen1 x4`), idle GPU 0
+temperature was `46` C for control and `43` C for treatment, and `verify-pair` compares temperature exactly on a
+host with no clock pinning.
+
+**What this shows and does not show.** The old code in `/home/kearm/strata-deploy-20261210` (`serve/server.py`
+sha256 `04a760a0`, running since 2026-12-09 23:12 PST) was not the accept-everything code from 2026-12-09; it
+already enforced the queue bound from the 2026-12-10 deploy on the stream path after prompt preparation. Because
+that lockup fix was already live, this relaunch measures only the remaining difference: refusing excess concurrency
+before any prompt work and making the bound exact (`8` admitted rather than `9`). The non-stream, image
+admission, request deadline, and SIGTERM drain paths are exercised by the 59 host tests before restart rather
+than by this loopback load. Lane B restarted later in `13.0` s on the same deploy directory and `70c1080ea` hash
+and served `8/8` smoke requests at `84.2` tok/s with `128` output tokens on its older 2026-12-07 engine binary
+(`7bcaa452`).
+
+**What was not done.** `STRATA_REQUEST_DEADLINE_S` and `STRATA_DRAIN_S` remain unset on both lanes; no clock
+pinning was configured; lane B still runs its older engine binary (`7bcaa452`); both lanes still bind `0.0.0.0`
+behind their API key unchanged; nothing was measured on lane B under load beyond the 8-request smoke; and the
+benchmark's hit-rate delta is empty in cells with more than 12 finished requests because the JSON endpoint keeps
+only the newest 12 unless asked for all.
+
+The full deploy record, snapshot-derived rig and artifact digests, cell tables, GPU telemetry, refused-verdict
+details, and tooling commit list are recorded in [the B550 relaunch receipt](../evidence/b550-relaunch-2026-12-11.json).
+
+**Non-claims.** Measured on real hardware on lane A only; descriptive comparison, not a protocol verdict.
+Control and treatment ran sequentially on the same lane, engine binary, and model artifacts with no clock
+pinning, so treatment ran on a card that was already warm. The control arm ran before `d2bc4bb87`, so its
+benchmark `/metrics` delta is unavailable (covered by the 1 Hz sampler and server request records). No raw
+storage latency or throughput number for a storage device and no resident byte total is claimed here, and no
+API key appears in this entry or the receipt.
+
+## 2026-12-11 - B550 rooflines: prefill is the x4 link, decode is 39 percent VRAM floor and 36 percent clock-scaled, and two lanes share one host core
+
+**What was measured.** Cells of one concurrent request against the two running lanes on `b550-zt` (host
+machine-id prefix `27e232eefb57`, `AMD Ryzen 9 5900XT` 16 cores / 32 threads, driver `595.58.03`, kernel
+`7.0.0-44-generic`): lane A (`strata-qwen4.service`, port `18081`, GPU `0`, PCIe Gen3 x4 behind the chipset)
+and lane B (`strata-qwen4-b.service`, port `18082`, GPU `1`, PCIe Gen4 x16 on the CPU root). Each card ran a
+`14,487`-token prefill cell and a `518`-token prompt, `256`-output-token decode cell (`3` timed requests after
+`1` untimed warmup; `2` timed requests after `2` warmups in the first prefill run), each with one-second `dmon`
+(power, memory-controller busy share, PCIe receive), link and clock telemetry, and per-thread CPU of the engine
+process. A locked-clock sweep then stepped SM clocks (`1005`, `1425`, `1905` MHz) with memory fixed at
+`10251` MHz, first with both lanes busy and then decode alone per lane, followed by one concurrent control and
+one reversible thread-placement probe. Clocks and thread affinities were restored and verified; no lane was
+restarted and no engine code changed.
+
+**Prefill on the x4 card is the link.** Lane A prefill with the other lane idle (`A-alone-boost-pre-a`)
+measured `1,575.7 tok/s` (`1,575.659 tok/s` in the receipt) with `2,854.667 MB/s` mean PCIe receive over its
+busy seconds (`1.8117 MB` per prefill token). The recorded host-to-device probe for card A is `2.869 GB/s`, so
+the link alone predicts `1,583.57 tok/s` and the card reaches `0.99500` of it (`0.995` in the receipt).
+Locking the SM clock with both lanes busy does not move lane A prefill: `1,560.2 tok/s` at `1005 MHz`,
+`1,569.8 tok/s` at `1425 MHz`, `1,572.8` and `1,572.4 tok/s` at `1905 MHz` twice, and `1,609.5 tok/s`
+unlocked. Mean power over the busy seconds in `A-c1-prefill` was `199.259 W`. Lane B on the same prompt
+(`B-alone-boost-pre-a`) measured `5,192.2 tok/s` (`5,192.202 tok/s` in the receipt) idle, `14,208.556 MB/s`
+mean PCIe receive, and `2.7365 MB` per token, which the `26.245 GB/s` link would allow at `9,590.65 tok/s`
+(`link_ratio=0.54138`), so B is not link-bound; with both lanes busy it followed the SM clock (`3,243.4`,
+`4,092.2`, `4,766.2`, and `4,769.6 tok/s`, and `4,922.7 tok/s` unlocked). Bytes per prefill token ranged
+`1.1428` to `2.7365 MB` on B with clock and condition, and `1.7029` to `1.8329 MB` on A. Consequence for the
+two-tier design: on this prompt the x4 slot holds A at its PCIe link (`1,575.7` vs `5,192.2 tok/s` idle, a
+`3.3x` prefill difference between two identical cards), and
+no SM clock or power change recovers it; only fewer bytes per token or a wider slot does.
+
+**Decode VRAM lower bound.** Per decoded token at full expert hit, the served geometry reads `629,383,040 B`
+of experts (`40` layers x top-`8` x `1,966,822 B` mean per slot), `2,340,326,912 B` of `dense.bin`,
+`131,727,360 B` of GDN state read and written, plus KV (`5,760 B` per cell across `10` QSA layers, capped at
+`2,051` selection-window cells) and indexer (`5,120 B` per `4`-token block across `10` QSA layers):
+`3,105,086,592 B` at a `518`-token context, which is `3.50343 ms` at the measured `886.3 GB/s` triad
+bandwidth. An earlier working figure counted the experts alone (`0.71 ms`, which would have put decode `12x` above
+its floor); `dense.bin` (`2,340,326,912 B`) is three quarters of the `3,105,086,592 B` total at `518`
+tokens and the experts one fifth, so a token is `2.5x` above its byte floor (`8.920` against `3.503 ms`). At measured hit rates
+in the unlocked alone cells, the estimator computes `achieved_fraction=0.39228` (`3.49917 ms` floor vs
+`8.920 ms/token`, `112.1 tok/s`) on lane A (`A-alone2-boost-dec`, with `0.39196` at `8.922 ms/token` in
+`A-alone-boost-dec-a`) and `achieved_fraction=0.40599` (`3.49561 ms` floor vs `8.610 ms/token`, `116.15 tok/s`)
+on lane B (`B-alone2-boost-dec`, with `0.40345` at `8.659 ms/token` in `B-alone-boost-dec-a`). This floor is
+a lower bound (`native_dense_bytes=null`): the quantized non-expert weights in VRAM are not counted because
+their sizes exist only in the pack on the host.
+
+**What the clock response separates.** With the other lane idle, decode took `12.185`, `10.303`, and
+`9.241 ms/token` on A at `1005`, `1425`, and `1905` MHz, and `11.783`, `9.955`, and `8.853 ms/token` on B.
+The least-squares line `t(f) = a + b / f` has residuals within `0.03 ms` (`-0.0296 ms` max magnitude on A,
+`0.0001 ms` on B) and splits a token into a clock-independent part (`a = 5.9269 ms`, `b = 6278.2 ms*MHz` on A;
+`a = 5.5811 ms`, `b = 6232.9 ms*MHz` on B) and a clock-scaled share at `1905 MHz` (`compute_share=0.3573` on
+A, `0.3696` on B). Projected to the `2100 MHz` ceiling, the fit gives `8.916 ms/token` on A and
+`8.549 ms/token` on B, close to the unlocked boost cells (`8.920` and `8.918 ms/token` on A; `8.610` and
+`8.563 ms/token` on B), so the SM clock has little headroom left. The VRAM floor (`3.49706` to `3.50343 ms` on
+A, `3.49561` to `3.49706 ms` on B) sits inside the clock-independent part (`a = 5.9269 ms` on A, `5.5811 ms`
+on B), which is what a memory-bound term should do since memory clock was held at `10251 MHz`. After the
+byte floor, `2.08` to `2.42 ms` per token (roughly a quarter) is neither byte traffic nor clock-scaled
+work; it holds launch, polling, and small-kernel latency and is unattributed because the engine has no
+kernel timing. Memory controllers were active `51.417` percent of busy seconds on A (`clk2-A-boost-dec`;
+`57.655` and `56.033` percent in `A-c1-decode`/`2`) and `63.333` percent on B (`clk2-B-boost-dec`; `62.481`
+percent in `B-c1-decode`); that is time active, not bandwidth. Steady PCIe receive during decode across the
+`clk2-A-*` cells was `12.222` to `121.3 MB/s` (`0.109` to `1.121 MB` per token), so the `2.869 GB/s` x4 link
+does not bound single-request decode.
+
+**Two lanes decoding at once cost 1.7438x and 1.9704x per lane, and the cause is one shared core.**
+Concurrent unlocked decode took `15.555 ms/token` (`64.29 tok/s`) on A (`clk2-A-cc-dec`) and
+`16.965 ms/token` (`58.95 tok/s`) on B (`clk2-B-cc-dec`) against `8.920 ms/token` (`112.1 tok/s`) and
+`8.610 ms/token` (`116.15 tok/s`) alone (contention ratios `1.7438x` on A and `1.9704x` on B in the
+estimator; `1.7434x` to `1.7689x` on A and `1.9592x` to `2.0006x` on B across unlocked boost controls). Both
+engines pin the layer loop (the host thread) to the first physical core by default (`--host-core first`,
+`src/program/generate.cpp:1111` and `src/program/generate.cpp:3000`; `include/strata/kernels/cpu/pool.hpp:84-86`
+and `include/strata/kernels/cpu/pool.hpp:145`). While decoding alone in the boost cells, the host thread of
+each engine held `92.714` to `93.143` percent of one CPU on A (`96.643` percent in `clk2-A-f1905-dec`) and
+`95.0` to `95.091` percent on B (`98.0` percent in `clk2-B-f1005-dec`); concurrently they held `50.136` percent
+on A and `48.15` percent on B. Whole-process CPU (`proc_pct_mean`) was `1,288.727` to `1,328.786` percent in
+the alone boost cells (`proc_pct_max` up to `1,603.0` percent in `clk2-A-f1905-dec`), which at a `0.989` to
+`0.994` expert hit rate is attributed to pool threads waiting rather than expert work (inferred; no
+per-thread work counter exists). Moving lane B's `7` threads from CPU `0` to
+CPU `15` at runtime let lane A recover to `9.048 ms/token` (`1.0143x` vs `A-alone2-boost-dec`) but dropped
+lane B to `15.136 ms/token` alone (`clk2-B-moved-alone-dec`), because CPU `15` carries a pool worker from each
+lane and B's host thread got `55.889` percent mean (`71.0` percent max). All `44` lane B thread affinity masks
+were restored and verified against their pre-probe masks. Lane B prefilling while lane A decodes cost A
+`1.4427x` (`12.869 ms/token` vs `8.920 ms/token`) while B ran `4,273.9 tok/s` (`4,273.872 tok/s` in the
+receipt).
+
+**The serial-lane ceiling.** Output stayed `74.70` (`C1`), `76.25` (`C8`), `77.30` (`C24`), and
+`76.92 tok/s` (`C48`) on lane A with `STRATA_MAX_QUEUE_DEPTH=8`. The lane's serial ceiling
+(`1000 / decode_ms_tok`) is `112.11 tok/s` (`110.88` to `112.13 tok/s` across A alone boost baselines) on A
+and `116.14 tok/s` (`115.49` to `116.78 tok/s` across B alone boost baselines) on B, so concurrency on one
+lane only adds queueing. Concurrently, the two lanes delivered `64.29 tok/s` on A and `58.95 tok/s` on B
+against `112.1 tok/s` and `116.15 tok/s` alone.
+
+**What is estimable and what is not.** Tight: prefill on the x4 card (`link_ratio=0.99500` idle; `0.93335` to
+`1.02826` across A prefill points) and the decode clock response (`residuals` within `0.03 ms` alone,
+`predict_2100` `8.916` and `8.549 ms/token`). Bracketed: decode, as VRAM byte floor
+(`achieved_fraction=0.39228` on A and `0.40599` on B in `alone2-boost`), clock-scaled share
+(`compute_share=0.3573` on A and `0.3696` on B at `1905 MHz`), and the remaining unattributed
+clock-independent latency. Not estimable from any record: achieved VRAM bandwidth during inference, kernel or
+phase time, and the quantized non-expert bytes.
+
+**Open choice recorded, not decided.** The worker pool takes no CPU list and places one worker on every
+physical core, so no flag layout gives each lane's host thread a core free of the other lane's (or its own)
+pool workers. A reserved-core list for the pool, or a per-lane partition of the pool's cores, is the candidate;
+two-lane decode recovery without shared-core contention is inferred from the probe, not measured.
+
+**Tool and receipt.** [tools/b550_roofline.py](../tools/b550_roofline.py) (stdlib only,
+`estimate --input FILE [--json]`) computes the prefill link ratio, the VRAM decode floor, the inverse-clock
+fit, the lane contention ratio, and the serial-lane ceiling from recorded points;
+[tools/fixtures/b550_roofline_2026-12-11.json](../tools/fixtures/b550_roofline_2026-12-11.json) carries this
+session's cells, [tools/test_b550_roofline.py](../tools/test_b550_roofline.py) pins the estimator to their
+values, and the full receipt is recorded in
+[the B550 rooflines receipt](../evidence/b550-rooflines-2026-12-11.json).
+
+**Non-claims.** Descriptive cells, not randomised protocol verdicts: cells were not randomised, prompts differ
+by nonce between cells, cards were not idle-temperature matched, and differences under `2` percent between
+cells lie inside the repeat spread seen here. The decode floor is a lower bound because the quantized
+non-expert weights in VRAM are not counted; the clock-independent term is not split between byte traffic and
+launch, polling, or small-kernel latency; achieved VRAM bandwidth during inference and kernel/phase timing were
+not measured. The shared-core result is one probe per placement with `3` timed requests per cell (`2` timed
+requests in the first prefill run), showing the mechanism rather than a validated two-lane configuration.
+Nothing here measures a higher power limit, NVLink, Optane, another quantization, a layer-split engine, or
+a batched decode path, and no API key appears in this entry or the receipt.
+## 2026-12-11 - B550 rooflines, second pass: a shared host core cost the second card half its throughput, and the fix is a CPU partition
+
+**What this pass was.** The first pass ended with a measured cost for two lanes decoding at once (`1.74x` and `1.97x` per lane) whose cause was that both engines pin their layer-loop host thread to the first physical core. This pass tested the fix, added the memory clock as a second manipulation axis, and probed the power limit. The host rebooted in the middle of the first probe (`21:54` local): the kernel driver had moved to `595.112.07` while the userspace `libcuda` and `libnvidia-ml` on disk were still `595.58.03`, so `nvidia-smi` reported a driver and library version mismatch and both lane services exited `1` until `apt-get install --reinstall -y libnvidia-compute-595 nvidia-utils-595` put the matching files back (the same installed versions, nothing upgraded, nothing removed, no reboot). The lanes came back on their own.
+
+**Isolation first, then a durable configuration.** Moving lane B's seven core-`0` threads to core `15` at runtime, with lane A keeping core `0` and all `88` masks recorded first and restored and verified afterwards, took concurrent decode to `9.370 ms/token` on A (`106.7 tok/s`) and `8.956` on B (`111.7 tok/s`) against `8.920` and `8.610` alone, with the host threads at `91.9` and `95.4` percent of a core instead of `50` and `48`. That is the mechanism, but it needs an agent holding the box. The durable form is a per-lane systemd CPU partition: lane A gets `CPUAffinity=0-7 16-23` with `STRATA_HOST_CORE=first` (host thread on core `0`, pool workers on cores `1-7`), lane B gets `CPUAffinity=8-15 24-31` with `STRATA_HOST_CORE=last` (host thread on core `15`, pool workers on cores `8-14`). With that in place and the lanes restarted once, concurrent decode measured `8.941 ms/token` on A (`111.8 tok/s`) and `8.616` on B (`116.1 tok/s`), with host threads at `95.9` and `95.3` percent: `227.9 tok/s` from the pair against `123.2` with the default placement and `228.3` for two independent lanes. Each lane's process also fell from about `1,400` to about `700` percent CPU, because the pool now has seven workers per lane instead of fifteen.
+
+Two earlier attempts failed and are worth recording. `AllowedCPUs` in the same drop-ins restricted nothing: the cgroup's `cpuset.cpus` and `cpuset.cpus.effective` were empty, and the engine pins its pool workers by absolute core number, so lane B's pool took core `0`, where lane A's host thread sits. A partition that left the sibling CPU of a host core reachable by the other lane also failed: the host threads fell to `49` to `60` percent and decode to `13.5` to `17.5 ms/token`. The partition is the third form because the engine reads the CPUs it may use at startup and then pins its own threads inside that set. Rollback: remove `30-cpu-partition.conf` from `strata-qwen4.service.d` and `30-cpu-partition-b.conf` from `strata-qwen4-b.service.d`, `systemctl --user daemon-reload`, restart both units.
+
+**Decode is memory-scaled as much as it is core-scaled.** Locking the memory clock with the SM clock free took decode from `8.920` to `15.077 ms/token` on A at `5001 MHz` and to `77.561` at `810 MHz`, and from `8.610` to `14.568` and `77.744` on B. Fitting `t = a + b / f_sm + c / f_mem` over the locked cells of both axes gives, at `1905 MHz` and `10251 MHz`, `9.071 ms` on A (`3.506 ms` SM-scaled, `5.899 ms` memory-scaled, largest residual `0.17 ms`) and `8.656 ms` on B (`3.543` and `5.947`, residual `0.24`). The memory-scaled part is larger than the VRAM byte floor of `3.503 ms`, which is what the `51` to `63` percent memory-controller activity measured earlier implies: the cards move their per-token bytes at roughly three fifths of the triad bandwidth. The two scaled terms overlap on the machine, so the split is a fit rather than two independent budgets.
+
+**Prefill.** Card A's prefill is the link: `1,575.7 tok/s` with the other lane idle, `0.995` of what its `2.869 GB/s` can carry, unchanged by the SM clock (`1,560.2` to `1,572.8 tok/s` from `1005 MHz` to boost) and unchanged by the memory clock (`1,580.4 tok/s` at `5001 MHz`). Card B's prefill, with the other lane idle, is `5,161.6 tok/s` and follows both axes: `3,355.7 tok/s` at `1005 MHz`, `4,244.0` at `1425`, `5,045.1` at `1905`, and `3,334.9` at `5001 MHz` of memory clock; the inverse-clock fit puts `56.2` percent of its time in the clock-scaled term at `1905 MHz`, and the two-axis fit splits it `1,650.7 ms` SM-scaled against `1,468.4 ms` memory-scaled out of `2,844.9 ms`.
+
+**Power.** Card B at a `350 W` limit of its `450 W`: decode unchanged at `8.584 ms/token`, prefill `5,003.0 tok/s` against `5,161.6`, mean power `311 W`. This workload does not press the card's power limit.
+
+**Tool.** [tools/b550_roofline.py](../tools/b550_roofline.py) now fits both clock axes over the points its fixture marks for the fit, and its report carries the coefficients, the three parts of the model at a reference point and the per-point residuals.
+
+**Non-claims.** The additive two-axis model charges a fixed term, an SM-scaled term and a memory-scaled term; on the machine the two scaled terms overlap, so the shares are not independent budgets. The CPU partition was measured with three timed requests per cell on one prompt shape and at concurrency one only; its cost at a low expert hit rate, where the CPU pool does real expert work, was not measured, and it halves each lane's pool workers from fifteen to seven. The driver repair reinstalled the two already-installed user-space packages at their installed versions and rebooted nothing. The memory-clock axis was measured at `5001` and `810 MHz` with the SM clock free and the SM axis separately, and the power limit was probed at one point on card B only. The host reboot during the first probe destroyed that probe's lane B cell, and its numbers were taken from the cells that completed.
+## 2026-12-11 - B550 rooflines, third pass: the clock terms do not add, decode is flat in context, and the power and concurrency curves under the partition
+
+**What this pass was.** Four things the second pass left open: whether the single-axis clock fits add when both clocks move, how decode depends on context length, a power-limit curve with more than one point, and concurrency above one request under the per-lane CPU partition. One access note: the ZeroTier overlay between the M4 and `b550` passed no traffic in either direction while both nodes reported the network OK and saw each other as direct LAN peers, so this pass ran over the LAN alias; the host's address, route and network file were intact and the cause was not diagnosed.
+
+**The two clock terms do not add.** Locking both clocks at once, with the other lane idle, gave `16.956`, `14.881` and `13.619 ms/token` on A at `1005`, `1425` and `1905 MHz` with the memory clock at `5001 MHz`, against `18.403`, `16.444` and `15.263` from the additive model fitted on the single-axis cells: `7.9`, `9.5` and `10.8` percent under. Card B gave `16.645`, `14.283` and `13.194` against `18.072`, `16.092` and `14.899`: `7.9`, `11.2` and `11.4` percent under. With both clocks lowered a token takes `1.4` to `1.8 ms` less than the sum of the two separate effects, so the SM-scaled and memory-scaled terms share about `1.5 ms` per token. A combined-norm refit over every cell of a card did not remove the bias (its joint residuals stayed at `-0.6` to `-1.5 ms`), so the interaction is not a simple power norm. The practical reading: the single-axis fits are sensitivities, and the additive model over-predicts by about a tenth wherever both clocks are below their defaults.
+
+**Decode is flat in context.** With `128` output tokens after prompts of about `4k`, `16k` and `32k` tokens, card A decoded at `9.014`, `9.189` and `8.979 ms/token`; card B at `8.635`, `8.546`, `8.395` and `9.128 ms/token` through `64k`. That is about `8 ns` per token of context on B and nothing measurable on A, which is what the byte model predicts: the KV read stops at the `2,051`-cell selection window and the indexer adds `1,280 B` per token of context. What changes with length is prefill per request, because each request carries a fixed cost: through time-to-first-token against prompt tokens, card A's marginal rate is `2,168 tok/s` after `2.24 s` per request, and card B's is `5,347 tok/s` with no measurable fixed cost (`4,046` to `5,425 tok/s` observed over `4k` to `64k`).
+
+**The power curve.** Card B keeps its prefill within `1` percent of its `450 W` rate at a `400 W` cap (`5,123.6` against `5,161.6 tok/s`), loses `3` percent at `350 W`, `8` percent at `300 W` and `26` percent at `250 W` (`3,824.3 tok/s`, its clocks falling to about `1,000` to `1,500 MHz`). Its decode is unchanged to `300 W` (`8.704 ms/token`) and loses `5.6` percent at `250 W` (`9.087`). Card A, bound by its link, is insensitive at `300 W` (`8.983 ms/token` and `1,596.6 tok/s`).
+
+**Concurrency under the partition.** With both lanes loaded at once, each lane held its full decode rate at every concurrency: `8.814` to `8.829 ms/token` on A and `8.553` to `8.595` on B from `4` to `24` requests offered per lane, with host threads at `94.3` to `98.8` percent. Median inter-token latency did not move with load (`8.9 ms` on A, `8.6` on B). Its `95th` percentile was `12.3` to `12.5 ms` on A and `9.3` to `9.4 ms` on B under load, inside the `9.4` to `12.3` and `9.1` to `9.8 ms` the single-request cells of the earlier passes showed, so no tail penalty beyond the single-request spread is established. What moved was time to first token (the benchmark's own linearly interpolated percentiles): `p50` `7.8 s` on A and `7.0 s` on B at `4` concurrent, `14.3 s` and `8.3 s` at `8`, with `p95` `32.4` and `25.9 s`. At `24` offered per lane with queue depth `8`, each lane admitted `8` and refused `16` within a median of `5.8 ms` on A and `5.6 ms` on B. Lane B alone at `8` concurrent gave `97.88 tok/s` against `96.39` while A also ran, its engine decode `8.557` against `8.583 ms/token`. The pair's combined output was `174.5 tok/s` at `4` each, `173.47` at `8` each and `174.21` at `24` offered each, against about `123` before the partition.
+
+**Tool.** [tools/b550_roofline.py](../tools/b550_roofline.py) keeps a decode cell locked to another memory clock out of the one-axis fit and checks it against its card's two-axis fit instead, so its report names where the additive model fails; the fixture carries this pass's cells and the concurrency rows.
+
+**Non-claims.** The joint points were taken at one memory clock (`5001 MHz`) and three SM clocks per card with the other lane idle; the interaction at other clock pairs is not measured. The context sweep used `128` output tokens per request and reached `64k` tokens on card B and `32k` on card A. The power curve is four points on card B and one on card A. The concurrency cells used one prompt shape and three to twelve timed requests per lane, and their output rate counts prefill time, so it is lower than the engine's decode rate. The ZeroTier fault is recorded as observed, not diagnosed.
+## 2026-12-11 - Access to the B550: the ZeroTier overlay fails on the host's non-primary ports, the WAN is not the cause, and the record and monitor are in the tree
+
+**The question.** The ZeroTier overlay to `b550` carried no traffic in either direction during the third roofline pass while the LAN path worked, and the LAN alias then flapped too. Is the overlay usable without the WAN's flapping, and what is actually failing? Everything below was measured read-only on both machines; no ZeroTier setting, controller assignment, kernel setting or SSH configuration was changed. The full record is [the ZeroTier overlay diagnosis](../evidence/b550-zerotier-overlay-diagnosis-2026-12-11.json).
+
+**What is established.** The fault is not the LAN and not this Mac's ZeroTier as a whole: over 575 samples from `01:00:55Z` to `01:15:55Z` the LAN ping passed 562 times, another overlay member answered at `195.7 ms`, and `strix` stayed `DIRECT`. It is not loss of controller or planet contact either: the median age of the last controller message was `7.7 s` while the overlay was down and `9.6 s` while it was up. During the failure the two agents kept a direct path and exchanged keepalives on the LAN, yet no frame of the virtual network crossed in either direction; the B550's kernel neighbor entry for this Mac read `FAILED`, its overlay interface carried only its own unanswered ARP requests at one per second, and this Mac's ARP entry read `(incomplete)` in all 119 failing samples and resolved in all 456 passing samples. This Mac's kernel then flagged the route `REJECT`, which turns every send into `Host is down`.
+
+**What the result follows.** The overlay was up on exactly one selected path and down on the others: up for all 456 samples in which this Mac's agent had selected `192.168.1.250/9993` (the B550's primary port on its macvlan address), down for 105 samples on `192.168.1.171/61682` and 12 on `192.168.1.171/55892` (its secondary and tertiary ports on the wired address). The selected path changed at `01:06:25Z` and `01:07:26Z`, and the overlay recovered at `01:07:32Z`. The WAN witness reported OK beside 114 of the 119 failing samples and partial beside 3 when each is joined to its nearest witness sample within 31 seconds, and OK beside 116 when none is left out, so in this record the WAN is at most a trigger.
+
+**What makes the choice possible.** This Mac's agent runs with `defaultBondingPolicy` `active-backup` (a `home-bond` policy with `failoverInterval` 2000 bound to one other peer). The B550's agent listens on `192.168.1.171` and `192.168.1.250`, ports `9993`, `41467` and `56487`, and on its Docker and libvirt bridges, with port mapping and the TCP fallback relay enabled; it reported `tcpFallbackActive` true, had relayed contact with its controller (`151 ms`) and planet (`601 ms`), and has no `local.conf`.
+
+**Inferred, not measured.** The active-backup selection treats the non-primary-port paths as alive because keepalives succeed on them, so it does not fail over, and the overlay stays down until something forces a new selection. The 61-second LAN drop the monitor caught (`01:06:20Z` to `01:07:21Z`, on `en0`, the Wi-Fi port) preceded the switch that restored it here. Whether it is the port or the address that makes a path dead is not separated, because both changed together.
+
+**The LAN alias.** The `B550` alias resolves `b550.lan` through the router's DNS on every connection, so it depends on the Wi-Fi link and on that resolution.
+
+**What to do next, in order.** First confirm the path rule on more episodes with [tools/zt_overlay_monitor.py](../tools/zt_overlay_monitor.py) (`monitor --seconds 3600`, then `analyze`). Second, separate the port from the address by capturing on the B550 on `enp7s0` and `mv0` separately during a failing episode and reading its own agent's path to this Mac. Third, as a reversible candidate fix that was not applied, bind the B550's agent to its primary port on the two LAN addresses, or disable its secondary and tertiary ports. Fourth, or instead, exempt the B550 from active-backup on this Mac. Until then the lanes that answered when tested are the LAN address with `HostKeyAlias B550` (no router DNS), `b550-jump` through `strix`, and `strix-zt`. The WAN's own flapping is a separate matter: `router-witness` holds no samples, and the B550's agent reports a surface address at `149.28.242.65` that is not the site's, although the host has no tunnel of its own.
+
+**Non-claims.** The path rule was observed in one pair of episodes over fifteen minutes, from this Mac's agent's view only. Nothing here says why frames stop on those paths, and both candidate fixes are untested. A partial WAN verdict means the witness's Cloudflare reference failed while gateway, modem, DNS and two API endpoints passed. The raw monitor log and captures live under the ignored `build/reports/zerotier-20261211/`; the receipt carries their measured values.

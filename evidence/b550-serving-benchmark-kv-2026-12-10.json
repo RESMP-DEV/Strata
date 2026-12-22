@@ -1,0 +1,197 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Run a real serving benchmark across concurrency and prompt length, and compare KV residency against the baseline",
+  "recorded_at": "2026-12-10T04:20:00Z",
+  "scope": "Closed-loop serving benchmark on one B550 card with lane B serving but idle; three arms, concurrency 1/2/4, 500-token and 14,479-token prompts, 6 requests per cell after 2 warm-ups.",
+  "source_revision": "951857bd04fcd0a5fd4726cb891d2e34b851ed80",
+  "benchmark": {
+    "tool": "tools/b550_serving_bench.py",
+    "cells": "concurrency x prompt_repeat",
+    "metrics": [
+      "ttft p50/p95/p99",
+      "itl p50/p95/p99",
+      "output tok/s",
+      "req/s",
+      "goodput"
+    ],
+    "slo": {
+      "ttft_ms": 2000,
+      "itl_p99_ms": 50
+    }
+  },
+  "cells": [
+    {
+      "arm": "baseline",
+      "c": 1,
+      "ptok": 510,
+      "ttft_p50_ms": 1141,
+      "itl_p95_ms": 10.1,
+      "output_tok_s": 74.7,
+      "goodput": 1.0
+    },
+    {
+      "arm": "baseline",
+      "c": 1,
+      "ptok": 14479,
+      "ttft_p50_ms": 9123,
+      "itl_p95_ms": 9.7,
+      "output_tok_s": 22.3,
+      "goodput": 0.0
+    },
+    {
+      "arm": "baseline",
+      "c": 2,
+      "ptok": 511,
+      "ttft_p50_ms": 4243,
+      "itl_p95_ms": 10.2,
+      "output_tok_s": 73.8,
+      "goodput": 0.17
+    },
+    {
+      "arm": "baseline",
+      "c": 2,
+      "ptok": 14479,
+      "ttft_p50_ms": 20587,
+      "itl_p95_ms": 9.8,
+      "output_tok_s": 22.3,
+      "goodput": 0.0
+    },
+    {
+      "arm": "baseline",
+      "c": 4,
+      "ptok": 511,
+      "ttft_p50_ms": 9313,
+      "itl_p95_ms": 10.2,
+      "output_tok_s": 77.0,
+      "goodput": 0.17
+    },
+    {
+      "arm": "baseline",
+      "c": 4,
+      "ptok": 14479,
+      "ttft_p50_ms": 37756,
+      "itl_p95_ms": 9.9,
+      "output_tok_s": 22.3,
+      "goodput": 0.0
+    },
+    {
+      "arm": "kv_resident_20480",
+      "c": 1,
+      "ptok": 510,
+      "ttft_p50_ms": 1020,
+      "itl_p95_ms": 10.1,
+      "output_tok_s": 78.6,
+      "goodput": 1.0
+    },
+    {
+      "arm": "kv_resident_20480",
+      "c": 1,
+      "ptok": 14479,
+      "ttft_p50_ms": 6243,
+      "itl_p95_ms": 9.7,
+      "output_tok_s": 29.8,
+      "goodput": 0.0
+    },
+    {
+      "arm": "kv_resident_20480",
+      "c": 2,
+      "ptok": 511,
+      "ttft_p50_ms": 4153,
+      "itl_p95_ms": 9.3,
+      "output_tok_s": 80.5,
+      "goodput": 0.17
+    },
+    {
+      "arm": "kv_resident_20480",
+      "c": 2,
+      "ptok": 14479,
+      "ttft_p50_ms": 14805,
+      "itl_p95_ms": 9.7,
+      "output_tok_s": 29.9,
+      "goodput": 0.0
+    },
+    {
+      "arm": "kv_resident_20480",
+      "c": 4,
+      "ptok": 511,
+      "ttft_p50_ms": 9020,
+      "itl_p95_ms": 9.2,
+      "output_tok_s": 79.5,
+      "goodput": 0.17
+    },
+    {
+      "arm": "kv_resident_20480",
+      "c": 4,
+      "ptok": 14479,
+      "ttft_p50_ms": 27740,
+      "itl_p95_ms": 9.6,
+      "output_tok_s": 29.8,
+      "goodput": 0.0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 1,
+      "ptok": 511,
+      "ttft_p50_ms": 765,
+      "itl_p95_ms": 10.0,
+      "output_tok_s": 83.0,
+      "goodput": 1.0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 1,
+      "ptok": 14480,
+      "ttft_p50_ms": 5046,
+      "itl_p95_ms": 9.4,
+      "output_tok_s": 34.9,
+      "goodput": 0.0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 2,
+      "ptok": 512,
+      "ttft_p50_ms": 3660,
+      "itl_p95_ms": 9.3,
+      "output_tok_s": 86.9,
+      "goodput": 0.17
+    },
+    {
+      "arm": "kv_grow",
+      "c": 2,
+      "ptok": 14480,
+      "ttft_p50_ms": 12370,
+      "itl_p95_ms": 9.7,
+      "output_tok_s": 34.9,
+      "goodput": 0.0
+    },
+    {
+      "arm": "kv_grow",
+      "c": 4,
+      "ptok": 512,
+      "ttft_p50_ms": 7976,
+      "itl_p95_ms": 15.9,
+      "output_tok_s": 87.6,
+      "goodput": 0.17
+    },
+    {
+      "arm": "kv_grow",
+      "c": 4,
+      "ptok": 14480,
+      "ttft_p50_ms": 23417,
+      "itl_p95_ms": 9.2,
+      "output_tok_s": 32.4,
+      "goodput": 0.0
+    }
+  ],
+  "findings": {
+    "kv_win_is_a_ttft_win": "kv-grow cuts long-prompt TTFT 45 percent at C=1 (9123 to 5046 ms) and 38 percent at C=4 (37756 to 23417 ms), lifting output 22.3 to 34.9 and 32.4 tok/s; the earlier C=1 median-decode test saw only 2.9 percent because the benefit is in prefill and the queue behind it",
+    "short_prompt_ttft_explodes_with_concurrency": "1141 ms at C=1 becomes 9313 ms at C=4 for a 511-token prompt, while output stays flat at about 75 tok/s, which is serialization rather than load scaling",
+    "goodput_caveat": "every long-prompt cell reads 0.00 because a 2000 ms TTFT SLO is not achievable for a 14479-token prompt at any concurrency; SLOs must be set per context class before goodput is meaningful"
+  },
+  "non_claims": [
+    "Clocks and thermals are not locked and there is no standardized post-restart warmup suite, so repeated steady-state runs have not been shown to hold under 1 percent coefficient of variation.",
+    "Six requests per cell is enough to see a 38 to 57 percent TTFT effect and not enough to resolve a few percent difference.",
+    "The goodput column is not a finding for long prompts; see the caveat above.",
+    "Lane A was stopped for the run and restarted afterwards; lane B served throughout but was idle."
+  ]
+}

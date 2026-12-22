@@ -150,6 +150,47 @@ namespace strata::metal_engine { void set_model_shard(const char* shard1); }   /
 #include <vector>
 
 namespace {
+// ---- the bounded waits.  A wait that never ends is not a slow path, it is a hang: the request it belongs to
+// never answers, and nothing says which side is stuck.  Every wait on the request path therefore carries a
+// deadline, and the deadline is a knob (an environment variable), so a slow but healthy device can be given
+// more room without a rebuild.
+//
+// STRATA_LOCKUP_TIMEOUT_MS: the deadline of the engine's request path - the adaptive tier's background job,
+// the device's event waits, the checkpoint's stage threads.  Default 180 s.  The basis is the repository's own
+// direct-read stress protocol, which bounded every chunk of the same class of storage read at 180 s
+// (docs/architecture.md, 2026-10-13, the Strix wedge); a healthy device copy or event wait is milliseconds and
+// a checkpoint is ~118 MB, so a healthy run cannot reach the default.  0 or a negative value means the default.
+constexpr int kLockupTimeoutMs = 180000;
+int lockup_timeout_ms() {
+    const char* v = std::getenv("STRATA_LOCKUP_TIMEOUT_MS");
+    if (v == nullptr || *v == 0) return kLockupTimeoutMs;
+    const int n = std::atoi(v);
+    return n > 0 ? n : kLockupTimeoutMs;
+}
+
+// The verdict of a bounded wait for a CUDA event.
+enum class EvWait { kDone, kTimeout, kError };
+
+// A bounded wait for a CUDA event.  `cudaEventSynchronize` has no deadline: a wedged driver or device hangs the
+// request forever, with no message and no way out.  This is the poll CapturedGraph::wait_ms already uses
+// (src/core/graph.cpp): `cudaEventQuery` does not block and does not synchronise, and the deadline is a real
+// clock rather than a count of pauses.
+EvWait cuda_event_wait_ms(cudaEvent_t ev, int timeout_ms, cudaError_t* err) {
+    if (err != nullptr) *err = cudaSuccess;
+    if (ev == nullptr) return EvWait::kDone;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        const cudaError_t q = cudaEventQuery(ev);
+        if (q == cudaSuccess) return EvWait::kDone;
+        if (q != cudaErrorNotReady) {   // a real error, not "not finished"
+            if (err != nullptr) *err = q;
+            return EvWait::kError;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) return EvWait::kTimeout;
+        std::this_thread::yield();
+    }
+}
+
 // Windows' WDDM driver model: native Windows, or WSL2 (its GPU goes through /dev/dxg to the Windows driver).  There,
 // pinning a large arena into two CUDA contexts leaves WDDM refusing every later allocation (the 5080 + 3090 rig);
 // a Linux driver has no such limit (#253: the 8 GiB cap cost a 4090 + 3060 split 3x of its prompt speed).
@@ -865,6 +906,7 @@ void usage() {
                  "                       slightly lower precision (see bench/results/2026-09-27-kv-q4)\n"
                  "  --kv k8v4            hybrid: INT8 K (exact attention scores) + rotated Q4_0 V, 816 B/cell\n"
                  "                       (vs int8's 1,056); streams with --kv-resident too\n"
+                 "  --kv fp8             software-emulated FP8 (E4M3fn codes + fp16 scale per 64 values, 1,056 B/cell)\n"
                  "  --kv-resident N      KV streaming: keep N cells of each QSA layer in VRAM (min 20480) and the\n"
                  "                       whole K/V in pinned RAM; the freed VRAM goes to expert slots. 0 (default):\n"
                  "                       all of it in VRAM. A context of N cells or fewer is not streamed\n"
@@ -1742,25 +1784,57 @@ int32_t* res_pairs_alloc(size_t cap, const std::vector<int>& devs) {
 /// it over, `idle` says whether it has finished; the owner never posts while a job runs.
 class JobThread {
 public:
-    JobThread() : th_([this] { loop(); }) {}
+    // The state is a shared_ptr on purpose: a job that never returns (a wedged device, a wedged storage read) is
+    // detached at teardown instead of joined, and a detached thread must not touch an owner that is gone.  The
+    // thread holds the state, not the owner, so it stays safe either way.
+    struct State {
+        std::mutex mu;
+        std::condition_variable cv;       // the worker waits here for a job
+        std::condition_variable cv_done;  // the waiter waits here for the job to finish
+        std::function<void()> job;
+        bool has = false, quit = false;
+        std::atomic<bool> done{true};
+    };
+    // The thread starts in the body, not in the initializer list: a lambda in a mem-initializer is not a
+    // complete-class context, so it cannot see the members.
+    JobThread() : st_(std::make_shared<State>()) { th_ = std::thread([st = st_] { loop(st); }); }
     ~JobThread() {
-        { std::lock_guard<std::mutex> lk(mu_); quit_ = true; }
-        cv_.notify_one();
-        th_.join();
+        {
+            std::lock_guard<std::mutex> lk(st_->mu);
+            st_->quit = true;
+        }
+        st_->cv.notify_all();
+        // The normal path joins, as before: the job in flight is waited for first.  A job that never returns must
+        // not hang the teardown, so the wait is bounded and the thread is detached when it is still stuck.
+        {
+            std::unique_lock<std::mutex> lk(st_->mu);
+            st_->cv_done.wait_for(lk, std::chrono::milliseconds(lockup_timeout_ms()), [this] {
+                return st_->done.load(std::memory_order_acquire);
+            });
+        }
+        if (st_->done.load(std::memory_order_acquire)) th_.join();
+        else th_.detach();
     }
     JobThread(const JobThread&) = delete;
     JobThread& operator=(const JobThread&) = delete;
     void post(std::function<void()> f) {
         {
-            std::lock_guard<std::mutex> lk(mu_);
-            job_ = std::move(f);
-            has_ = true;
-            done_.store(false, std::memory_order_release);
+            std::lock_guard<std::mutex> lk(st_->mu);
+            st_->job = std::move(f);
+            st_->has = true;
+            st_->done.store(false, std::memory_order_release);
         }
-        cv_.notify_one();
+        st_->cv.notify_one();
     }
-    bool idle() const { return done_.load(std::memory_order_acquire); }
-    void wait() const { while (!idle()) std::this_thread::yield(); }
+    bool idle() const { return st_->done.load(std::memory_order_acquire); }
+    /// Wait for the posted job to finish, bounded: a job that never returns must fail the request instead of
+    /// hanging it.  False means the deadline passed and the job is still running.
+    bool wait(int timeout_ms) {
+        std::unique_lock<std::mutex> lk(st_->mu);
+        return st_->cv_done.wait_for(lk, std::chrono::milliseconds(timeout_ms), [this] {
+            return st_->done.load(std::memory_order_acquire);
+        });
+    }
 private:
     // The second logical processor of the last physical core that has two: an SMT sibling no pool worker or host loop
     // is pinned to (the pool takes the first of every core but the first, the host the first core), or -1.
@@ -1787,7 +1861,7 @@ private:
         return -1;
 #endif
     }
-    void loop() {
+    static void loop(std::shared_ptr<State> st) {   // static: the thread must not touch the owner (see above)
         // the job's memcpys stay off the host's core and the pool's: by default the spare SMT sibling of the last
         // two-thread core (Windows); STRATA_ADAPT_JOB_CPU=<logical cpu>, or -1 for no pinning.  Without either, --aux-cpus
         // (off by default) puts the thread on the spare CPUs; an explicit STRATA_ADAPT_JOB_CPU is the user's word over it.
@@ -1799,21 +1873,22 @@ private:
         for (;;) {
             std::function<void()> f;
             {
-                std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait(lk, [&] { return has_ || quit_; });
-                if (!has_) return;
-                f = std::move(job_);
-                has_ = false;
+                std::unique_lock<std::mutex> lk(st->mu);
+                st->cv.wait(lk, [&] { return st->has || st->quit; });
+                if (!st->has) return;
+                f = std::move(st->job);
+                st->has = false;
             }
             f();
-            done_.store(true, std::memory_order_release);
+            // The completion is signalled under the lock, so a waiter that has just checked the flag cannot miss it.
+            {
+                std::lock_guard<std::mutex> lk(st->mu);
+                st->done.store(true, std::memory_order_release);
+            }
+            st->cv_done.notify_all();
         }
     }
-    std::mutex mu_;
-    std::condition_variable cv_;
-    std::function<void()> job_;
-    bool has_ = false, quit_ = false;
-    std::atomic<bool> done_{true};
+    std::shared_ptr<State> st_;
     std::thread th_;   // last: started once the members above exist
 };
 
@@ -1910,38 +1985,82 @@ private:
 /// time, and returns when all have.  The threads live as long as this object: a short-lived thread would leave its
 /// private copy stream behind on every device it used (conversation_detail::copy_nonblocking).  A thread inherits the
 /// host thread's one CPU (aux_cpus.hpp), where the copies would only take turns, so each first goes to the aux CPUs
-/// (--aux-cpus) or else to every CPU the process may use.  One caller at a time; a job does not throw.
+/// (--aux-cpus) or else to every CPU the process may use.  One caller at a time; a job that throws is caught by
+/// the stage thread and rethrown to the caller, and a job that never returns (a wedged device, a wedged disk)
+/// ends the round with an error instead of hanging the request.
 class StageThreads {
 public:
-    StageThreads() = default;
+    // The state is a shared_ptr: a stage that never returns is detached at teardown, and a detached thread must
+    // not touch an owner that is gone.  The thread holds the state, not the owner, so it stays safe either way.
+    struct State {
+        std::mutex mu;
+        std::condition_variable go_, done_;
+        std::function<void(size_t)> job;
+        std::vector<std::exception_ptr> thrown;
+        size_t n = 0, pending = 0;
+        uint64_t round = 0;
+        bool stop = false;
+    };
+    StageThreads() : st_(std::make_shared<State>()) {}
     StageThreads(const StageThreads&) = delete;
     StageThreads& operator=(const StageThreads&) = delete;
     ~StageThreads() {
         {
-            std::lock_guard<std::mutex> lk(mu_);
-            stop_ = true;
+            std::lock_guard<std::mutex> lk(st_->mu);
+            st_->stop = true;
         }
-        go_.notify_all();
-        for (std::thread& t : threads_) t.join();
+        st_->go_.notify_all();
+        for (std::thread& t : threads_) {
+            // A stage that never returns is detached: joining it would hang the teardown the same way the wait did.
+            if (abandoned_) t.detach();
+            else t.join();
+        }
     }
-    void run(size_t n, const std::function<void(size_t)>& job) {
-        if (n == 0) return;
+    /// Run `job(0)` on the calling thread and `job(k)` on the stage threads, and return when all have.  The wait
+    /// carries a deadline: false means the deadline passed with a stage still running (the round failed).  A job
+    /// that throws is caught by the stage thread, so the round can finish, and rethrown here.
+    bool run(size_t n, const std::function<void(size_t)>& job, int timeout_ms) {
+        if (n == 0) return true;
+        if (abandoned_) return false;   // a stage of an earlier round never returned: this one cannot be trusted
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::mutex> lk(st_->mu);
             while (threads_.size() + 1 < n) {
                 const size_t k = threads_.size() + 1;
-                threads_.emplace_back([this, k] { loop(k); });
+                threads_.emplace_back([st = st_, k] { loop(st, k); });
             }
-            job_ = &job;
-            n_ = n;
-            pending_ = n - 1;
-            ++round_;
+            st_->job = job;
+            st_->thrown.assign(n, nullptr);
+            st_->n = n;
+            st_->pending = n - 1;
+            ++st_->round;
         }
-        go_.notify_all();
-        job(0);
-        std::unique_lock<std::mutex> lk(mu_);
-        done_.wait(lk, [&] { return pending_ == 0; });
-        job_ = nullptr;
+        st_->go_.notify_all();
+        std::exception_ptr self;
+        try {
+            job(0);
+        } catch (...) {
+            self = std::current_exception();
+        }
+        if (self) {   // the calling thread's stage failed: the round ends now, and the error is the caller's
+            {
+                std::lock_guard<std::mutex> lk(st_->mu);
+                st_->pending = 0;
+                st_->done_.notify_all();
+            }
+            std::rethrow_exception(self);
+        }
+        std::unique_lock<std::mutex> lk(st_->mu);
+        const bool finished = st_->done_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [this] {
+            return st_->pending == 0;
+        });
+        if (!finished) {
+            abandoned_ = true;   // a stage is wedged: the round failed, and the teardown must not join it
+            return false;
+        }
+        st_->job = nullptr;
+        for (const std::exception_ptr& ex : st_->thrown)
+            if (ex) std::rethrow_exception(ex);
+        return true;
     }
 private:
     static void spread_current_thread() {
@@ -1955,29 +2074,31 @@ private:
         strata::aux_cpus::pin_current_thread();          // (a no-op while the feature is off)
 #endif
     }
-    void loop(size_t k) {
+    static void loop(std::shared_ptr<State> st, size_t k) {   // static: the thread must not touch the owner
         spread_current_thread();
         uint64_t seen = 0;
-        std::unique_lock<std::mutex> lk(mu_);
+        std::unique_lock<std::mutex> lk(st->mu);
         for (;;) {
-            go_.wait(lk, [&] { return stop_ || round_ != seen; });
-            if (stop_) return;
-            seen = round_;
-            if (k >= n_) continue;   // a round with fewer jobs than threads
-            const std::function<void(size_t)>* job = job_;
+            st->go_.wait(lk, [&] { return st->stop || st->round != seen; });
+            if (st->stop) return;
+            seen = st->round;
+            if (k >= st->n) continue;   // a round with fewer jobs than threads
+            const std::function<void(size_t)> job = st->job;
             lk.unlock();
-            (*job)(k);
+            try {
+                job(k);
+            } catch (...) {
+                // A job that throws must not leave the round hanging: the error is kept and rethrown to the caller.
+                std::lock_guard<std::mutex> l2(st->mu);
+                if (k < st->thrown.size() && !st->thrown[k]) st->thrown[k] = std::current_exception();
+            }
             lk.lock();
-            if (--pending_ == 0) done_.notify_all();
+            if (st->pending > 0 && --st->pending == 0) st->done_.notify_all();
         }
     }
-    std::mutex mu_;
-    std::condition_variable go_, done_;
     std::vector<std::thread> threads_;
-    const std::function<void(size_t)>* job_ = nullptr;
-    size_t n_ = 0, pending_ = 0;
-    uint64_t round_ = 0;
-    bool stop_ = false;
+    std::shared_ptr<State> st_;
+    bool abandoned_ = false;   // a stage never returned: the threads are detached, not joined
 };
 
 // --control-vector-scaled: llama.cpp's `common_control_vector_load` (every file's `direction.<l>` times its scale,
@@ -2913,7 +3034,18 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    strata::core::set_peer_portable(o.peer_device >= 1);   // multi-GPU: the Portable flag on mapped host buffers only with a peer device (before any allocation)
+    // STRATA_PRIMARY_DEVICE: which VISIBLE device the engine's own session runs on.  The Windows HIP runtime
+    // enumerates the cards in a fixed order no HIP_VISIBLE_DEVICES list can change (it only filters), so with a
+    // slower card first a run could only put the model on it (RX 6600 before RX 6800).  0 (unset) is upstream's
+    // behavior; the helper caches and the peer tier follow it, a layer split still assumes device 0 (see below).
+    const int primary_device = [] {
+        const char* v = std::getenv("STRATA_PRIMARY_DEVICE");
+        const int n = v != nullptr ? std::atoi(v) : 0;
+        return n > 0 ? n : 0;
+    }();
+    strata::core::set_primary_device(primary_device);
+    const bool peer_active = o.peer_device >= 0 && o.peer_device != primary_device;
+    strata::core::set_peer_portable(peer_active);   // multi-GPU: the Portable flag on mapped host buffers only with a peer device (before any allocation)
     {   // the RAM guard (parking, session save/restore): --memory-limit-mib, else STRATA_MEMORY_LIMIT_MIB, else none
         int64_t mib = o.memory_limit_mib;
         if (mib < 0) {
@@ -2949,16 +3081,6 @@ int main(int argc, char** argv) {
     if (o.serve && o.conversation_cache_mib > 0 && (o.prompt_cache == 0 || o.conversation_cache_slots == 0))
         std::fprintf(stderr, "strata serve: warning: conversation caching is disabled by %s\n",
                      o.prompt_cache == 0 ? "--prompt-cache 0" : "--conversation-cache-slots 0");
-    // STRATA_PRIMARY_DEVICE: which VISIBLE device the engine's own session runs on.  The Windows HIP runtime
-    // enumerates the cards in a fixed order no HIP_VISIBLE_DEVICES list can change (it only filters), so with a
-    // slower card first a run could only put the model on it (RX 6600 before RX 6800).  0 (unset) is upstream's
-    // behavior; the helper caches and the peer tier follow it, a layer split still assumes device 0 (see below).
-    const int primary_device = [] {
-        const char* v = std::getenv("STRATA_PRIMARY_DEVICE");
-        const int n = v != nullptr ? std::atoi(v) : 0;
-        return n > 0 ? n : 0;
-    }();
-    strata::core::set_primary_device(primary_device);
     // parking with --layer-split saves every stage (SavedConversation::stage_images)
     // Layer split (multi-GPU): the later stages run layers [K_i, K_i+1) on their own GPUs (--split-device, default
     // the next visible ones); "auto" places the K from each GPU's free VRAM once the weights are in (below).  KV
@@ -3193,11 +3315,12 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (o.kv == "q4") o.kv = "q4_0";
-    if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4") {
-        std::fprintf(stderr, "strata generate: --kv must be fp16, int8, q4_0 or k8v4\n");
+    if (o.kv != "fp16" && o.kv != "int8" && o.kv != "q4_0" && o.kv != "k8v4" && o.kv != "fp8") {
+        std::fprintf(stderr, "strata generate: --kv must be fp16, int8, q4_0, k8v4 or fp8\n");
         return 2;
     }
     strata::core::qsa_set_kv_int8(o.kv == "int8");
+    strata::core::qsa_set_kv_fp8(o.kv == "fp8");
     strata::core::qsa_set_kv_q4(o.kv == "q4_0");   // PR #21: 4-bit codes after a Hadamard rotation (kv_q4.hpp)
     // STRATA_KV_ROT=1: INT8 K/V through the Hadamard rotation --kv q4_0 already uses. Opt-in: first-token KL to
     // fp16 K/V improved on an NVFP4 pack (0.0066 -> 0.0051) but not on IQ2_XS (0.0022 -> 0.0054)
@@ -3425,7 +3548,12 @@ int main(int argc, char** argv) {
     }
     // the peer tier is the second card's only user: a layer split or a remote expert cache would put a second engine
     // part (and a second copy of the same experts) on it
-    if (o.peer_device >= 1 && (!o.layer_split.empty() || o.expert_cache_remote[0] > 0)) {
+    if (o.peer_device >= 0 && o.peer_device == primary_device) {
+        std::fprintf(stderr, "strata generate: --peer-device %d cannot be the primary device "
+                             "(STRATA_PRIMARY_DEVICE=%d)\n", o.peer_device, primary_device);
+        return 2;
+    }
+    if (peer_active && (!o.layer_split.empty() || o.expert_cache_remote[0] > 0)) {
         std::fprintf(stderr, "strata generate: --peer-device cannot be combined with %s\n",
                      !o.layer_split.empty() ? "--layer-split (use one or the other)"
                                             : "--expert-cache-device1..3 (the peer tier already caches experts there)");
@@ -3618,6 +3746,7 @@ int main(int argc, char** argv) {
             o.pcie_frac_auto = o.layer_split.empty();
             o.pcie_probe_gbps = bw;
 #endif
+            strata::core::set_device_link_gbps(primary_device, bw);
         } else if (bw > 0.0) {
             o.pcie_frac = pcie_frac_for_gbps(bw, base);
             std::fprintf(stderr, "strata generate: PCIe probe: %.1f GB/s host->device (best of %s) -> pcie_frac %.2f "
@@ -3628,9 +3757,17 @@ int main(int argc, char** argv) {
             o.pcie_frac_auto = (o.layer_split.empty() || pcie_auto_split_ok()) && !pf_old &&
                                (decode_defaults_arch_ok() || pcie_auto_fork_arch_ok());
             o.pcie_probe_gbps = bw;
+            strata::core::set_device_link_gbps(primary_device, bw);
         } else {
             o.pcie_frac = base;
             std::fprintf(stderr, "strata generate: PCIe probe failed -> pcie_frac default %.2f\n", base);
+        }
+    }
+    if (strata::core::device_link_gbps(primary_device) <= 0.0 && (peer_active || multi_gpu || remote_caches)) {
+        const double bw = probe_pcie_h2d_gbps();
+        if (bw > 0.0) {
+            o.pcie_probe_gbps = bw;
+            strata::core::set_device_link_gbps(primary_device, bw);
         }
     }
     // STRATA_PCIE_BALANCE=1 (opt-in): each verify layer's PCIe count from measured costs (Verifier::set_pcie_balance)
@@ -4315,7 +4452,7 @@ int main(int argc, char** argv) {
                         : split_devs.size() > 1 && o.adapt_async ? "not with --adapt-async on three or more stages"
                         : o.mtp.empty() || o.spec < 2 ? "it needs the MTP drafter (--mtp, --spec)"
                         : o.batch != 0 ? "not with --batch slots"
-                        : o.peer_device >= 1 ? "not with --peer-device"
+                        : peer_active ? "not with --peer-device"
                         : helpers ? "not with the helper caches (--expert-cache-device1..3, --remote-expert-opt)"
                         : nullptr;
         if (off != nullptr) {
@@ -4422,10 +4559,17 @@ int main(int argc, char** argv) {
         if (!pcie_given && native_pack) {
             std::string bursts;
             const double bw = probe_pcie_h2d_gbps(&bursts);
-            if (bw > 0.0) st.pcie_frac = pcie_frac_for_gbps(bw, 0.55);
+            if (bw > 0.0) {
+                st.pcie_frac = pcie_frac_for_gbps(bw, 0.55);
+                strata::core::set_device_link_gbps(st.dev, bw);
+            }
             st.link_gbps = bw;
             std::fprintf(stderr, "strata generate: layer split: CUDA%d PCIe probe %.1f GB/s (best of %s) -> pcie_frac "
                                  "%.2f\n", st.dev, bw, bursts.c_str(), st.pcie_frac);
+        } else if (strata::core::device_link_gbps(st.dev) <= 0.0) {
+            const double bw = probe_pcie_h2d_gbps();
+            st.link_gbps = bw;
+            if (bw > 0.0) strata::core::set_device_link_gbps(st.dev, bw);
         }
         if (!late_weights) {
             size_t fb = 0, tb = 0;
@@ -4462,7 +4606,7 @@ int main(int argc, char** argv) {
         // STRATA_PEER_HOT_AT (default 8700, ~ the primary's slots) ranks, every pair with floor((r+1)f) > floor(rf)
         // moves to just after that point: the primary fills past them, the peer (which takes what the primary does
         // not hold, in order) gets them first.
-        if (o.peer_device >= 1) {   // default 0.45 (measured: 0.3-0.6 all better than 0; 0 = off, e.g. for the gate)
+        if (peer_active) {   // default 0.45 (measured: 0.3-0.6 all better than 0; 0 = off, e.g. for the gate)
             const char* ph = std::getenv("STRATA_PEER_HOT");
             const double f = ph ? std::atof(ph) : 0.45;
             const char* pa = std::getenv("STRATA_PEER_HOT_AT");
@@ -4644,6 +4788,7 @@ int main(int argc, char** argv) {
             const strata::core::OnDevice on(dev);
             std::string bursts;
             link_gbps[(size_t) i] = native_pack ? probe_pcie_h2d_gbps(&bursts) : -1.0;
+            if (link_gbps[(size_t) i] > 0.0) strata::core::set_device_link_gbps(dev, link_gbps[(size_t) i]);
         }
         // #2007: relative to the fastest stage's link and only from a 4x gap on (split_rules::link_miss_scale): a
         // symmetric rig, or a moderate gap, keeps the fitted formula.  STRATA_SPLIT_LINK_ABS=1: 0.1.41's 20 GB/s rule.
@@ -4795,13 +4940,15 @@ int main(int argc, char** argv) {
             }
             const bool q4 = strata::core::qsa_kv_q4();
             const bool hyb = strata::core::qsa_kv_hybrid();
-            const bool i8 = strata::core::qsa_kv_int8() && !q4;
+            const bool fp8 = strata::core::qsa_kv_fp8() && !q4;
+            const bool i8 = strata::core::qsa_kv_int8() && !q4 && !fp8;
             std::vector<strata::core::QsaState> qs((size_t) g.n_qsa_layers());
             for (int64_t j = 0; j < g.n_qsa_layers(); ++j) {
                 qs[(size_t) j].max_cells = o.max_context;
                 qs[(size_t) j].kv_mode = mode;
                 qs[(size_t) j].n_pages = pages;
                 qs[(size_t) j].kv_int8 = i8;
+                qs[(size_t) j].kv_fp8 = fp8;
                 qs[(size_t) j].kv_q4 = q4;
                 qs[(size_t) j].kv_hybrid = hyb;
             }
@@ -5850,7 +5997,7 @@ int main(int argc, char** argv) {
         size_t pin_nonres = 0;                               // (how many of them are the non-resident estimate)
         if (const char* pn = std::getenv("STRATA_PIN_BY_NEED"); pn != nullptr && pn[0] != '\0' && pn[0] != '0') {
             const char* off_why = profile.empty() ? "it needs --expert-profile (the ranking)"
-                                : multi_gpu || o.peer_device >= 1 ? "not with a layer split or a peer GPU"
+                                : multi_gpu || peer_active ? "not with a layer split or a peer GPU"
                                 : std::any_of(o.expert_cache_remote.begin(), o.expert_cache_remote.end(),
                                               [](int n) { return n > 0; }) ? "not with helper caches on other GPUs"
                                 : nullptr;
@@ -6685,6 +6832,11 @@ int main(int argc, char** argv) {
                     claimed[(size_t) pr.first * (size_t) g.n_expert + (size_t) pr.second] = 1;
         for (int r = 0; r < 3; ++r) if (o.expert_cache_remote[(size_t) r] > 0) {
             if (remote_opt) remote_opt->attach(remote_experts[(size_t) r]);
+            if (strata::core::device_link_gbps(remote_dev[r]) <= 0.0) {
+                const strata::core::OnDevice on_rem(remote_dev[r]);
+                const double bw = probe_pcie_h2d_gbps();
+                if (bw > 0.0) strata::core::set_device_link_gbps(remote_dev[r], bw);
+            }
             if (!remote_experts[(size_t) r].open(remote_dev[r], o.expert_cache_remote[(size_t) r],
                      g.n_layers, g.n_expert, by_device[(size_t) r], xcache, *srcp, claimed, err,
                      o.expert_cache_remote_auto[(size_t) r])) {
@@ -6699,11 +6851,18 @@ int main(int argc, char** argv) {
 
     // ---- Multi-GPU: the second GPU's expert tier, filled with the ranked pairs the primary does not hold
     strata::core::PeerExperts peer;
-    if (o.peer_device >= 1) {
+    if (peer_active) {
         if (profile.empty() || srcp == nullptr || o.expert_cache <= 0) {
             std::fprintf(stderr, "strata generate: --peer-device needs --expert-profile and the expert cache\n");
             return 1;
         }
+        double peer_bw = strata::core::device_link_gbps(o.peer_device);
+        if (peer_bw <= 0.0) {
+            const strata::core::OnDevice on_peer(o.peer_device);
+            peer_bw = probe_pcie_h2d_gbps();
+            if (peer_bw > 0.0) strata::core::set_device_link_gbps(o.peer_device, peer_bw);
+        }
+        peer.set_link_gbps(strata::core::device_link_gbps(primary_device), peer_bw);
         const auto tp0 = Clock::now();
         if (!peer.open(o.peer_device, profile, xcache, *srcp, g.n_layers, g.n_expert, o.peer_reserve_mib, o.peer_slots,
                        err)) {
@@ -6714,6 +6873,33 @@ int main(int argc, char** argv) {
                              "%lld that is %lld of %lld on the GPUs\n", o.peer_device, (long long) peer.resident(), peer.gib(),
                      std::chrono::duration<double>(Clock::now() - tp0).count(), (long long) xcache.slots(),
                      (long long) (peer.resident() + xcache.slots()), (long long) (g.n_layers * g.n_expert));
+    }
+    {
+        std::vector<int> active_devs{primary_device};
+        if (multi_gpu)
+            for (const auto& st : stages) active_devs.push_back(st->dev);
+        if (peer.valid()) active_devs.push_back(peer.device());
+        for (int r = 0; r < 3; ++r)
+            if (o.expert_cache_remote[(size_t) r] > 0 && remote_experts[(size_t) r].resident() > 0)
+                active_devs.push_back(remote_dev[r]);
+        if (active_devs.size() > 1) {
+            int hi_dev = active_devs[0], lo_dev = active_devs[0];
+            double hi_bw = strata::core::device_link_gbps(hi_dev), lo_bw = hi_bw;
+            for (size_t i = 1; i < active_devs.size(); ++i) {
+                const int d = active_devs[i];
+                const double bw = strata::core::device_link_gbps(d);
+                if (bw > 0.0 && (hi_bw <= 0.0 || bw > hi_bw)) { hi_dev = d; hi_bw = bw; }
+                if (bw > 0.0 && (lo_bw <= 0.0 || bw <= lo_bw)) { lo_dev = d; lo_bw = bw; }
+            }
+            if (hi_bw > 0.0 && lo_bw > 0.0) {
+                const double ratio = hi_bw / lo_bw;
+                const bool helper_off = strata::program::split_rules::helper_stream_cap(hi_bw, lo_bw, 1.0) == 0.0;
+                std::fprintf(stderr, "strata generate: [two-tier] Tier-1 CUDA%d %.1f GB/s vs Tier-2 CUDA%d %.1f GB/s, "
+                                     "ratio %.1fx%s\n",
+                             hi_dev, hi_bw, lo_dev, lo_bw, ratio,
+                             helper_off ? ", helper streaming disabled on slow tier" : "");
+            }
+        }
     }
 
     if (remote_opt && !remote_opt->init(err)) { std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }
@@ -7101,7 +7287,7 @@ int main(int argc, char** argv) {
     int64_t native_dump_rows = 0;
     std::vector<float> native_dump_row;
     if (!o.dump_native_logits.empty()) {
-        if (native_dump_guard::collides(o.dump_native_logits, o.dump_native_residual)) {
+        if (strata::program::native_dump_guard::collides(o.dump_native_logits, o.dump_native_residual)) {
             std::fprintf(stderr, "strata generate: native logits, windows, and residual paths overlap\n");
             return 2;
         }
@@ -9632,7 +9818,11 @@ int main(int argc, char** argv) {
                 };
                 const Clock::time_point t0 = Clock::now();
                 if (ckpt_threads_env()) {
-                    ckpt_threads.run(n, save_part);
+                    if (!ckpt_threads.run(n, save_part, lockup_timeout_ms())) {
+                        ckpt_why = ": a checkpoint stage did not finish within " + std::to_string(lockup_timeout_ms()) +
+                                   " ms (a wedged device or storage)";
+                        return false;
+                    }
                 } else {
                     for (size_t k = 0; k < n; ++k) {
                         save_part(k);
@@ -9946,7 +10136,9 @@ int main(int argc, char** argv) {
             for (int st = 1; st < n_stages; ++st) {
                 GpuStage& gs = *stages[(size_t) st - 1];
                 if (!(gs.link_gbps > 0.0)) continue;
-                gs.pcie_frac = std::min(0.60, std::max(0.10, std::round(gs.link_gbps / (gs.link_gbps +
+                const double floor = strata::program::split_rules::pcie_auto_split_floor(
+                    pcie_frac_for_gbps(gs.link_gbps, 0.55));
+                gs.pcie_frac = std::min(0.60, std::max(floor, std::round(gs.link_gbps / (gs.link_gbps +
                                    PcieAuto::kPoolFactor * rate) * 20.0) / 20.0));
                 split_drive.pcie_num[st] = num_of(gs.pcie_frac);
                 split_drive_b.pcie_num[st] = split_drive.pcie_num[st];
@@ -10053,15 +10245,34 @@ int main(int argc, char** argv) {
             }
             return r;
         };
-        auto apply_pending = [&](bool wait) {
+        auto apply_pending = [&](bool wait) -> bool {
             if (peer.valid()) peer.apply_pending(wait);
-            if (pending.empty()) return;
-            if (wait) cudaEventSynchronize(adapt_ev);
-            else if (cudaEventQuery(adapt_ev) != cudaSuccess) return;
+            if (pending.empty()) return true;
+            if (wait) {
+                cudaError_t ev_err = cudaSuccess;
+                const EvWait w = cuda_event_wait_ms(adapt_ev, lockup_timeout_ms(), &ev_err);
+                if (w != EvWait::kDone) {
+                    std::fprintf(stderr, "strata serve: adaptive tier: the refill copies did not land within %d ms (%s)\n",
+                                 lockup_timeout_ms(),
+                                 w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                    return false;
+                }
+            }
+            else if (cudaEventQuery(adapt_ev) != cudaSuccess) return true;
             for (auto& st : stages)
                 if (st->adapt_live) {
-                    if (wait) cudaEventSynchronize(st->adapt_ev);
-                    else if (cudaEventQuery(st->adapt_ev) != cudaSuccess) return;
+                    if (wait) {
+                        cudaError_t ev_err = cudaSuccess;
+                        const EvWait w = cuda_event_wait_ms(st->adapt_ev, lockup_timeout_ms(), &ev_err);
+                        if (w != EvWait::kDone) {
+                            std::fprintf(stderr,
+                                         "strata serve: adaptive tier: a stage's refill copies did not land within %d ms (%s)\n",
+                                         lockup_timeout_ms(),
+                                         w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                            return false;
+                        }
+                    }
+                    else if (cudaEventQuery(st->adapt_ev) != cudaSuccess) return true;
                 }
             for (auto& st : stages) st->adapt_live = false;
             unpin_blobs(pin_live);
@@ -10082,6 +10293,7 @@ int main(int argc, char** argv) {
                 drive.d.res_dirty = false;
                 drive.d.res_dirty_idx.clear();
             }
+            return true;
         };
         // Where the tier does not wait for its copies (STRATA_ADAPT_NOWAIT=1, STRATA_ADAPT_LAG > 1), its evictions reach
         // the device's tables before the next window: adapt() marks them non-resident at once, apply_pending uploads
@@ -10576,12 +10788,27 @@ int main(int argc, char** argv) {
             if (any) a_mark(ahomes[(size_t) hi]);
         };
         auto a_ready = [&](bool wait) -> bool {   // the job and its copies are done
-            if (wait) ajob->wait();
+            if (wait) {
+                if (!ajob->wait(lockup_timeout_ms())) {   // the job never finished: a wedged device or storage read
+                    std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                                 lockup_timeout_ms());
+                    a_err = true;   // the caller checks a_err right after this returns
+                }
+            }
             else if (!ajob->idle()) return false;
             for (AHome& h : ahomes)
                 if (h.used) {
                     const strata::core::OnDevice on(h.dev);
-                    if (wait) { if (cudaEventSynchronize(h.ev) != cudaSuccess) a_err = true; }
+                    if (wait) {
+                        cudaError_t ev_err = cudaSuccess;
+                        const EvWait w = cuda_event_wait_ms(h.ev, lockup_timeout_ms(), &ev_err);
+                        if (w != EvWait::kDone) {
+                            std::fprintf(stderr, "strata serve: adaptive tier: a copy did not land within %d ms (%s)\n",
+                                         lockup_timeout_ms(),
+                                         w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                            a_err = true;   // the caller checks a_err right after this returns
+                        }
+                    }
                     else if (const cudaError_t q = cudaEventQuery(h.ev); q == cudaErrorNotReady) return false;
                     else if (q != cudaSuccess) a_err = true;
                 }
@@ -10648,7 +10875,12 @@ int main(int argc, char** argv) {
                 case AState::Pick:   // (pipelined) step 1: the copies back wait for the choice, then for their card's gap
                     if (!ajob->idle()) {
                         if (!drain) return true;
-                        ajob->wait();
+                        if (!ajob->wait(lockup_timeout_ms())) {   // the job never finished: the round cannot go on
+                            std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                                         lockup_timeout_ms());
+                            a_err = true;
+                            return false;
+                        }
                     }
                     a_picked();
                     continue;
@@ -10746,10 +10978,13 @@ int main(int argc, char** argv) {
         // slot the K/V is lent.  A failed refill is surfaced as ERR at the next tick (a_err).
         auto adapt_quiesce = [&] {
             cudaDeviceSynchronize();
-            apply_pending(true);
+            if (!apply_pending(true)) a_err = true;   // the copies never landed: the tier is wedged
             if (!adapt_tick(true)) {   // a failed round still has copies in flight: they land before any slot moves
                 a_err = true;
-                if (ajob) ajob->wait();
+                if (ajob && !ajob->wait(lockup_timeout_ms())) {
+                    std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                                 lockup_timeout_ms());
+                }
                 cudaDeviceSynchronize();
             }
         };
@@ -10758,7 +10993,11 @@ int main(int argc, char** argv) {
         // job's work is the host's alone, so the wait for it ends.
         auto a_pl_settle = [&]() {
             if (!ajob || !a_pl_idle) return;
-            ajob->wait();
+            if (!ajob->wait(lockup_timeout_ms())) {   // the job never finished: the round cannot go on
+                std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                             lockup_timeout_ms());
+                a_err = true;
+            }
             bool idle = true;
             for (int st = 0; st < (int) ahomes.size(); ++st) idle = idle && a_pl_idle(st);
             if (idle) {
@@ -11547,7 +11786,10 @@ int main(int argc, char** argv) {
                 }
                 ++bt_adapt_rounds;
                 bt_adapt_swaps += (int64_t) pending.size();
-                apply_pending(true);   // the copies land and the tables follow (the next window plans from them)
+                if (!apply_pending(true)) {   // the copies land and the tables follow (the next window plans from them)
+                    std::printf("ERR an adaptive refill failed\n");
+                    return false;
+                }
                 bt_adapt_wait += msd(wa, Clock::now());
             }
             strata::core::progress().busy.store(was_busy);
@@ -11963,7 +12205,7 @@ int main(int argc, char** argv) {
                 strata::core::progress_at(save ? "saving a session" : "restoring a session");
                 if (path.empty()) { refuse("missing path"); continue; }
                 if (!stages.empty() || multi_gpu) { refuse("session files do not support --layer-split"); continue; }
-                if (o.peer_device >= 1) { refuse("session files do not support --peer-device"); continue; }
+                if (peer_active) { refuse("session files do not support --peer-device"); continue; }
                 if (o.batch > 0) { refuse("session files do not support --batch (parallel requests)"); continue; }
                 if (o.prompt_cache <= 0) { refuse("session files need --prompt-cache > 0"); continue; }
                 if (!ver.wait_commit(err)) {
@@ -13803,7 +14045,10 @@ int main(int argc, char** argv) {
                 if (pr_on) { pr_prev_end = Clock::now(); pr_have_prev = true; }   // for the next read's lead-in
                 return true;
             };
-            apply_pending(true);
+            if (!apply_pending(true)) {   // the round's copies never landed: the device is wedged
+                std::printf("ERR an adaptive refill failed\n");
+                return 1;
+            }
             if (!adapt_tick(true)) {   // --adapt-async: the round in flight lands before the prompt lends any slot
                 std::printf("ERR an adaptive refill failed\n");
                 return 1;
@@ -14193,7 +14438,7 @@ int main(int argc, char** argv) {
                     strata::core::release_gpu_waits(stderr);
                     if (pl_adapt_thr.joinable()) pl_adapt_thr.join();
                     if (ajob) {
-                        ajob->wait();
+                        ajob->wait(lockup_timeout_ms());   // bounded: the error path must not hang either
                         a_pl_idle = nullptr;
                     }
                     std::printf("ERR %s\n", m.c_str());
@@ -14819,7 +15064,10 @@ int main(int argc, char** argv) {
                     // (resident RAM mode: the staged evicted experts look committed to the planner at once, the RAM
                     // copy's places stay as they are until the copies have landed; see soft_commit_exchanges)
                     if (src.complement_ready() && !src.soft_commit_exchanges()) {
-                        apply_pending(true);   // not possible here: the plain wait
+                        if (!apply_pending(true)) {   // not possible here: the plain wait
+                            std::printf("ERR an adaptive refill failed\n");
+                            return 1;
+                        }
                     } else {
                         for (const auto& [i, slot] : pending) host_res[(size_t) i] = slot;
                         res_upload();
@@ -14828,7 +15076,12 @@ int main(int argc, char** argv) {
                         agate.active.store(true, std::memory_order_release);
                     }
                 }
-                else if (pending.empty() || ++pending_age >= adapt_lag()) apply_pending(true);
+                else if (pending.empty() || ++pending_age >= adapt_lag()) {
+                    if (!apply_pending(true)) {
+                        std::printf("ERR an adaptive refill failed\n");
+                        return 1;
+                    }
+                }
                 // STRATA_RAM_ADAPT=<n> (opt-in, the resident RAM mode on one GPU): the RAM copy is chosen once, at
                 // start, so an expert it does not hold is read from the file every time the conversation routes to
                 // it.  With this, before a window and while no adaptive round is in flight, up to n experts the windows
@@ -14895,7 +15148,10 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
                 }
-                if (aflipped) apply_pending(true);   // 0.1.43: every layer's copies were waited for in the window; the bookkeeping now
+                if (aflipped && !apply_pending(true)) {   // 0.1.43: every layer's copies were waited for in the window; the bookkeeping now
+                    std::printf("ERR an adaptive refill failed\n");
+                    return 1;
+                }
                 // Diagnostics (as in generate): STRATA_DUMP_FIRST_LOGITS=<path> writes the logits of each request's first
                 // window to <path>.<n>, so the prompt paths (a peer card's share, a split) can be compared by KL
                 if (first_window) {
@@ -15124,6 +15380,9 @@ int main(int argc, char** argv) {
                         const int64_t q4b = (int64_t) strata::kernels::kv_q4_bytes_per_head((int) qs.head_dim);
                         a = {{h ? st.host.k_q : st.k_q, kvb}, {h ? st.host.v_q4 : st.v_q4, q4b},
                              {h ? st.host.k_scale : st.k_scale, scb}};
+                    } else if (st.kv_fp8) {
+                        a = {{h ? st.host.k_fp8 : st.k_fp8, kvb}, {h ? st.host.v_fp8 : st.v_fp8, kvb},
+                             {h ? st.host.k_scale : st.k_scale, scb}, {h ? st.host.v_scale : st.v_scale, scb}};
                     } else if (st.kv_int8) {
                         a = {{h ? st.host.k_q : st.k_q, kvb}, {h ? st.host.v_q : st.v_q, kvb},
                              {h ? st.host.k_scale : st.k_scale, scb}, {h ? st.host.v_scale : st.v_scale, scb}};
@@ -16010,16 +16269,25 @@ int main(int argc, char** argv) {
         cudaEvent_t adapt_ev = nullptr;
         cudaEventCreateWithFlags(&adapt_ev, cudaEventDisableTiming);
         int64_t adapt_rounds = 0;   // counted here: `rounds` is declared below the adapt lambda
-        auto apply_pending = [&](bool wait) {
-            if (pending.empty()) return;
+        auto apply_pending = [&](bool wait) -> bool {
+            if (pending.empty()) return true;
             // STRATA_TRACE_ADAPT=1: whether a round's copies had landed when the next window read the table
             static const bool trace_pending = std::getenv("STRATA_TRACE_ADAPT") != nullptr;
-            if (wait) cudaEventSynchronize(adapt_ev);
+            if (wait) {
+                cudaError_t ev_err = cudaSuccess;
+                const EvWait w = cuda_event_wait_ms(adapt_ev, lockup_timeout_ms(), &ev_err);
+                if (w != EvWait::kDone) {
+                    std::fprintf(stderr, "strata generate: the refill copies did not land within %d ms (%s)\n",
+                                 lockup_timeout_ms(),
+                                 w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                    return false;
+                }
+            }
             else if (cudaEventQuery(adapt_ev) != cudaSuccess) {
                 if (trace_pending)
                     std::fprintf(stderr, "strata: PENDING not landed, %zu stay non-resident this window\n",
                                  pending.size());
-                return;
+                return true;
             }
             if (trace_pending)
                 std::fprintf(stderr, "strata: PENDING landed, %zu experts become resident\n", pending.size());
@@ -16039,6 +16307,7 @@ int main(int argc, char** argv) {
                 drive.d.res_dirty = false;
                 drive.d.res_dirty_idx.clear();
             }
+            return true;
         };
         // Plan v0.3 P6: the VRAM tier follows the conversation.  Candidates are missing experts routed at least
         // twice (decayed); each is paired with its layer's least-routed resident expert and swapped when it was
@@ -16245,7 +16514,12 @@ int main(int argc, char** argv) {
             // expert ran on the GPU or the CPU (they round differently) depended on the copy's timing
             // (STRATA_ADAPT_NOWAIT=1: 0.1.37's non-blocking query, the A/B)
             if (adapt_nowait()) apply_pending(false);
-                else if (pending.empty() || ++pending_age >= adapt_lag()) apply_pending(true);
+                else if (pending.empty() || ++pending_age >= adapt_lag()) {
+                    if (!apply_pending(true)) {
+                        std::fprintf(stderr, "strata generate: the adaptive tier's copies did not land\n");
+                        return 1;
+                    }
+                }
             if (use_mtp && mtp.prob() && !from_sfx && T_mtp > 1 && o.spec_corrupt <= 0) ver.set_spec_q(mtp.spec_q(), T_mtp - 1);
             if (!ver.run(T, window.data(), p, &drive_pool_multi, &drive, outv.data(), err)) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());
@@ -16279,7 +16553,8 @@ int main(int argc, char** argv) {
             while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
             if (native_dump != nullptr) {
                 const int64_t remaining = max_new - (int64_t) produced.size();
-                const int accepted_rows = native_dump_guard::accepted_rows(outv, a + 1, o.stop_eos, o.eos_ids);
+                const int accepted_rows =
+                    strata::program::native_dump_guard::accepted_rows(outv, a + 1, o.stop_eos, o.eos_ids);
                 const int emit_rows =
                     (int) std::max<int64_t>(0, std::min<int64_t>(accepted_rows, remaining));
                 for (int t = 0; t < emit_rows; ++t) {

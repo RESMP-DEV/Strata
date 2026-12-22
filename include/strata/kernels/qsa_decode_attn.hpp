@@ -29,6 +29,8 @@ struct QsaAttnPools {
     const uint16_t* v_scale = nullptr;
     const uint8_t* k_q4 = nullptr;      ///< q4_0 block_q4_0 [page][kv_head][page_size][head_dim / 32 * 18]
     const uint8_t* v_q4 = nullptr;
+    const uint8_t* k_fp8 = nullptr;     ///< fp8 E4M3fn codes, same layout as k_q (uses k_scale/v_scale)
+    const uint8_t* v_fp8 = nullptr;
     const int32_t* page_table = nullptr;
 };
 

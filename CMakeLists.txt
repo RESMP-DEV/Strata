@@ -293,6 +293,14 @@ if(STRATA_BUILD_TESTS)
   add_executable(kv_coordinator_test src/core/kv_coordinator_test.cpp)
   target_link_libraries(kv_coordinator_test PRIVATE strata_kv_tier)
   add_test(NAME kv_coordinator_test COMMAND kv_coordinator_test)
+  # the storage read's bounded wait: a read that never completes must fail the reader, not hang it (host only)
+  add_executable(direct_file_timeout_test src/platform/direct_file_timeout_test.cpp src/platform/direct_file.cpp)
+  target_include_directories(direct_file_timeout_test PRIVATE include)
+  add_test(NAME direct_file_timeout_test COMMAND direct_file_timeout_test)
+  # the KV tier's bounded wait: a store that never answers must fail the request, not hang it (host only)
+  add_executable(kv_coordinator_wait_test src/core/kv_coordinator_wait_test.cpp)
+  target_link_libraries(kv_coordinator_wait_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_coordinator_wait_test COMMAND kv_coordinator_wait_test)
   # the session's ownership of the coordinators and the tier's opt-in contract
   add_executable(kv_tier_session_test src/core/kv_tier_session_test.cpp)
   target_link_libraries(kv_tier_session_test PRIVATE strata_kv_tier)
@@ -475,6 +483,7 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
                           src/kernels/cuda/native_qsa_score.cu
                           src/kernels/cuda/ple.cu
                           src/kernels/cuda/kv_q8.cu
+                          src/kernels/cuda/kv_fp8.cu
                           src/kernels/cuda/kv_stream.cu
                           src/kernels/cuda/kv_q4.cu
                           src/kernels/cuda/fused_gr.cu
@@ -816,6 +825,14 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     )
     target_link_libraries(strata PRIVATE ${STRATA_HOST_STDCXX})
   endif()
+
+  # The engine's bounded waits (the request path).  The program TU is compiled into the test, so the classes under
+  # test are the engine's own: the adaptive tier's job, the checkpoint's stage threads, and the bounded CUDA event
+  # wait.  The test needs a CUDA-capable host (the TU includes the CUDA runtime headers).
+  add_executable(lockup_bounds_test src/program/lockup_bounds_test.cpp)
+  target_include_directories(lockup_bounds_test PRIVATE ${_strata_gpu_include_directories})
+  target_link_libraries(lockup_bounds_test PRIVATE strata_engine strata_prefill strata_spec ${_strata_gpu_runtime_target})
+  add_test(NAME lockup_bounds_test COMMAND lockup_bounds_test)
 
   # NEW-MODELS-PLAN.md T1: Qwen3.6-35B-A3B's reference path (one GPU, the model resident, plain kernels), checked
   # against llama.cpp by tools/qwen35/; the engine itself does not run the family yet
@@ -1330,6 +1347,15 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
   target_link_libraries(kv_q8_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
   add_test(NAME kv_q8_parity COMMAND kv_q8_parity)
 
+  # Emulated FP8 KV storage + E4M3fn/E5M2 codecs vs host reference and FP16/FP32 paths (GPU + host, no model).
+  add_executable(kv_fp8_parity src/kernels/kv_fp8_parity.cpp)
+  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
+    target_compile_definitions(kv_fp8_parity PRIVATE STRATA_ENABLE_CUDA=1)
+  endif()
+  target_include_directories(kv_fp8_parity PRIVATE ${_strata_gpu_include_directories})
+  target_link_libraries(kv_fp8_parity PRIVATE strata_kernels ${_strata_gpu_runtime_target})
+  add_test(NAME kv_fp8_parity COMMAND kv_fp8_parity)
+
   # KV streaming (docs/kv-streaming-design.md): streamed vs resident attention, bitwise (GPU, synthetic, no model).
   add_executable(kv_stream_parity src/kernels/kv_stream_parity.cpp)
   target_include_directories(kv_stream_parity PRIVATE ${_strata_gpu_include_directories})
@@ -1499,6 +1525,10 @@ if(STRATA_BUILD_TESTS OR STRATA_BUILD_CONVERSATION_TESTS)
   add_executable(bf16_bits_test src/kernels/bf16_bits_test.cpp)
   target_include_directories(bf16_bits_test PRIVATE include)
   add_test(NAME bf16_bits_test COMMAND bf16_bits_test)
+  # E4M3fn/E5M2 codecs + host FP8 KV quant/dequant + outlier comparison vs INT8 (header-only, CPU)
+  add_executable(kv_fp8_parity_host src/kernels/kv_fp8_parity.cpp)
+  target_include_directories(kv_fp8_parity_host PRIVATE include)
+  add_test(NAME kv_fp8_parity_host COMMAND kv_fp8_parity_host)
   # the batch window's row layout (a slot's group of proposed rows, the layer split's hand-off capacity; header-only, CPU)
   add_executable(batch_rows_test tests/core/batch_rows_test.cpp)
   target_include_directories(batch_rows_test PRIVATE include)
