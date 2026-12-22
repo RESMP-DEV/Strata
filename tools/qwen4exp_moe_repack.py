@@ -77,8 +77,8 @@ def require_distinct_directories(source: Path, output: Path) -> None:
     by file identity.
     """
     try:
-        source_resolved = source.expanduser().resolve()
-        output_resolved = output.expanduser().resolve()
+        source_resolved = source.resolve()
+        output_resolved = output.resolve()
         same_directory = source_resolved == output_resolved
         if not same_directory:
             with contextlib.suppress(OSError):

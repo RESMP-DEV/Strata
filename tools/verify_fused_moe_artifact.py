@@ -257,11 +257,13 @@ def write_receipt(path: Path, text: str) -> OSError | None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    receipt_is_input = False
     # A failed run must not leave an earlier passing receipt on disk: remove it
     # before verification starts, and write the failure payload in its place.
     try:
         if args.receipt:
-            if receipt_names_input(args.receipt, args.linearized, args.fused):
+            receipt_is_input = receipt_names_input(args.receipt, args.linearized, args.fused)
+            if receipt_is_input:
                 raise VerificationError(f"--receipt {args.receipt} names an input artifact file")
             args.receipt.unlink(missing_ok=True)
         payload = verify(args.linearized, args.fused, max_experts=args.max_experts)
@@ -272,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
             "error": f"{type(error).__name__}: {error}",
         }
         print(json.dumps(failure, indent=2, sort_keys=True))
-        if args.receipt:
+        if args.receipt and not receipt_is_input:
             write_error = write_receipt(
                 args.receipt, json.dumps(failure, indent=2, sort_keys=True) + "\n"
             )

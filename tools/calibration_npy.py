@@ -151,7 +151,7 @@ def validate_source_receipt(
     try:
         source_sequences = int(source.get("sequences", -1))
         source_sequence_length = int(source.get("sequence_length", -1))
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise CalibrationError(
             f"{path}: source receipt sequences and sequence_length must be integers"
         ) from error
