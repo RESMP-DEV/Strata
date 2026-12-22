@@ -2,8 +2,18 @@
 rem Strata for Windows: the first run installs everything and starts the model; later runs just start it.
 rem Needs only an NVIDIA or AMD graphics driver. Python is installed for your user account if it is missing (no admin needed).
 setlocal
+rem Python reads and writes text as UTF-8, not in the Windows code page (cp1251, cp866, ...): a folder or user name with Cyrillic or other letters stays intact (#3202).
+set "PYTHONUTF8=1"
 title Strata
 cd /d "%~dp0"
+rem the Terminal's sources and everything setup writes live in terminal\ (0.2.16 layout); an older clone's .venv moves there once
+if exist "terminal\setup.py" (
+  if not exist "terminal\.venv" if exist ".venv\Scripts\python.exe" move ".venv" "terminal\.venv" >nul
+  cd /d "%~dp0terminal"
+)
+rem A bundled Python runtime (the python\ folder of the terminal archive) is used when it is there: nothing to find,
+rem install or download. (START-HERE.bat --setup, --update)
+if exist "python\python.exe" goto bundled
 if exist ".venv\Scripts\python.exe" goto run
 
 call :findpy
@@ -12,20 +22,12 @@ echo.
 echo  Python 3.10 or newer is not installed. Installing Python 3.12 for your user account ...
 where winget >nul 2>nul
 if errorlevel 1 goto pyorg
-echo  Installing Python with winget ^(up to 15 minutes^) ...
-rem #1608: the step is bounded: a winget that hangs is stopped, and the other way is tried
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = Start-Process -FilePath winget -ArgumentList 'install','-e','--id','Python.Python.3.12','--scope','user','--silent','--source','winget','--accept-package-agreements','--accept-source-agreements','--disable-interactivity' -PassThru -NoNewWindow; if (-not $p.WaitForExit(900000)) { $p.Kill(); exit 124 }; exit $p.ExitCode"
-if errorlevel 124 (
-  echo  winget did not finish in 15 minutes ^(it was stopped^). Trying the other way ...
-) else if errorlevel 1 (
-  echo  winget did not install Python. Trying the other way ...
-)
+winget install -e --id Python.Python.3.12 --scope user --silent --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
 call :findpy
 if defined PY goto venv
 :pyorg
-echo  Downloading the Python installer from python.org ^(about 25 MB, up to 10 minutes^) ...
-rem #1608: the download is bounded: a download that hangs is stopped and the step below says what to do
-powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -TimeoutSec 600 https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile \"$env:TEMP\strata-python-setup.exe\""
+echo  Downloading the Python installer from python.org ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe -OutFile \"$env:TEMP\strata-python-setup.exe\""
 if exist "%TEMP%\strata-python-setup.exe" "%TEMP%\strata-python-setup.exe" /quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1 Include_test=0
 call :findpy
 if defined PY goto venv
@@ -44,10 +46,24 @@ echo  Could not create the Python environment in .venv
 pause
 exit /b 1
 
+:bundled
+set "PYTHONNOUSERSITE=1"
+set "PYTHONHOME="
+set "PYTHONPATH="
+rem one block, read before it runs: setup.py --update pulls the newest code, which can change this very file
+(
+  "python\python.exe" setup.py %*
+  if errorlevel 1 pause
+  exit /b
+)
+
 :run
-".venv\Scripts\python.exe" setup.py %*
-if errorlevel 1 pause
-exit /b
+rem one block, read before it runs: setup.py --update pulls the newest code, which can change this very file
+(
+  ".venv\Scripts\python.exe" setup.py %*
+  if errorlevel 1 pause
+  exit /b
+)
 
 :findpy
 rem the py launcher first, then python on PATH (not the Microsoft Store stub), then the usual per-user folders
