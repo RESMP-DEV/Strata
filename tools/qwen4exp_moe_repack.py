@@ -431,6 +431,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    args.source = args.source.expanduser()
+    args.output = args.output.expanduser()
+    if args.receipt:
+        args.receipt = args.receipt.expanduser()
     try:
         summary = repack(args.source, args.output, max_shard_bytes=args.max_shard_bytes)
     except (RepackError, OSError, json.JSONDecodeError, KeyError) as error:
