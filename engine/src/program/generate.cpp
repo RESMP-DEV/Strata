@@ -230,6 +230,12 @@ using DraftReady = DraftControl::Readiness;
 #include "strata/core/vram_request_notice.hpp"
 #include "strata/core/device.hpp"
 #include "strata/core/emulate.hpp"
+// RESMP-DEV Class B engine features (all strictly opt-in: disabled unless their flag/env is set).
+#include "strata/core/entropy.hpp"
+#include "strata/core/kv_tier_hooks.hpp"
+#include "strata/core/kv_tier_session.hpp"
+#include "strata/routing/trace.hpp"
+#include "strata/trace/mtp_features.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX   // gguf_reader.hpp includes windows.h
 #endif
@@ -269,6 +275,7 @@ using DraftReady = DraftControl::Readiness;
 #include "strata/core/rtx30_q4_draft.hpp"
 #include "strata/core/rtx30_serving_policy.hpp"
 #endif  // STRATA_RTX30_CUDA
+
 // REVIEW-NV M3: the engine's main card takes the #8211 drafting / batching defaults (a CUDA card of the strata/core/nv8211.hpp table).  Set once at
 // start; false on HIP, Metal and SYCL, which keep the 0.1.75.1 defaults (STRATA_SUFFIX_SHADOW, STRATA_BATCH_WIDE_DF2, STRATA_BATCH_ASYNC_COMMIT,
 // STRATA_SOLO_DF2_DEFER, the pipelined-groups MTP rows and the suffix index; each switch still wins in both directions).
@@ -344,6 +351,126 @@ void dense_take_back();
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+// ---- STRATA_ENTROPY=<file>: the plain per-token loop's entropy trace (RESMP-DEV Class B, opt-in) ----
+//
+// The same line the windowed path writes from the device (verify.cpp's STRATA_ENTROPY):
+//     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
+// with the position the cell of the token the row PRODUCED (row cell + 1).  The file is truncated when the
+// process opens it, so the trace holds one run.  Off unless STRATA_ENTROPY names a file.
+namespace {
+
+bool entropy_trace_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_ENTROPY");
+        return e != nullptr && e[0] != '\0' && e[0] != '0';
+    }();
+    return on;
+}
+
+std::FILE* entropy_trace_file() {
+    static std::FILE* f = [] {
+        const char* e = std::getenv("STRATA_ENTROPY");
+        if (e == nullptr || e[0] == '\0' || e[0] == '0') return (std::FILE*) nullptr;
+        std::FILE* h = std::fopen(e, "w");
+        if (h == nullptr) std::fprintf(stderr, "strata generate: cannot open the entropy trace %s\n", e);
+        return h;
+    }();
+    return f;
+}
+
+void entropy_trace(long long row_cell, const float* logits, int64_t n) {
+    std::FILE* f = entropy_trace_file();
+    if (f == nullptr || logits == nullptr) return;
+    const strata::core::EntropyStats s = strata::core::entropy_stats(logits, (size_t) n);
+    std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", row_cell + 1, s.h_bits, s.h_norm, s.branching,
+                 s.p_top1);
+    std::fflush(f);
+}
+
+// ---- --dump-prefill-routing PATH: the batched-prefill routing trace v2 (RESMP-DEV Class B) ----
+//
+// Writes the routing of every MoE layer of every batched-prefill chunk with the phase-separated v2 container
+// (strata/routing/trace.hpp, magic "SPF2" - deliberately distinct from the expert-profile "STRP" format).
+// Separate from upstream's --dump-routing: the old trace has no header or phase field and writes per-token
+// records, while this one records whole chunks with the request ordinal.  A layer split can call from concurrent
+// stage threads, so the FILE* and counters are serialized here rather than in Prefill.
+struct PrefillRoutingDump {
+    std::FILE* file = nullptr;
+    std::mutex mutex;
+    int64_t chunk_records = 0;
+    int64_t routed_positions = 0;
+    uint64_t current_request_id = 0;
+    uint64_t last_request_id = 0;
+    bool request_id_valid = false;
+
+    bool open(const std::string& path, int64_t layers, int64_t top_k, bool one_shot, std::string& err) {
+        if (file != nullptr) {
+            err = "the batched-prefill routing trace is already open";
+            return false;
+        }
+        file = std::fopen(path.c_str(), "wb");
+        if (file == nullptr) {
+            err = "cannot open " + path;
+            return false;
+        }
+        if (!strata::routing::write_trace_header(file, (uint64_t) layers, (uint64_t) top_k, &err)) {
+            std::fclose(file);
+            file = nullptr;
+            if (err.empty()) err = "cannot write the " + path + " header";
+            return false;
+        }
+        current_request_id = 0;
+        last_request_id = 0;
+        request_id_valid = one_shot;
+        return true;
+    }
+
+    void begin_request() {
+        std::lock_guard<std::mutex> lock(mutex);
+        request_id_valid = false;
+        current_request_id = 0;
+    }
+
+    bool callback(int64_t layer, int64_t pos0, int64_t tokens, int64_t top_k, const int32_t* ids,
+                  const float* weights, std::string& err) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!request_id_valid) {
+            ++last_request_id;
+            current_request_id = last_request_id;
+            request_id_valid = true;
+        }
+        if (file == nullptr || !strata::routing::write_batched_prefill_routing(
+                                   file, current_request_id, layer, pos0, tokens, top_k, ids, weights, &err) ||
+            std::fflush(file) != 0) {
+            if (err.empty()) err = "the batched-prefill routing trace failed";
+            return false;
+        }
+        ++chunk_records;
+        routed_positions += tokens;
+        return true;
+    }
+
+    bool close(std::string& err) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (file == nullptr) return true;
+        const bool flush_ok = std::fflush(file) == 0;
+        const bool close_ok = std::fclose(file) == 0;
+        file = nullptr;
+        if (!flush_ok || !close_ok) {
+            err = "cannot close the batched-prefill routing trace";
+            return false;
+        }
+        return true;
+    }
+
+    ~PrefillRoutingDump() {
+        std::string ignored;
+        (void) close(ignored);
+    }
+};
+
+}  // namespace
 
 // STRATA_DF2_TAP_DUMP=FILE (research, off by default): every prompt tap batch the DFlash2 context takes is appended to FILE as
 // int64 pos0, int64 rows, then rows x floats_per_row float32 (the tap rows [rows][taps][n_embd]), for the layer-major / chunk-major
@@ -1128,6 +1255,11 @@ struct Options {
     bool kv_given = false;             ///< --kv was on the command line (the Metal build says what its int8-only KV does with another value)
     int64_t kv_resident = 0;           ///< KV streaming: resident cells per QSA layer (0: all in VRAM)
     bool kv_grow = false;              ///< the elastic K/V (--kv-grow, STRATA_KV_GROW=1; kvg_ensure)
+    /// RESMP-DEV Class B disaggregated KV tier (opt-in): --kv-tier PATH turns on the cold store; the L1 group
+    /// cache per layer defaults to 1; --kv-tier-async opts into the background store worker.  Off by default.
+    std::string kv_tier;
+    int32_t kv_tier_l1 = 0;
+    bool kv_tier_async = false;
     std::string dump_residual;
     /// The head input, `bb.mixed`.  It exists so the head can be SPLIT: steps 1-4 (the per-stream norm, the two
     /// bf16 projections and the stream mean) recompute cheaply in Python, and only the 794 MB GEMV does not.
@@ -1146,6 +1278,10 @@ struct Options {
     /// candidate VRAM expert cache is computed from, and it needs no new kernels - the doorbell already
     /// publishes exactly this much to pinned memory.
     std::string dump_routing;
+    /// RESMP-DEV Class B: the phase-separated batched-prefill routing trace v2 (distinct "SPF2" magic, not STRP).
+    std::string dump_prefill_routing;
+    /// RESMP-DEV Class B: the STFH v1 MTP residual feature trace (prompt chunks and post-verify windows).
+    std::string dump_mtp_features;
     bool no_capture = false;          // run the layers directly instead of replaying graphs
     bool no_pool = false;             // skip the CPU expert pool: the GPU-only floor
     bool sync_every_layer = false;
@@ -1584,6 +1720,9 @@ void usage() {
                  "                       cache holds the rest, giving slots back as the context grows (one GPU, with\n"
                  "                       --expert-profile; STRATA_KV_GROW=1/0 also). Default: the whole --max-context\n"
                  "                       allocated at start\n"
+                 "  --kv-tier PATH       opt-in disaggregated KV cold store directory (needs --kv-resident; one\n"
+                 "                       file per QSA layer). --kv-tier-l1 N bounds the group cache per layer;\n"
+                 "                       --kv-tier-async opts into the background store worker\n"
                  "  --stream-token       enqueue token work on the session stream (experimental)\n"
                  "  --check-logits       copy and check all logits in the stream-token path\n"
                  "  --gr-fp32-activations  experimental CUDA-oracle GR activation precision\n"
@@ -1632,6 +1771,10 @@ void usage() {
                  "  --dump-layers PATH   write R after EVERY layer, per position: the C1 bisection ladder\n"
                  "  --dump-halves PATH   write both halves' block_out and inject per layer: the half bisection\n"
                  "  --dump-routing PATH  write the routed expert ids and weights per layer per position (P0.S8)\n"
+                 "  --dump-prefill-routing PATH  write the batched-prefill routing trace v2 (phase-separated,\n"
+                 "                       magic SPF2; needs a multi-token batched prefill, refuses --batch)\n"
+                 "  --dump-mtp-features PATH  write the STFH v1 MTP residual trace at prompt chunks and\n"
+                 "                       post-verify windows (refuses --batch)\n"
                  "  --no-capture         run the layers directly instead of replaying graphs\n"
                  "  --shared-late        A/B: shared expert after the CPU pool (default: overlapped with it)\n"
                  "  --keep-canonical     A/B: also load canonical copies of natively served tensors (more VRAM)\n"
@@ -4635,6 +4778,8 @@ int main(int argc, char** argv) {
         else if (a == "--dump-layers") o.dump_layers = next("--dump-layers");
         else if (a == "--dump-halves") o.dump_halves = next("--dump-halves");
         else if (a == "--dump-routing") o.dump_routing = next("--dump-routing");
+        else if (a == "--dump-prefill-routing") o.dump_prefill_routing = next("--dump-prefill-routing");
+        else if (a == "--dump-mtp-features") o.dump_mtp_features = next("--dump-mtp-features");
         else if (a == "--ple-gguf") o.ple_gguf = next("--ple-gguf");
         else if (a == "--no-ple") o.no_ple = true;
         else if (a == "--ple-io") { o.ple_io = next("--ple-io"); o.ple_io_explicit = true; }
@@ -4644,6 +4789,9 @@ int main(int argc, char** argv) {
         else if (a == "--ple-sync-submit") o.ple_sync_submit = true;
         else if (a == "--kv") { o.kv = next("--kv"); o.kv_given = true; }
         else if (a == "--kv-resident") o.kv_resident = std::atoll(next("--kv-resident"));
+        else if (a == "--kv-tier") o.kv_tier = next("--kv-tier");
+        else if (a == "--kv-tier-l1") o.kv_tier_l1 = (int32_t) std::atoll(next("--kv-tier-l1"));
+        else if (a == "--kv-tier-async") o.kv_tier_async = true;
         else if (a == "--kv-grow") o.kv_grow = true;
         else if (a == "--no-kv-grow") o.kv_grow = false;
         else if (a == "--stream-token") o.stream_token = true;
@@ -6145,6 +6293,51 @@ int main(int argc, char** argv) {
         return 2;
     }
     strata::core::qsa_set_kv_resident(o.kv_resident);
+    // RESMP-DEV Class B opt-in features: the disaggregated KV cold tier and the two traces.  Every check here
+    // is a refusal of an unsupported combination; with the flags unset nothing below runs.
+    if (o.kv_tier_async && o.kv_tier.empty()) {
+        std::fprintf(stderr, "strata generate: --kv-tier-async needs --kv-tier\n");
+        return 2;
+    }
+    if (!o.kv_tier.empty()) {
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906) || defined(STRATA_GPU_METAL)
+        std::fprintf(stderr, "strata generate: --kv-tier is not available in HIP/Metal builds: the verify commit/resolve "
+                             "hooks are intentionally excluded from that backend\n");
+        return 2;
+#else
+        if (o.kv_resident <= 0) {
+            std::fprintf(stderr, "strata generate: --kv-tier needs --kv-resident: the cold tier publishes the "
+                                 "layer's host copy, and only a streamed layer has one\n");
+            return 2;
+        }
+        if (o.batch > 0 || multi_gpu) {
+            std::fprintf(stderr, "strata generate: --kv-tier needs the serial single-stage path: its stage/slot-scoped "
+                                 "coordinators and the commit-boundary hooks do not run on --batch or a layer split\n");
+            return 2;
+        }
+        if (o.kv_tier_l1 <= 0) o.kv_tier_l1 = 1;
+        std::fprintf(stderr, "strata generate: the KV cold tier is on (--kv-tier %s, %d L1 group%s per layer, %s)\n",
+                     o.kv_tier.c_str(), o.kv_tier_l1, o.kv_tier_l1 == 1 ? "" : "s",
+                     o.kv_tier_async ? "async" : "synchronous");
+#endif
+    }
+    if (!o.dump_mtp_features.empty() && o.batch > 0) {
+        std::fprintf(stderr, "strata generate: --dump-mtp-features refuses --batch: concurrent slots have no single "
+                             "residual row set\n");
+        return 2;
+    }
+    if (!o.dump_prefill_routing.empty() && o.batch > 0) {
+        std::fprintf(stderr, "strata generate: --dump-prefill-routing refuses --batch: a yielded or partial prompt "
+                             "has no single chunk record\n");
+        return 2;
+    }
+#if defined(STRATA_GPU_METAL)
+    if (!o.dump_mtp_features.empty() || !o.dump_prefill_routing.empty()) {
+        std::fprintf(stderr, "strata generate: --dump-mtp-features and --dump-prefill-routing are unsupported on "
+                             "the Metal path\n");
+        return 2;
+    }
+#endif
     // Prompt lookup (the suffix drafter, on by default): the MTP keeps its --spec windows and a lookup window may be
     // up to 2 tokens longer; the draft policy (strata/spec/draft_policy.hpp) takes one only where it pays. Code
     // edits +6-11%, ordinary text unchanged (bench/results/2026-09-27-spec). --suffix-draft 0 turns it off.
@@ -9901,6 +10094,59 @@ int main(int argc, char** argv) {
                                  (long long) (ss.qsa_states[ss.qsa_primary()].n_slots * 4),
                                  (long long) o.max_context, (double) strata::core::qsa_kv_host_bytes() / 1073741824.0);
             }
+            // RESMP-DEV Class B: the disaggregated KV cold tier.  The geometry is known now, so the tier is sized
+            // from the engine's own block layout rather than from a second, hand-written one.  Opt-in (--kv-tier);
+            // with the flag unset this block is skipped and nothing below allocates a store or a thread.
+#if !defined(STRATA_GPU_METAL)
+            if (!o.kv_tier.empty()) {
+                if (g.n_qsa_layers() <= 0) {
+                    std::fprintf(stderr, "strata generate: --kv-tier needs a model with QSA layers\n");
+                    return false;
+                }
+                const strata::core::QsaState& qst = ss.qsa_states[ss.qsa_primary()];
+                if (qst.kv_mode != 1) {
+                    std::fprintf(stderr, "strata generate: --kv-tier needs a streamed KV layer: --kv-resident %lld keeps "
+                                         "every cell in VRAM, and the cold tier publishes the layer's host copy\n",
+                                 (long long) o.kv_resident);
+                    return false;
+                }
+                const strata::core::KvTierLayerGeometry tier_geometry = strata::core::kv_tier_geometry(qst, g);
+                strata::core::KvTierSessionConfig tier_config;
+                tier_config.store_path = o.kv_tier;
+                // The session's identity is a function of its STABLE tuple, not of a random draw: the id is part of
+                // the store's identity, so a random id made every process a different session (the file store
+                // truncated and rewrote itself, and a second process could not read the first one's groups).
+                tier_config.session_id = strata::core::kv_tier_session_id(o.kv_tier, g.n_head_kv, g.head_dim, g.n_head,
+                                                                         o.max_context,
+                                                                         (int64_t) strata::core::qsa_kv_format(qst));
+                // The store's layer identity is the QSA layer INDEX, the same index the serving path passes to the
+                // hooks (the QSA ordinal of a layer within the model's QSA layers), so the two agree.
+                tier_config.layer = 0;
+                tier_config.l1_groups_per_layer = o.kv_tier_l1;
+                tier_config.geometry_id = (uint64_t) g.n_head_kv * 1000003ull + (uint64_t) g.head_dim * 31ull +
+                                          (uint64_t) g.n_head * 7ull + (uint64_t) o.max_context;
+                tier_config.format_id = (uint64_t) strata::core::qsa_kv_format(qst) + 1ull;
+                tier_config.blocks_per_group = strata::core::kKvGroupBlocks;
+                tier_config.block_bytes = tier_geometry.block_bytes;
+                tier_config.runs = tier_geometry.runs;
+                tier_config.async_io = o.kv_tier_async;
+                // The store's directory is a FIXED area, so it is sized for the whole context: the layer's blocks
+                // over the group's blocks.  A group past the capacity is refused, never written over a payload.
+                const int64_t blocks_per_group_cells = strata::core::qsa_shapes(g).idx_block;
+                const int64_t layer_blocks = (o.max_context + blocks_per_group_cells - 1) / blocks_per_group_cells;
+                tier_config.max_groups = (uint64_t) ((layer_blocks + strata::core::kKvGroupBlocks - 1) /
+                                                     strata::core::kKvGroupBlocks);
+                std::string tier_error;
+                if (!strata::core::KvTierSession::enable(tier_config, tier_error)) {
+                    std::fprintf(stderr, "strata generate: the KV cold tier could not be enabled: %s\n", tier_error.c_str());
+                    return false;
+                }
+                std::fprintf(stderr, "strata generate: the KV cold tier is on: %d L1 group(s) per layer, %llu B per block, "
+                                     "%d blocks per group\n",
+                             o.kv_tier_l1, (unsigned long long) tier_geometry.block_bytes,
+                             strata::core::kKvGroupBlocks);
+            }
+#endif
             // the PLE block above built everything but the history, which session_init has just carved
             ss.ple.hist = ss.ple_hist;
             // (#167) generate mode starts from an empty sequence, and nothing else zeroes this state before the prompt
@@ -11251,6 +11497,54 @@ int main(int argc, char** argv) {
     if (wo == nullptr) { std::fprintf(stderr, "strata generate: output.weight is missing\n"); return 1; }
     const int64_t n_vocab = wo->ne1;
 #endif
+    // RESMP-DEV Class B: the STFH v1 MTP residual trace (opt-in, --dump-mtp-features).  The two seams hand over
+    // DEVICE rows; they are copied in bounded host slices so a long prompt chunk never allocates its whole residual
+    // set, and the device that owns the rows is made current first (a layer split's last stage).  `device` -1 means
+    // the caller already runs with that device current (a Prefill::on_chunk callback).
+    strata::trace::MtpFeatureTrace mtp_features;
+    PrefillRoutingDump prefill_routing;
+    const uint64_t mtp_trace_width = (uint64_t) g.hc * (uint64_t) g.n_embd;
+    auto capture_mtp_residual = [&](uint32_t seam, int64_t position, int64_t rows, const float* device_rows,
+                                    int device, std::string& e) -> bool {
+        if (!mtp_features.enabled() || rows <= 0) return true;
+        if (device_rows == nullptr) {
+            e = "--dump-mtp-features: the residual rows are null";
+            return false;
+        }
+        if (rows > (int64_t) UINT32_MAX) {
+            e = "--dump-mtp-features: the residual row count does not fit the record header";
+            return false;
+        }
+        if (!mtp_features.begin_residual(seam, position, (uint32_t) rows, e)) return false;
+        strata::core::OnDevice on(device);
+        constexpr int64_t kSliceRows = 64;
+        static thread_local std::vector<float> host_rows;
+        host_rows.resize((size_t) std::min<int64_t>(rows, kSliceRows) * (size_t) mtp_trace_width);
+        for (int64_t r0 = 0; r0 < rows; r0 += kSliceRows) {
+            const int64_t nr = std::min<int64_t>(kSliceRows, rows - r0);
+            const size_t floats = (size_t) nr * (size_t) mtp_trace_width;
+            if (cudaMemcpy(host_rows.data(), device_rows + (size_t) r0 * (size_t) mtp_trace_width,
+                           floats * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) {
+                e = std::string("--dump-mtp-features: the residual copy failed: ") +
+                    cudaGetErrorString(cudaGetLastError());
+                mtp_features.abort(e);
+                return false;
+            }
+            if (!mtp_features.append_rows(host_rows.data(), (uint32_t) nr, e)) return false;
+        }
+        return mtp_features.end_residual(e);
+    };
+    if (!o.dump_mtp_features.empty()) {
+        std::string trace_err;
+        if (!mtp_features.open(o.dump_mtp_features, mtp_trace_width, (uint64_t) g.n_layers,
+                               (uint64_t) n_vocab, trace_err)) {
+            std::fprintf(stderr, "strata generate: %s\n", trace_err.c_str());
+            return 1;
+        }
+        std::fprintf(stderr, "strata generate: MTP feature trace %s: %llu floats per position, residual records at "
+                             "prompt chunks and post-verify windows\n",
+                     o.dump_mtp_features.c_str(), (unsigned long long) mtp_trace_width);
+    }
     strata::core::NativeHead native_head;
     if (!metal_window_slim && !o.native_head_gguf.empty() && !multi_gpu) {   // a layer split's head is on its last stage
         const auto head_t0 = std::chrono::steady_clock::now();
@@ -17304,6 +17598,29 @@ int main(int argc, char** argv) {
             if (!sp.init(wt, g, ss, prefill_src, &xcache, host_res.data(), o.prefill_chunk, main_cs, err, borrow, borrow_bytes,
                          o.prefill_head_alias))
                 return err.find("do not fit") != std::string::npos ? 2 : 1;
+            // RESMP-DEV Class B: --dump-prefill-routing (opt-in).  The batched prompt is reported by every stage
+            // (a layer split calls from its stage threads), so the same serialized callback goes on all of them.
+            if (!o.dump_prefill_routing.empty()) {
+                if (prefill_routing.file == nullptr) {
+                    if (o.prefill_chunk <= 0) {
+                        std::fprintf(stderr, "strata serve: --dump-prefill-routing needs a multi-token batched prefill "
+                                             "(--prefill CHUNK or --prefill auto)\n");
+                        return 2;
+                    }
+                    std::string routing_err;
+                    if (!prefill_routing.open(o.dump_prefill_routing, g.n_layers, K, false, routing_err)) {
+                        std::fprintf(stderr, "strata serve: %s\n", routing_err.c_str());
+                        return 1;
+                    }
+                }
+                auto capture_prefill_routing = [&prefill_routing](int64_t layer, int64_t pos0, int64_t tokens,
+                                                                  int64_t top_k, const int32_t* ids,
+                                                                  const float* weights, std::string& e) -> bool {
+                    return prefill_routing.callback(layer, pos0, tokens, top_k, ids, weights, e);
+                };
+                sp.on_routing = capture_prefill_routing;
+                for (const auto& st : stages) st->sp.on_routing = capture_prefill_routing;
+            }
             if (mtp_room_slots > 0 && room_path == nullptr)   // the drafter's card holds none of the prompt paths
                 std::fprintf(stderr, "strata serve: prompt room: no prompt path runs on CUDA%d, the drafter's card: the "
                                      "prompt reads with its own ring\n", mtp.device());
@@ -19551,6 +19868,11 @@ int main(int argc, char** argv) {
         static const bool split_mtp_batch = strata::program::draft_kv::split_env_on(::strata::program::RuntimeConfig::value("STRATA_SPLIT_MTP_BATCH"));
         sp.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
             strata::core::MtpDrafter& cur_mtp = active_mtp();
+            // RESMP-DEV Class B: the STFH v1 residual trace's prompt-chunk seam (the caller runs with the
+            // owning device current, so the copy uses -1).
+            if (mtp_features.enabled() &&
+                !capture_mtp_residual(strata::trace::kMtpFeaturesSeamPromptChunk, p0, T, R_rows, -1, e))
+                return false;
             // KVA: a chunk the late layers did not compute has no real final rows: its draft cells are neither built
             // nor read (the floor rises before the cells are built, so they are skipped)
             if (use_mtp && cur_mtp.cell_floor_enabled() && sp.kva_floor() > cur_mtp.cell_floor()) cur_mtp.set_cell_floor(sp.kva_floor());
@@ -27321,6 +27643,17 @@ int main(int argc, char** argv) {
                 continue;
             }
             const int64_t n = (int64_t) ids.size();
+            // RESMP-DEV Class B traces are per request: the routing trace advances its request ordinal and the
+            // STFH trace restarts its per-request sequence (and refuses to continue an open/corrupt record).
+            if (!o.dump_prefill_routing.empty()) prefill_routing.begin_request();
+            if (mtp_features.enabled()) {
+                std::string trace_err;
+                if (!mtp_features.begin_request(trace_err)) {
+                    std::printf("ERR %s\n", trace_err.c_str());
+                    std::fflush(stdout);
+                    continue;
+                }
+            }
             // --draft auto: this request's drafter.  Without the DFlash2 drafter loaded every request uses the MTP, as before.
             uint64_t bandit_key = 0;
             if (use_df2 && o.draft_auto) {
@@ -29048,6 +29381,19 @@ int main(int argc, char** argv) {
                     return 1;
                 }
             }
+            // RESMP-DEV Class B: the disaggregated KV tier is per-session, so a request that rewrites every cell
+            // from `resume` on resets the coordinators and the counters before its own cells are published.
+#if !defined(STRATA_GPU_METAL)
+            if (strata::core::kv_tier_session_on()) {
+                std::string tier_error;
+                if (!strata::core::KvTierSession::reset(tier_error)) {
+                    std::printf("ERR the KV tier could not reset for this request: %s\n", tier_error.c_str());
+                    std::fflush(stdout);
+                    return 1;
+                }
+                strata::core::KvTierSession::reset_counters();
+            }
+#endif
             // STRATA_KV_HOST_SHRINK=1: reclaim pinned host K/V steps past this prompt (or longest parked conversation
             // when STRATA_KV_GROW_HOLD=1). Skipped with batch slots because g_kv_lazy spans every session.
             if (strata::core::qsa_kv_host_shrink_on() && bslot_ss.empty()) {
@@ -29576,6 +29922,11 @@ int main(int argc, char** argv) {
                         return p != nullptr ? (int32_t) std::atoi(p) : (int32_t) 248046;
                     }();
                     if (logpos != nullptr && !ver.window_logprobs(nxt.data(), T, q, logpos_extra, logpos, e))
+                        return false;
+                    // every row of a prompt window commits, so the window's full residual set belongs to the trace
+                    if (mtp_features.enabled() &&
+                        !capture_mtp_residual(strata::trace::kMtpFeaturesSeamPostVerify, q, T, ver.final_R_all(),
+                                              ver.device(), e))
                         return false;
                     bool rw_commit = false;
                     if (batch_direct_slot) {
@@ -34920,6 +35271,14 @@ int main(int argc, char** argv) {
                     auto usnap = snapshot_usage();
                     adapt_thr = std::thread([&, u = std::move(usnap)] { strata::platform::name_this_thread("strata-adapt"); strata::aux_cpus::pin_current_thread(); adapt_ok = adapt(u); });
                 }
+                // the committed prefix is the part of the window that belongs to the sequence
+                if (mtp_features.enabled() &&
+                    !capture_mtp_residual(strata::trace::kMtpFeaturesSeamPostVerify, p, a + 1, ver.final_R_all(),
+                                          ver.device(), err)) {
+                    if (adapt_thr.joinable()) adapt_thr.join();
+                    std::printf("ERR %s\n", err.c_str());
+                    return 1;
+                }
                 bool commit_ok = false;
                 if (batch_direct_slot) {
                     std::vector<int> d_keep(bs.size(), 0);
@@ -36560,18 +36919,40 @@ int main(int argc, char** argv) {
 #endif
             std::fprintf(stderr, "\n");
         }
-        if (!o.mtp.empty()) {
-            if (!mtp.bind(wt, &native_head, nullptr, err)) {
+        if (!o.mtp.empty() || mtp_features.enabled()) {
+            if (!o.mtp.empty() && !mtp.bind(wt, &native_head, nullptr, err)) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());
                 return 1;
             }
             prefill.on_chunk = [&](const float* R_rows, int64_t T, int64_t p0, std::string& e) -> bool {
+                // RESMP-DEV Class B: the STFH v1 residual trace's prompt-chunk seam (before the drafter reads the rows).
+                if (mtp_features.enabled() &&
+                    !capture_mtp_residual(strata::trace::kMtpFeaturesSeamPromptChunk, p0, T, R_rows, -1, e))
+                    return false;
+                if (o.mtp.empty()) return true;   // --dump-mtp-features alone: the rows are the only work here
                 if (mtp.cell_floor_enabled() && prefill.kva_floor() > mtp.cell_floor()) mtp.set_cell_floor(prefill.kva_floor());   // KVA
                 // cell i pairs R_i with the token at i + 1 (every such token is in the prompt)
                 std::vector<int32_t> nxt((size_t) T);
                 for (int64_t t = 0; t < T; ++t) nxt[(size_t) t] = (int32_t) o.tokens[(size_t) (p0 + t + 1)];
                 if (prefill.draft_kv(mtp, R_rows, nxt.data(), T, p0, e)) return true;   // E-9
                 return e.empty() && mtp.prefill(R_rows, nxt.data(), T, p0, e);
+            };
+        }
+        if (!o.dump_prefill_routing.empty()) {
+            if (o.prefill_chunk <= 0 || o.tokens.size() <= 1) {
+                std::fprintf(stderr, "strata generate: --dump-prefill-routing needs a multi-token batched prefill "
+                                     "(--prefill CHUNK or --prefill auto)\n");
+                return 2;
+            }
+            std::string routing_err;
+            if (!prefill_routing.open(o.dump_prefill_routing, g.n_layers, K, true, routing_err)) {
+                std::fprintf(stderr, "strata generate: %s\n", routing_err.c_str());
+                return 1;
+            }
+            prefill.on_routing = [&prefill_routing](int64_t layer, int64_t pos0, int64_t tokens, int64_t top_k,
+                                                    const int32_t* ids, const float* weights,
+                                                    std::string& e) -> bool {
+                return prefill_routing.callback(layer, pos0, tokens, top_k, ids, weights, e);
             };
         }
 #if defined(STRATA_HAVE_DFLASH2)
@@ -36802,7 +37183,7 @@ int main(int argc, char** argv) {
         }
         const bool emit_logits = dump != nullptr &&
             strata::program::logits_selection::selected(pos, dump_positions, o.logits_stride);
-        const bool read_logits = !o.stream_token || o.check_logits || emit_logits;
+        const bool read_logits = !o.stream_token || o.check_logits || emit_logits || entropy_trace_enabled();
         if (read_logits && (cudaMemcpyAsync(logits.data(), d_logits, (size_t) n_vocab * 4,
                                            cudaMemcpyDeviceToHost, (cudaStream_t) token_stream) != cudaSuccess ||
                             cudaStreamSynchronize((cudaStream_t) token_stream) != cudaSuccess)) {
@@ -36816,6 +37197,9 @@ int main(int argc, char** argv) {
                          (long long) n_vocab, (long long) pos);
             return 1;
         }
+        // STRATA_ENTROPY (RESMP-DEV Class B, opt-in): the plain loop's per-token entropy line.  The windowed path
+        // writes the same line from the device (verify.cpp), so both paths produce one trace format.
+        if (entropy_trace_enabled()) entropy_trace((long long) pos, logits.data(), n_vocab);
         // the header with the first row (see `hdr`): a run that dumps nothing leaves an empty file
         if (emit_logits && !hdr_written && std::fwrite(hdr, sizeof hdr, 1, dump) != 1) {
             std::fprintf(stderr, "strata generate: cannot write logits header\n");
@@ -38271,6 +38655,14 @@ int main(int argc, char** argv) {
                 adapt_thr = std::thread([&, u = std::move(usnap)] { strata::platform::name_this_thread("strata-adapt"); strata::aux_cpus::pin_current_thread(); adapt_ok = adapt(u); });
             }
             strata::core::progress_at("spec loop: commit", (int64_t) T);
+            // the committed prefix is the part of the window that belongs to the sequence
+            if (mtp_features.enabled() &&
+                !capture_mtp_residual(strata::trace::kMtpFeaturesSeamPostVerify, p, a + 1, ver.final_R_all(),
+                                      ver.device(), err)) {
+                if (adapt_thr.joinable()) adapt_thr.join();
+                std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+                return 1;
+            }
             const bool com_ok = round_is_tree ? ver.commit_tree(tree_path, a + 1, err) : ver.commit(a + 1, err);
             if (!com_ok) {
                 if (adapt_thr.joinable()) adapt_thr.join();

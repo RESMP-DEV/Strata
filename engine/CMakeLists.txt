@@ -319,7 +319,108 @@ add_executable(strata-dequant src/artifact/dequant.cpp)
 target_link_libraries(strata-dequant PRIVATE strata_artifact)
 # this file is now nothing but the CLI entry point, and its inherited guard spells that as a "selftest"
 target_compile_definitions(strata-dequant PRIVATE STRATA_DEQUANT_SELFTEST)
+
+# ---- accelerator plugin ABI (RESMP-DEV Class B seam) ------------------------
+# A backend-neutral C ABI for an external accelerator (the first operation is the MoE router projection:
+# BF16 in, synchronous F32 logits out).  The normal CUDA/HIP/Metal/SYCL engine has no call site: only an
+# explicit caller (the probe, or a future router configuration) dlopen()s a plugin, so the default runtime
+# path is untouched.  This library is intentionally not linked into strata_engine.
+add_library(strata_accelerator_plugin STATIC src/runtime/accelerator_plugin.cpp)
+target_include_directories(strata_accelerator_plugin PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(strata_accelerator_plugin PUBLIC strata_warnings ${CMAKE_DL_LIBS})
+
+add_executable(strata-plugin-probe src/runtime/plugin_probe_main.cpp)
+target_link_libraries(strata-plugin-probe PRIVATE strata_accelerator_plugin)
+
+# ---- disaggregated KV tier (RESMP-DEV Class B, opt-in through --kv-tier) ----
+# The host sources of the L1/L2/L3 KV tier.  The engine links this library so verify.cpp's commit/resolve
+# hooks exist, but every hook early-returns while the tier is off (the default): one branch on the default
+# path and no store, no file and no background thread.  Only the L2 FILE STORE is platform-specific (POSIX
+# pread/pwrite/ftruncate); the rest is portable host code and every contract runs on the host.
+find_package(Threads REQUIRED)
+add_library(strata_kv_tier STATIC src/core/kv_coordinator.cpp src/core/kv_tier_session.cpp
+                                src/core/kv_file_store.cpp src/core/kv_tier_hooks.cpp src/core/kv_read_batch.cpp
+                                src/core/kv_mooncake_store.cpp src/core/kv_placement.cpp)
+target_include_directories(strata_kv_tier PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(strata_kv_tier PUBLIC strata_warnings Threads::Threads)
+
 if(STRATA_BUILD_TESTS)
+  # the accelerator plugin's dlopen() contract: the reference CPU plugin, the ABI check, BF16 router execution
+  # and the invalid-dimension refusal (host only; no engine call site is exercised)
+  add_library(reference_accelerator_plugin MODULE tests/runtime/reference_router_plugin.cpp)
+  target_link_libraries(reference_accelerator_plugin PRIVATE strata_warnings)
+  set_target_properties(reference_accelerator_plugin PROPERTIES PREFIX "")
+  add_executable(plugin_loader_test tests/runtime/plugin_loader_test.cpp)
+  target_link_libraries(plugin_loader_test PRIVATE strata_accelerator_plugin)
+  add_dependencies(plugin_loader_test reference_accelerator_plugin)
+  add_test(NAME plugin_loader_test COMMAND plugin_loader_test $<TARGET_FILE:reference_accelerator_plugin>)
+  set_tests_properties(plugin_loader_test PROPERTIES TIMEOUT 30)
+
+  # DeepSeek V4.1 host contracts (header-only; no model, no GPU): geometry/manifest validation and the
+  # deterministic candidate-selection reference
+  add_executable(deepseek_geometry_test src/deepseek/geometry_test.cpp)
+  target_include_directories(deepseek_geometry_test PRIVATE include)
+  target_compile_features(deepseek_geometry_test PRIVATE cxx_std_20)
+  target_link_libraries(deepseek_geometry_test PRIVATE strata_warnings)
+  add_test(NAME deepseek_geometry_test COMMAND deepseek_geometry_test)
+  add_executable(deepseek_candidate_select_test src/deepseek/candidate_select_test.cpp)
+  target_include_directories(deepseek_candidate_select_test PRIVATE include)
+  target_compile_features(deepseek_candidate_select_test PRIVATE cxx_std_20)
+  target_link_libraries(deepseek_candidate_select_test PRIVATE strata_warnings)
+  add_test(NAME deepseek_candidate_select_test COMMAND deepseek_candidate_select_test)
+
+  # the per-token entropy of a distribution (H, H/log2 V, 2^H, p_top1) against analytic values (header-only, no GPU)
+  add_executable(entropy_test tests/core/entropy_test.cpp)
+  target_include_directories(entropy_test PRIVATE include)
+  add_test(NAME entropy_test COMMAND entropy_test)
+
+  # the phase-separated batched-prefill routing trace layout, with true router weights (no GPU).  Its magic
+  # is deliberately distinct from the expert-profile "STRP" format.
+  add_executable(routing_trace_test tests/routing/routing_trace_test.cpp)
+  target_include_directories(routing_trace_test PRIVATE include)
+  add_test(NAME routing_trace_test COMMAND routing_trace_test)
+
+  # the self-describing STFH v1 MTP feature trace: header contract, residual round trips, request/sequence
+  # bookkeeping and refusals (synthetic rows: no model, no GPU)
+  add_executable(mtp_features_trace_test tests/trace/mtp_features_trace_test.cpp)
+  target_include_directories(mtp_features_trace_test PRIVATE include)
+  target_compile_features(mtp_features_trace_test PRIVATE cxx_std_20)
+  add_test(NAME mtp_features_trace_test COMMAND mtp_features_trace_test)
+
+  # the disaggregated KV tier: coordinator state machine and epochs, the bounded wait, the session's opt-in
+  # contract, the L2 file store's durability/refusals, the graph-split proof, the read batch, the cold-miss
+  # fallback, the L3 shared-store adapter, the placement policy and the failure-injection set (host only)
+  add_executable(kv_coordinator_test src/core/kv_coordinator_test.cpp)
+  target_link_libraries(kv_coordinator_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_coordinator_test COMMAND kv_coordinator_test)
+  add_executable(kv_coordinator_wait_test src/core/kv_coordinator_wait_test.cpp)
+  target_link_libraries(kv_coordinator_wait_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_coordinator_wait_test COMMAND kv_coordinator_wait_test)
+  add_executable(kv_tier_session_test src/core/kv_tier_session_test.cpp)
+  target_link_libraries(kv_tier_session_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_tier_session_test COMMAND kv_tier_session_test)
+  add_executable(kv_file_store_test src/core/kv_file_store_test.cpp)
+  target_link_libraries(kv_file_store_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_file_store_test COMMAND kv_file_store_test)
+  add_executable(kv_tier_graph_test src/core/kv_tier_graph_test.cpp)
+  target_link_libraries(kv_tier_graph_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_tier_graph_test COMMAND kv_tier_graph_test)
+  add_executable(kv_read_batch_test src/core/kv_read_batch_test.cpp)
+  target_link_libraries(kv_read_batch_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_read_batch_test COMMAND kv_read_batch_test)
+  add_executable(kv_tier_hooks_test src/core/kv_tier_hooks_test.cpp)
+  target_link_libraries(kv_tier_hooks_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_tier_hooks_test COMMAND kv_tier_hooks_test)
+  add_executable(kv_mooncake_store_test src/core/kv_mooncake_store_test.cpp)
+  target_link_libraries(kv_mooncake_store_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_mooncake_store_test COMMAND kv_mooncake_store_test)
+  add_executable(kv_placement_test src/core/kv_placement_test.cpp)
+  target_link_libraries(kv_placement_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_placement_test COMMAND kv_placement_test)
+  add_executable(kv_failure_injection_test src/core/kv_failure_injection_test.cpp)
+  target_link_libraries(kv_failure_injection_test PRIVATE strata_kv_tier)
+  add_test(NAME kv_failure_injection_test COMMAND kv_failure_injection_test)
+
   add_executable(qsa_topk_policy_test tests/core/qsa_topk_policy_test.cpp)
   target_include_directories(qsa_topk_policy_test PRIVATE include)
   add_test(NAME qsa_topk_policy_test COMMAND qsa_topk_policy_test)

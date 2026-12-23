@@ -285,6 +285,13 @@ public:
     /// T x hc*n_embd, valid until the next chunk) and the chunk's first position; the MTP draft layer builds its
     /// K/V from them.  The prefill stream is synchronized before the call.
     std::function<bool(const float* R_rows, int64_t T, int64_t pos0, std::string& err)> on_chunk;
+    /// RESMP-DEV Class B batched-prefill routing trace v2 (opt-in, no default caller): after each MoE layer's
+    /// routing is computed for the chunk, with the layer ordinal, the chunk's first position, its token count, the
+    /// top-k, and the actual token-major ids and weights copied to HOST memory (null when the chunk has no MoE
+    /// layer).  The stream is synchronized before the call.  Returning false fails the chunk with `err`.
+    std::function<bool(int64_t layer, int64_t pos0, int64_t token_count, int64_t top_k, const int32_t* ids,
+                       const float* weights, std::string& err)>
+        on_routing;
     /// DFlash2 prompt taps (CUDA / HIP, single stage): before `run`, ask for the completed output of each layer in `layers` (zero-based; the
     /// mean of the hc streams) for the prompt rows at positions >= `first_pos`, at most `cap_rows` rows per chunk (a staging buffer of
     /// cap_rows x layers x n_embd floats is allocated at the first chunk).  After each chunk that has such rows, on_taps(taps

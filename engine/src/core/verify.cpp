@@ -42,6 +42,9 @@
 #include "strata/core/dma_batch.hpp"
 #include "strata/core/spec_prob.hpp"
 #include "strata/core/spec_proposal.hpp"
+// RESMP-DEV Class B: the disaggregated KV tier's serving-path hooks (no-ops while --kv-tier is off).
+#include "strata/core/kv_tier_hooks.hpp"
+#include "strata/core/kv_tier_session.hpp"
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -976,8 +979,99 @@ void Verifier::diag(std::FILE* f) const {
     trace_dump(f);   // #649: STRATA_VERIFY_TRACE=1 only
 }
 
+// ---- STRATA_ENTROPY=<file>: THE ENTROPY TRACE (RESMP-DEV Class B, opt-in, off the default path) ----
+//
+// The window's head logits are scanned on the DEVICE beside the #879 guard's own scan (logits_entropy_rows): one
+// block a row, four floats a row (H_bits, H_norm, branching, p_top1), written into a mapped pinned buffer the
+// host reads after the window's own sync.  The line is the plain loop's (generate.cpp's entropy_trace):
+//     "<position>\t<H_bits>\t<H_norm>\t<branching>\t<p_top1>"
+// with the position the cell of the token the row PRODUCED: a row at cell C holds the logits of the token at C,
+// which predict the token at C + 1.  The file is truncated when the process opens it, so the trace holds one run.
+// Buffers are per verifier and per kind (the plain window's rows and the batch window's rows apart).
+namespace {
+
+const bool g_entropy_trace = [] {
+    const char* e = std::getenv("STRATA_ENTROPY");
+    return e != nullptr && e[0] != '\0' && e[0] != '0';
+}();
+
+struct EntropyBufs {
+    const Verifier* owner = nullptr;    ///< the verifier the buffers belong to (null: the slot is free)
+    int device = -1;
+    float* h[2] = {nullptr, nullptr};   ///< [0] the plain window's rows, [1] the batch window's rows (mapped host)
+    float* d[2] = {nullptr, nullptr};   ///< the device aliases the GPU writes
+};
+constexpr int kEntropyVerifiersMax = 16;
+EntropyBufs g_entropy_buf[kEntropyVerifiersMax];
+int g_entropy_buf_n = 0;
+
+EntropyBufs* entropy_bufs(const Verifier* owner, int device, bool create) {
+    for (int i = 0; i < g_entropy_buf_n; ++i)
+        if (g_entropy_buf[i].owner == owner) return &g_entropy_buf[i];
+    if (!create) return nullptr;
+    int slot = -1;
+    for (int i = 0; i < g_entropy_buf_n; ++i)
+        if (g_entropy_buf[i].owner == nullptr) { slot = i; break; }
+    if (slot < 0) {
+        if (g_entropy_buf_n >= kEntropyVerifiersMax) return nullptr;
+        slot = g_entropy_buf_n++;
+    }
+    EntropyBufs& b = g_entropy_buf[slot];
+    b.owner = owner;
+    b.device = device;
+    const size_t bytes = (size_t) strata::kernels::kVerifyMaxT * 4 * sizeof(float);
+    for (int k = 0; k < 2; ++k)
+        if (!mapped(bytes, (void**) &b.h[k], (void**) &b.d[k])) {
+            (void) cudaGetLastError();
+            b.h[k] = b.d[k] = nullptr;
+        }
+    return &b;
+}
+
+void entropy_bufs_free(const Verifier* owner) {
+    for (int i = 0; i < g_entropy_buf_n; ++i) {
+        if (g_entropy_buf[i].owner != owner) continue;
+        for (int k = 0; k < 2; ++k) {
+            if (g_entropy_buf[i].h[k]) cudaFreeHost(g_entropy_buf[i].h[k]);
+            g_entropy_buf[i].h[k] = g_entropy_buf[i].d[k] = nullptr;
+        }
+        g_entropy_buf[i].owner = nullptr;
+        g_entropy_buf[i].device = -1;
+        return;
+    }
+}
+
+std::FILE* entropy_trace_file() {
+    static std::FILE* f = [] {
+        const char* e = std::getenv("STRATA_ENTROPY");
+        if (e == nullptr || e[0] == '\0' || e[0] == '0') return (std::FILE*) nullptr;
+        std::FILE* h = std::fopen(e, "w");
+        if (h == nullptr) std::fprintf(stderr, "strata verify: cannot open the entropy trace %s\n", e);
+        return h;
+    }();
+    return f;
+}
+
+void append_entropy_rows(const Verifier* owner, bool batch, int T, const int64_t* pos_b, int64_t pos0) {
+    if (!g_entropy_trace || T <= 0) return;
+    EntropyBufs* b = entropy_bufs(owner, -1, false);
+    if (b == nullptr) return;
+    const volatile float* rows = b->h[batch ? 1 : 0];   // volatile: the device wrote it (the sync is behind us)
+    std::FILE* f = entropy_trace_file();
+    if (rows == nullptr || f == nullptr) return;
+    for (int t = 0; t < T && t < strata::kernels::kVerifyMaxT; ++t) {
+        const int64_t row_cell = pos_b != nullptr ? pos_b[t] : pos0 + t;
+        std::fprintf(f, "%lld\t%.9g\t%.9g\t%.9g\t%.9g\n", (long long) (row_cell + 1), (double) rows[t * 4 + 0],
+                     (double) rows[t * 4 + 1], (double) rows[t * 4 + 2], (double) rows[t * 4 + 3]);
+    }
+    std::fflush(f);
+}
+
+}  // namespace
+
 
 Verifier::~Verifier() {
+    entropy_bufs_free(this);   // the entropy trace's own mapped buffers (STRATA_ENTROPY)
 #if defined(STRATA_GPU_METAL)
     strata::metal_engine::window_destroy(metal_);
     metal_ = nullptr;
@@ -1354,6 +1448,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     release_gpu_fn().store(&release_live_verifiers);
     release_gpu_within_fn().store(&release_live_verifiers_within);
     cudaGetDevice(&device_);   // a layer split's stage on another GPU: its streams, graphs and buffers live there
+    if (g_entropy_trace) (void) entropy_bufs(this, device_, true);   // STRATA_ENTROPY: mapped buffers before any capture
 #if defined(STRATA_MOE_PROVIDER) && STRATA_MOE_PROVIDER
     provider_ = providers_ ? providers_->at(device_) : nullptr;
     if (!provider_) { err = "verify: missing CUDA provider for stage"; return false; }
@@ -5764,6 +5859,18 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             }
             // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)
             if (nan_guard_on()) strata::kernels::logits_nonfinite_rows(head_logits_, T, (int) n_vocab_, m_nf_, cs);
+            // STRATA_ENTROPY (RESMP-DEV Class B, opt-in): the same rows' entropy, on the device, beside the guard's
+            // own scan (one block a row, four floats a row).  The host reads it after the window's own sync: no extra
+            // sync, no copy of the logits.  The buffers are created at window init (a capture cannot allocate).
+            // The device scan lives in verify_kernels.cu (CUDA / HIP); the Metal window has no such kernel.
+#if !defined(STRATA_GPU_METAL)
+            if (g_entropy_trace) {
+                EntropyBufs* eb = entropy_bufs(this, device_, false);
+                if (eb != nullptr && eb->d[batch_rec_ ? 1 : 0] != nullptr)
+                    strata::kernels::logits_entropy_rows(head_logits_, T, (int) n_vocab_,
+                                                         eb->d[batch_rec_ ? 1 : 0], cs);
+            }
+#endif
         }
         last_rec_bitplane_ = rec_bitplane ? 1 : 0;
     }
@@ -7995,6 +8102,52 @@ bool Verifier::commit(int n_keep, std::string& err) {
             commit_pending_ = true;
         }
     }
+    // The disaggregated KV tier's hooks (RESMP-DEV Class B, opt-in through --kv-tier). They run HERE, at the
+    // commit boundary, and not inside the captured graph: a capture happens once per window size, and the host
+    // copy holds the window's cells only after the commits have landed.  When the tier is off (the default)
+    // this is one branch and nothing else.
+    //
+    // ADAPTATION: upstream's Verifier keeps only the LAST QSA layer's selection in `sel_` (verify.hpp), while the
+    // old fork retained a per-layer selection buffer.  The cold tier therefore publishes every QSA layer's
+    // committed cells and restores cold groups for the last QSA layer (the one whose selection is available);
+    // every other layer is served from the authoritative pinned host copy that `kv_append_*` always writes.
+#if !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
+    if (kv_tier_session_on() && g_ != nullptr && ss_ != nullptr && g_->n_qsa_layers() > 0) {
+        if (commit_pending_ && cudaStreamSynchronize(cs_) != cudaSuccess) {
+            err = std::string("verify: the KV tier could not wait for the commit: ") + cudaGetErrorString(cudaGetLastError());
+            return false;
+        }
+        const int64_t n_qsa = ss_->qsa_alloc;
+        const int64_t last_layer = n_qsa > 0 ? ss_->qsa_ord0 + n_qsa - 1 : -1;
+        std::string tier_error;
+        std::vector<int32_t> selection;
+        if (last_t_ > 0 && cap_ > 0 && last_layer >= 0 && sel_ != nullptr) {
+            selection.resize((size_t) last_t_ * (size_t) cap_, 0);
+            if (cudaMemcpy(selection.data(), sel_, selection.size() * sizeof(int32_t), cudaMemcpyDeviceToHost) !=
+                cudaSuccess) {
+                err = "verify: the KV tier could not read the selection";
+                return false;
+            }
+        }
+        for (int64_t j = 0; j < n_qsa; ++j) {
+            const int32_t layer = (int32_t) (ss_->qsa_ord0 + j);
+            if (!kv_tier_commit(layer, ss_->qsa_states[layer], *g_, last_pos0_, n_keep, tier_error)) {
+                err = tier_error;
+                return false;
+            }
+            if (layer == last_layer && !selection.empty()) {
+                KvTierSession::note_phase(kKvTierPhaseSelection);
+                KvTierSession::note_phase(kKvTierPhaseReadiness);
+                if (!kv_tier_resolve(layer, ss_->qsa_states[layer], *g_, selection.data(),
+                                     (int64_t) last_t_ * (int64_t) cap_, tier_error)) {
+                    err = tier_error;
+                    return false;
+                }
+                KvTierSession::note_phase(kKvTierPhaseResolve);
+            }
+        }
+    }
+#endif
     if (ple_stage())   // stages that share one session must advance it once
         for (int t = 0; t < n_keep; ++t) {
             ss_->ple_prev[0] = ss_->ple_prev[1];
@@ -10078,6 +10231,10 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     nf_row_ = -1;
     nf_pos_ = -1;
     nf_mask_ = 0;
+    // STRATA_ENTROPY (RESMP-DEV Class B, opt-in): the window's rows' entropy, read from the mapped buffer the
+    // device wrote (the window's own sync is behind us) and appended to the trace.  Every window ends here, so
+    // plain, batch and pipelined windows are all covered by this one read.
+    if (g_entropy_trace && last_stage()) append_entropy_rows(this, last_batch_, T, pos_b, last_pos0_);
 #if defined(STRATA_GPU_METAL)
     // the Metal port has no device flags (h_nf_ stays null: its rows are scanned on the host after this, metal_scan_rows);
     // STRATA_NAN_INJECT below still applies, so the #879 path can be tested on a Mac (#3287)

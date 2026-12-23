@@ -7455,6 +7455,24 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             }
                         }
                     }
+                    // RESMP-DEV Class B: the batched-prefill routing trace v2 (opt-in, `Prefill::on_routing`).  The
+                    // routed ids and weights are copied to host memory after the router's own sync, so the callback
+                    // reads the literal tables the chunk used.  No caller (the default): no copy and no sync.
+                    if (on_routing) {
+                        std::vector<int32_t> routing_ids((size_t) (T * K));
+                        std::vector<float> routing_weights((size_t) (T * K));
+                        const size_t routing_id_bytes = routing_ids.size() * sizeof(int32_t);
+                        const size_t routing_weight_bytes = routing_weights.size() * sizeof(float);
+                        if (cudaMemcpyAsync(routing_ids.data(), m.ids, routing_id_bytes, cudaMemcpyDeviceToHost,
+                                            m.cs) != cudaSuccess ||
+                            cudaMemcpyAsync(routing_weights.data(), m.w, routing_weight_bytes,
+                                            cudaMemcpyDeviceToHost, m.cs) != cudaSuccess ||
+                            cudaStreamSynchronize(m.cs) != cudaSuccess) {
+                            err = "prefill: the routing capture's download failed";
+                            return false;
+                        }
+                        if (!on_routing(l, p0, T, K, routing_ids.data(), routing_weights.data(), err)) return false;
+                    }
                     // the shared expert and its scalar gate
                     // Run m.sg first while m.mixed_bf is still warm in L2 from gr_upmix + router (bit-exact reorder).
                     auto shared_expert = [&]() -> bool {

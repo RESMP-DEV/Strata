@@ -345,6 +345,12 @@ void row_top_prob_split(const float* logits, int n_rows, int n_vocab, const int3
 /// be mapped host memory read after the window's own sync.  Graph-capturable; CUDA and HIP.
 inline constexpr int kNonfiniteBlocks = 16;
 void logits_nonfinite_rows(const float* logits, int n_rows, int n, uint32_t* flags, void* stream);
+/// STRATA_ENTROPY trace (RESMP-DEV Class B, opt-in): out[row * 4 + 0..3] = (H_bits, H_norm, branching, p_top1) for
+/// `n_rows` rows of `n` logits.  One block a row, 256 threads, graph-capturable.  The math is the host's
+/// entropy_stats (include/strata/core/entropy.hpp): softmax at temperature 1 over the row's FINITE entries (a
+/// banned token, -inf, carries no mass), the Shannon entropy in bits per token, H / log2(n), 2^H and the probability
+/// of the row's most likely token.  A row without a finite entry has no distribution: (0, 0, 1, 0), as the host.
+void logits_entropy_rows(const float* logits, int n_rows, int n, float* out, void* stream);
 /// True where row_top_prob_split runs as its own kernel: CUDA, HIP gfx12 / gfx1101 by default, or any wave32 HIP
 /// device with STRATA_MULTI_BLOCK_ARGMAX=1 (wave64 HIP keeps the one-block row_top_prob).  STRATA_MULTI_BLOCK_ARGMAX=0: off.
 bool multi_block_head_ops();
