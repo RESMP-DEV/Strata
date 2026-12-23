@@ -51,6 +51,10 @@ EXPECTED_CONTEXT = {
     "partial_rotary_factor": 0.25,
     "yarn": False,
 }
+EXPECTED_SERVING_POLICY = {
+    "answer_room_default": False,
+    "thinking_presence_penalty": 0.0,
+}
 
 
 def _json(path: Path) -> Any:
@@ -168,6 +172,7 @@ def _validate_standard(value: Any) -> dict[str, Any]:
         ):
             raise ValueError(f"standard.files.{name}.bytes: expected a nonnegative integer")
     _exact(value["sampling"], EXPECTED_SAMPLING, "standard.sampling")
+    _exact(value["serving_policy"], EXPECTED_SERVING_POLICY, "standard.serving_policy")
     _exact(value["context"], EXPECTED_CONTEXT, "standard.context")
     _exact(value["generation_config"], EXPECTED_GENERATION, "standard.generation_config")
     return value
@@ -258,7 +263,8 @@ def check_standard(root: Path = ROOT, standard_path: Path = STANDARD_PATH) -> li
         qwen4_api_sampling,
         {
             "thinking": {
-                k: EXPECTED_SAMPLING["thinking"][k] for k in ("temperature", "top_p", "top_k")
+                k: EXPECTED_SAMPLING["thinking"][k]
+                for k in ("temperature", "top_p", "top_k", "presence_penalty")
             },
             "instruct": {
                 k: EXPECTED_SAMPLING["non_thinking"][k]
@@ -301,6 +307,29 @@ def check_standard(root: Path = ROOT, standard_path: Path = STANDARD_PATH) -> li
         0,
         "default reasoning budget",
     )
+    answer_rooms = _class_attribute_assignments(server, "Service", "answer_room")
+    if len(answer_rooms) != 1:
+        raise ValueError(
+            f"{server_path}: expected one Service attribute answer_room assignment, "
+            f"found {len(answer_rooms)}"
+        )
+    _exact(
+        _literal(answer_rooms[0], server_path, "Service.answer_room"),
+        standard["serving_policy"]["answer_room_default"],
+        "default answer_room (no synthetic reasoning budget)",
+    )
+
+    qwen4exp = api_table.get("qwen4exp")
+    if not isinstance(qwen4exp, dict):
+        raise ValueError(f"{api_path}: MODEL_CARD_SAMPLING['qwen4exp'] is missing")
+    qwen4exp_thinking = qwen4exp.get("thinking")
+    if not isinstance(qwen4exp_thinking, dict):
+        raise ValueError(f"{api_path}: MODEL_CARD_SAMPLING['qwen4exp']['thinking'] is missing")
+    _exact(
+        qwen4exp_thinking.get("presence_penalty", 0.0),
+        standard["serving_policy"]["thinking_presence_penalty"],
+        "thinking-mode presence penalty (no presence-penalty hack)",
+    )
 
     return [
         "dialect-sampling",
@@ -308,6 +337,8 @@ def check_standard(root: Path = ROOT, standard_path: Path = STANDARD_PATH) -> li
         "generation-config-fixture",
         "max-context",
         "default-reasoning-budget",
+        "answer-room-default-off",
+        "thinking-presence-penalty-zero",
     ]
 
 

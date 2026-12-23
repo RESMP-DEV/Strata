@@ -41,6 +41,7 @@
     "weights_hash_scope": "The pinned hashes prove the Hugging Face card/config bytes only; the checker does not verify model weights unless --weights-dir is supplied.",
     "runtime_performance": "No performance, quality, hardware, or entropy behavior is claimed by this standard."
   },
+  "serving_policy": {"answer_room_default": false, "thinking_presence_penalty": 0.0},
   "required_contract": {
     "dialect": "terminal/serve/qwen4_dialect.py",
     "api_model_card_sampling": "terminal/serve/server_parts/http_api.py",
