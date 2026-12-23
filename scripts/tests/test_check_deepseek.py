@@ -16,7 +16,7 @@ ROOT = SCRIPTS.parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_deepseek
+import check_deepseek  # noqa: E402
 
 MANIFEST_PATH = ROOT / "data" / "deepseek_v41_manifest.json"
 

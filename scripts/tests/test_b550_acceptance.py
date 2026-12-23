@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import b550_acceptance as acceptance
+import b550_acceptance as acceptance  # noqa: E402
 
 
 def completed(command: list[str], stdout: str = "", stderr: str = "", code: int = 0):

@@ -6,8 +6,7 @@ default:
 quality:
     python3 scripts/strata.py quality
 
-# The serve suite: 848 tests over the OpenAI/Anthropic-compatible server, the tool-call
-# parser, prompt encoding and the frontend. Needs the repo's .venv (jinja2 and regex are
-# in requirements.txt); `just quality` runs it too and fails if the venv is missing.
+# The serve suite over the OpenAI/Anthropic-compatible server, the tool-call
+# parser, prompt encoding and the frontend under terminal/serve/.
 serve-tests:
-    .venv/bin/python -m unittest discover -s serve -p 'test_*.py' -t .
+    PYTHONPATH=terminal uv run --no-project --with jinja2 --with regex --with pytest pytest -q terminal/serve

@@ -845,8 +845,8 @@ class RocmSplitLayout(unittest.TestCase):
         usr = self.prefix(base / "usr")
         with self.env(ROCM_PATH=str(usr)):
             root, dirs = setup.rocm_root(["gfx1100"])
-        self.assertEqual(root, usr)
-        self.assertEqual(dirs, [str(usr / "lib64")])
+        self.assertEqual(root.resolve(), usr.resolve())
+        self.assertEqual([str(Path(d).resolve()) for d in dirs], [str((usr / "lib64").resolve())])
 
     def test_fedora_rocm_path_inside_the_library_folder(self):
         """ROCM_PATH=/usr/lib64/rocm (where Fedora keeps rocm's own clang): that folder holds neither the compiler
@@ -857,8 +857,8 @@ class RocmSplitLayout(unittest.TestCase):
         (usr / "lib64/rocm/llvm/bin/clang++").write_text("")
         with self.env(ROCM_PATH=str(usr / "lib64/rocm")):
             root, dirs = setup.rocm_root(["gfx1100"])
-        self.assertEqual(root, usr)
-        self.assertEqual(dirs, [str(usr / "lib64")])
+        self.assertEqual(root.resolve(), usr.resolve())
+        self.assertEqual([str(Path(d).resolve()) for d in dirs], [str((usr / "lib64").resolve())])
 
     def test_hipcc_on_path_without_rocm_path(self):
         """No ROCM_PATH at all (a distro package install): the hipcc on PATH names the prefix."""
@@ -866,8 +866,8 @@ class RocmSplitLayout(unittest.TestCase):
         usr = self.prefix(base / "usr")
         with self.env(PATH=str(usr / "bin")):
             root, dirs = setup.rocm_root(["gfx1100"])
-        self.assertEqual(root, usr)
-        self.assertEqual(dirs, [str(usr / "lib64")])
+        self.assertEqual(root.resolve(), usr.resolve())
+        self.assertEqual([str(Path(d).resolve()) for d in dirs], [str((usr / "lib64").resolve())])
 
     def test_debian_multiarch_library_folder(self):
         """A Debian ROCm keeps the libraries in lib/x86_64-linux-gnu, not in lib/."""

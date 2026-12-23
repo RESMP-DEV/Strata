@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "task": "upstream-strata-v0238-b550-build-and-live-test",
+  "recorded_at_utc": "2026-12-22T23:17:00Z",
+  "upstream_ref": {
+    "remote_ref": "upstream/main",
+    "commit": "dcdffb052c29d7268b7ada8e3e761ba32f438170",
+    "release_label": "v0.2.38",
+    "cmake_project_version": "0.1.90",
+    "probe_worktree": "/Users/kearm/strata/.worktrees/upstream-v0238-probe",
+    "remote_dir": "/home/kearm/strata-upstream-v0238"
+  },
+  "b550_host": {
+    "ssh_alias": "b550-zt",
+    "hostname": "b550",
+    "ip": "192.168.1.171",
+    "os": "Ubuntu 26.04.1 LTS (Resolute Raccoon)",
+    "kernel": "7.0.0-48-generic",
+    "cpu_cores_logical": 32,
+    "ram_total_gib": 91,
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GeForce RTX 3090 Ti",
+        "compute_cap": "8.6",
+        "vram_total_mib": 24564
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GeForce RTX 3090 Ti",
+        "compute_cap": "8.6",
+        "vram_total_mib": 24564
+      }
+    ],
+    "nvidia_driver": "595.112.07",
+    "cuda_toolkits": {
+      "cuda_12_8": "/usr/local/cuda-12.8/bin/nvcc V12.8.61 (complete, but incompatible with Ubuntu 26.04 glibc mathcalls.h noexcept mismatch even with g++-13)",
+      "cuda_13_2": "/usr/local/cuda-13.2/bin/nvcc V13.2.86 (no cublasLt.h / libcublasLt in /usr/local/cuda-13.2; falls back to distro /usr/include/cublasLt.h 12.4.5.8)"
+    },
+    "toolchain": {
+      "cmake": "4.2.3",
+      "ninja": "1.13.2",
+      "ccache": "4.14.1",
+      "gcc": "15.2.0"
+    }
+  },
+  "remote_workarounds_applied_only_in_b550_copy": [
+    {
+      "file": "/home/kearm/strata-upstream-v0238/engine/cmake/backends/cuda.cmake:91",
+      "issue": "STRATA_CUBLASLT_MXFP8 enabled solely on CMAKE_CUDA_COMPILER_VERSION >= 12.8 without probing cublasLt.h for cublasLtMatmulMatrixScale_t / CUBLASLT_MATMUL_MATRIX_SCALE_VEC32_UE8M0. Fails on B550 where nvcc is 13.2.86 but cublasLt.h is distro 12.4.5.8.",
+      "workaround": "Changed `if(TARGET CUDA::cublasLt AND ...)` to `if(FALSE AND TARGET CUDA::cublasLt AND ...)` in remote copy only."
+    },
+    {
+      "file": "/home/kearm/strata-upstream-v0238/engine/src/kernels/cuda/qsa_decode_attn.cu:2926",
+      "issue": "Upstream typo in STRATA_GEOMETRY=q4_lite path: calls `cudaFuncGetAttributes(&fa, (const void*) attn_chunk_kernel_pre75<1, 8, false, 16>)` omitting the 4th bool template arg `SWAP_XZ` (compare line 3404 which uses `<1, 8, false, false, 16>`). Fails under GCC 15.",
+      "workaround": "Short-circuited optional `attn_pf_on()` probe with `false &&` in remote copy only."
+    }
+  ],
+  "builds": {
+    "flash_next_cuda_sm86": {
+      "build_dir": "/home/kearm/strata-upstream-v0238/build-cuda-sm86",
+      "binary": "/home/kearm/strata-upstream-v0238/build-cuda-sm86/strata (70M)",
+      "cmake_flags": "-G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_EXPERIMENTAL_SM60=OFF -DCMAKE_CUDA_ARCHITECTURES=86-real -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.2/bin/nvcc",
+      "build_seconds_with_warm_ccache": 118,
+      "exit_code": 0,
+      "families": "qwen4exp qwen35moe",
+      "note": "Rejected Qwen4-35B-A3B-UD-Q4_K_M with 'native experts: expert geometry is not whole blocks' because default geometry is flash_next."
+    },
+    "q4_lite_cuda_sm86": {
+      "build_dir": "/home/kearm/strata-upstream-v0238/build-cuda-q4lite-sm86",
+      "binary": "/home/kearm/strata-upstream-v0238/build-cuda-q4lite-sm86/strata (76M)",
+      "cmake_flags": "-G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_GEOMETRY=q4_lite -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_EXPERIMENTAL_SM60=OFF -DCMAKE_CUDA_ARCHITECTURES=86-real -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.2/bin/nvcc",
+      "exit_code": 0,
+      "families": "qwen4exp qwen35moe",
+      "ldd_runtime": "libcudart.so.12 and libcublas.so.12 from /usr/local/cuda-12.8/targets/x86_64-linux/lib"
+    },
+    "cpu_check_ctest": {
+      "build_dir": "/home/kearm/strata-upstream-v0238/build-cpu-check",
+      "total": 280,
+      "passed": 274,
+      "skipped": 5,
+      "failed": 1,
+      "skipped_tests": [
+        "165 - io_priority_test",
+        "248 - expert_multi_test",
+        "250 - expert_parity",
+        "251 - pool_test",
+        "273 - act_avx512_verify"
+      ],
+      "failed_tests": [
+        {
+          "test": "168 - arch_defaults_test",
+          "detail": "FAIL line 553/555: std::getenv(\"STRATA_PF_FUSED\") == nullptr (RDNA4/gfx12 assertion)"
+        }
+      ],
+      "duration_seconds": 94.36
+    }
+  },
+  "model_and_pack": {
+    "model_path": "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "shard_2_path": "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "architecture": "qwen4exp",
+    "incomplete_cached_models_not_usable": [
+      "/mnt/optane/models/Qwen4-35B-A3B-GSQ-RCO-Q4_K_S/ (only shard 1 of 2)",
+      "/mnt/resmp-24tb/optane-backup-20261208/qwen-coder-iq1m/ (only shard 1 of 2 with .aria2 file)"
+    ],
+    "direct_map_pack_dir": "/home/kearm/strata-upstream-v0238/pack-qwen4-test (74 MiB)",
+    "neutral_profile": "/home/kearm/strata-upstream-v0238/pack-qwen4-test/profile.bin (81 KiB, 10240 ranked pairs)",
+    "venv": "/home/kearm/strata-upstream-v0238/.venv-pack (uv, Python 3.12.14, numpy 2.5.5, regex 2026.12.19, jinja2 3.1.6)"
+  },
+  "live_server_test": {
+    "config": "/home/kearm/strata-upstream-v0238/strata-b550-test.json",
+    "bind": "127.0.0.1:18099",
+    "gpu_selected": [1],
+    "env": {
+      "PYTHONPATH": "/home/kearm/strata-upstream-v0238/terminal",
+      "LD_LIBRARY_PATH": "/usr/local/cuda-12.8/targets/x86_64-linux/lib",
+      "STRATA_VHEAD_BITPLANE": "0"
+    },
+    "engine_args": [
+      "--pack", "/home/kearm/strata-upstream-v0238/pack-qwen4-test/pack",
+      "--native", "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+      "--spec", "4",
+      "--prefill", "128",
+      "--max-context", "2048",
+      "--kv", "q4_0",
+      "--expert-cache", "auto",
+      "--expert-profile", "/home/kearm/strata-upstream-v0238/pack-qwen4-test/profile.bin",
+      "--vram-reserve-mib", "3584",
+      "--ram-keep-gib", "16",
+      "--conversation-cache-mib", "2048",
+      "--ple-io", "mmap"
+    ],
+    "startup_ready_seconds": 29,
+    "expert_cache_slots": "2993 of 10240 (29.2%)",
+    "vram_free_after_load_mib_engine_log": 3436,
+    "vram_and_ram": {
+      "before": {
+        "gpu0_used_mib": 12946,
+        "gpu0_free_mib": 11170,
+        "gpu1_used_mib": 10922,
+        "gpu1_free_mib": 13191,
+        "ram_used_gib": 5.4,
+        "ram_available_gib": 86
+      },
+      "during": {
+        "gpu0_used_mib": 12946,
+        "gpu0_free_mib": 11170,
+        "gpu1_used_mib": 20771,
+        "gpu1_free_mib": 3341,
+        "ram_used_gib": 27,
+        "ram_available_gib": 64
+      },
+      "after_shutdown": {
+        "gpu0_used_mib": 12946,
+        "gpu0_free_mib": 11170,
+        "gpu1_used_mib": 10922,
+        "gpu1_free_mib": 13191,
+        "ram_used_gib": 5.4,
+        "ram_available_gib": 86,
+        "port_18099": "free"
+      }
+    },
+    "qwen4_35b_service_continuity": {
+      "before": "active (running), MainPID=2895616, NRestarts=0, ActiveEnterTimestamp=Tue 2026-12-22 14:42:34 PST, /health 200 ok",
+      "during": "/health 200 ok, GPU 0 VRAM unchanged at 12946 MiB",
+      "after": "active (running), MainPID=2895616, NRestarts=0, ActiveEnterTimestamp=Tue 2026-12-22 14:42:34 PST, /health 200 ok",
+      "note": "Earlier during the read-only B550 probe (14:42:34 PST), qwen4-35b.service was externally edited and restarted (PID 2894848 -> 2895616); completely untouched by our build and test runs."
+    },
+    "http_results": {
+      "GET /health": {"status": 200, "loaded": true, "family": "qwen4", "max_context": 2048},
+      "GET /v1/models": {"status": 200, "model": "qwen4-35b-a3b-upstream-v0238"},
+      "GET /props": {"status": 200, "total_slots": 1, "n_ctx": 2048},
+      "GET /slots": {"status": 200, "slot_0_n_ctx": 2048},
+      "GET /v1/status": {"status": 200, "engine": "0.1.90", "loaded": true},
+      "POST /tokenize": {"status": 200, "latency_ms": 0.8, "count": 18},
+      "POST /detokenize": {"status": 200, "latency_ms": 0.6, "roundtrip_exact": true},
+      "POST /v1/chat/completions non-stream": {
+        "status": 200,
+        "wall_s": 0.71,
+        "reply_content": "Hello — and yes, 2 + 2 is 4.",
+        "finish_reason": "stop",
+        "prompt_tokens": 35,
+        "completion_tokens": 32,
+        "reasoning_tokens": 17,
+        "prompt_tok_s": 137.4,
+        "decode_tok_s": 71.2,
+        "cache_hit_pct": 53.9,
+        "draft_accepted": "1/2"
+      },
+      "POST /v1/chat/completions stream": {
+        "chunks": 67,
+        "ttft_s": 0.152,
+        "total_s": 0.70,
+        "prompt_tokens": 34,
+        "completion_tokens": 64,
+        "reasoning_tokens": 64,
+        "prompt_tok_s": 238.3,
+        "decode_tok_s": 116.4,
+        "cache_hit_pct": 84.0,
+        "draft_accepted": "6/16",
+        "note": "All 64 completion tokens spent in reasoning_content before final content emitted."
+      },
+      "POST /v1/chat/completions throughput": {
+        "status": 200,
+        "wall_s": 1.50,
+        "prompt_tokens": 143,
+        "completion_tokens": 128,
+        "reasoning_tokens": 128,
+        "prompt_tok_s": 410.7,
+        "decode_tok_s": 111.7,
+        "cache_hit_pct": 82.3,
+        "draft_accepted": "0/5"
+      },
+      "GET /metrics": {
+        "status": 200,
+        "requests": 3,
+        "prompt_tokens": 212,
+        "output_tokens": 224,
+        "drafts_offered": 23,
+        "drafts_accepted": 7
+      }
+    }
+  },
+  "ccr_workers": [
+    "/Users/kearm/.cache/ccr-worker-runs/20261222-144114-de1fn8gc",
+    "/Users/kearm/.cache/ccr-worker-runs/20261222-144114-h665olog"
+  ],
+  "non_claims": [
+    "Did not test with STRATA_CUBLASLT_MXFP8 (disabled because B550 CUDA 13.2 lacks cublasLt.h).",
+    "Did not test upstream attn_pf_on() fast path (disabled due to upstream typo at qsa_decode_attn.cu:2926).",
+    "Did not test long context (>2048), multi-GPU layer split, or dedicated MTP draft file (used suffix drafts with --spec 4).",
+    "Did not test full-GPU uncontended throughput (GPU 1 shared with active qwen4-35b.service).",
+    "Did not test /v1/messages, /v1/responses, or tool calling."
+  ]
+}

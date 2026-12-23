@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_structure
+import check_structure  # noqa: E402
 
 
 class CheckStructureTest(unittest.TestCase):

@@ -23,11 +23,13 @@
 
 **Free, open source, and yours to run.** Use Strata on your desktop or with your favorite coding tools. No account needed.
 
-## RESMP-DEV fork and governance
+## Project status and governance
 
 This is the RESMP-DEV fork of Strata. It preserves the upstream v0.2.38 engine,
 desktop app and terminal layout, and adds this repository's measured serving,
-storage and hardware work.
+storage and hardware work. See [docs/README.md](docs/README.md) for the full
+documentation index and [docs/architecture.md#project-status-and-governance](docs/architecture.md#project-status-and-governance)
+for the implementation plan, ownership table, and work log.
 
 | Concern | Authority |
 | --- | --- |

@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_docs
+import check_docs  # noqa: E402
 
 
 class CheckDocsTest(unittest.TestCase):
@@ -77,7 +77,7 @@ class CheckDocsTest(unittest.TestCase):
                         "| --- | --- |",
                         "| one | two |",
                         "## After",
-                        *(f"line {number}" for number in range(150)),
+                        *(f"line {number}" for number in range(check_docs.MAX_README_LINES + 10)),
                     ]
                 ),
                 encoding="utf-8",
@@ -233,13 +233,15 @@ class CheckDocsTest(unittest.TestCase):
             (root / "AGENTS.md").write_text("See docs/missing-agents.md\n", encoding="utf-8")
             (root / "CONTRIBUTING.md").write_text("See docs/missing-contrib.md\n", encoding="utf-8")
             (root / "README.md").write_text("See docs/missing-readme.md\n", encoding="utf-8")
-            (root / "src").mkdir()
-            (root / "src" / "README.md").write_text("See docs/missing-src.md\n", encoding="utf-8")
+            (root / "engine").mkdir()
+            (root / "engine" / "README.md").write_text(
+                "See docs/missing-src.md\n", encoding="utf-8"
+            )
             violations, _counts = self._scan_tree(root)
         locations = {violation.location for violation in violations}
         self.assertEqual(
             locations,
-            {"AGENTS.md:1", "CONTRIBUTING.md:1", "README.md:1", "src/README.md:1"},
+            {"AGENTS.md:1", "CONTRIBUTING.md:1", "README.md:1", "engine/README.md:1"},
         )
 
     def test_uppercase_md_extension_reference_is_seen(self) -> None:
@@ -378,7 +380,7 @@ class CheckDocsTest(unittest.TestCase):
                 + "\n",
                 encoding="utf-8",
             )
-            source = root / "include"
+            source = root / "engine"
             source.mkdir()
             (source / "kernel.cpp").write_text("// see docs/missing.md\n", encoding="utf-8")
             with (

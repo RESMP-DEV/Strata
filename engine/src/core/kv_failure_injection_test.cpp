@@ -4,6 +4,7 @@
 #include "strata/core/kv_file_store.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 

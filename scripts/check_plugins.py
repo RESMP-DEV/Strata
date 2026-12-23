@@ -23,7 +23,15 @@ def main() -> int:
         return 1
     generator = ["-G", "Ninja"] if shutil.which("ninja") is not None else []
     commands = (
-        [cmake, "-S", str(ROOT), "-B", str(BUILD), *generator, "-DSTRATA_BUILD_TESTS=ON"],
+        [
+            cmake,
+            "-S",
+            str(ROOT / "engine"),
+            "-B",
+            str(BUILD),
+            *generator,
+            "-DSTRATA_BUILD_TESTS=ON",
+        ],
         [cmake, "--build", str(BUILD), "--target", "plugin_loader_test"],
         ["ctest", "--test-dir", str(BUILD), "-R", "^plugin_loader_test$", "--output-on-failure"],
     )
