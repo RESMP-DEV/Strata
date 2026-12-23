@@ -1,6 +1,6 @@
 /**
  * The host's native "choose a folder" dialog, one per platform:
- *   macOS    osascript (choose folder)            -- unchanged
+ *   macOS    no host chooser: the app asks for the folder path in words
  *   Windows  PowerShell FolderBrowserDialog (STA, topmost owner so it never opens behind the app)
  *   Linux    zenity, then kdialog, then the desktop portal (gdbus), all with the environment the AppImage was started from
  * Where no dialog works the caller gets { unavailable: true } and the app shows a plain message and a field for the path.
@@ -9,8 +9,6 @@ import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { exec } from './util.mjs';
 import { externalEnvironment } from './external-env.mjs';
-
-const MAC_SCRIPT = prompt => `POSIX path of (choose folder with prompt "${prompt.replace(/["\\]/g, '')}")`;
 
 export function windowsFolderScript(prompt) {
   const text = prompt.replace(/'/g, "''");
@@ -81,12 +79,7 @@ export function watchedWindowsDialog(shell, args, { readyMs = 30_000, openMs = 2
 export async function chooseFolder(prompt, options = {}) {
   const { platform = process.platform, run = exec, portal = portalFolder, windowsDialog = options.run ? null : watchedWindowsDialog } = options;
   if (platform === 'darwin') {
-    try {
-      const { stdout } = await run('osascript', ['-e', MAC_SCRIPT(prompt)]);
-      return stdout.trim() ? { path: cleanChosenPath(stdout) } : { cancelled: true };
-    } catch {
-      return { cancelled: true }; // dismissing the dialog is an exit code, not a failure
-    }
+    return { unavailable: true, reason: TYPE_A_PATH };
   }
   if (platform === 'win32') {
     const shell = `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;

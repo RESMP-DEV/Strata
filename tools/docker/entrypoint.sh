@@ -267,7 +267,7 @@ fi
 tune_mode=$(printf '%s' "${TUNE:-}" | tr 'A-Z' 'a-z')
 if [ -n "$tune_mode" ] && [ "$tune_mode" != "skip" ]; then
   tuned=""
-  if [ -n "$preset_exists" ] && "$STRATA" launch --list-presets 2>/dev/null | grep -E "^$PRESET[[:space:]]" | grep -qv "not tuned"; then tuned=1; fi
+  if [ -n "$preset_exists" ] && "$STRATA" launch --list-presets 2>/dev/null | grep -E "^${PRESET}[[:space:]]" | grep -qv "not tuned"; then tuned=1; fi
   if [ -n "$tuned" ] && [ "${RETUNE:-0}" != "1" ]; then
     say "This preset is already tuned; keeping the tuned settings (set RETUNE=1 to tune again)."
   else

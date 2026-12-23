@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # tools/packaging/shape_build.sh - SHAPE=<geometry> for the engine build scripts (sourced, POSIX sh).
 #
 #   SHAPE=q4_lite tools/packaging/build_cuda_linux.sh       # the engine of a model shape: its own component strata-q4-lite (terminal/strata_control/shape_engine.py)

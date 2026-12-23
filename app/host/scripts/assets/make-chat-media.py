@@ -30,8 +30,12 @@ def frame(t):
 frames=[frame(i/72) for i in range(72)]
 frames[0].save(OUT/'fieldnotes-motion-poster.png')
 writer=subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(),'-y','-f','rawvideo','-vcodec','rawvideo','-s',f'{W}x{H}','-pix_fmt','rgb24','-r','18','-i','-','-an','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(OUT/'fieldnotes-motion.mp4')],stdin=subprocess.PIPE,stderr=subprocess.DEVNULL)
-for im in frames:writer.stdin.write(im.tobytes())
-writer.stdin.close()
+stdin=writer.stdin
+if stdin is None:
+    writer.terminate()
+    raise RuntimeError('Video encoder stdin is unavailable')
+for im in frames:stdin.write(im.tobytes())
+stdin.close()
 if writer.wait():raise RuntimeError('Video encoding failed')
 # A 4-second, 9 fps looping GIF with a separate still for pause/reduced motion.
 gif_frames=[im.resize((576,324)).quantize(colors=96) for im in frames[::2]]

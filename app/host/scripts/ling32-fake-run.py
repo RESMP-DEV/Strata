@@ -147,12 +147,14 @@ try:
     fams = {f["family"]: f for f in native["catalog"]["families"]}
     ling = fams.get("ling-3.2-air")
     check("catalog has the Ling group", ling is not None, list(fams))
-    size = ling["sizes"][0] if ling else {}
-    check("one build SQ-96, id ling-3.2-air-sq-96", [s["model"] for s in ling["sizes"]] == ["SQ-96"] and size.get("id") == "ling-3.2-air-sq-96", size.get("id"))
+    group = ling if ling is not None else {}
+    sizes = group.get("sizes") or []
+    size = sizes[0] if sizes else {}
+    check("one build SQ-96, id ling-3.2-air-sq-96", [s["model"] for s in sizes] == ["SQ-96"] and size.get("id") == "ling-3.2-air-sq-96", size.get("id"))
     check("download size about 88.7 GB", abs(size.get("download_gb", 0) - 88.7) < 0.5, size.get("download_gb"))
     row = size.get("ling32") or {}
     check("fit row has tier/backend/notes/mtp_default/engine_exists", all(k in row for k in ("tier", "backend", "notes", "mtp_default", "engine_exists", "placement")), json.dumps(row)[:300])
-    check("pictures are on for the family", size.get("images") is True and ling.get("images") is True, (size.get("images"), ling.get("images")))
+    check("pictures are on for the family", size.get("images") is True and group.get("images") is True, (size.get("images"), group.get("images")))
     inst = next((m for m in (native.get("installed") or {}).get("models", []) if m.get("model") == "ling-3.2-air-sq-96"), None)
     check("installed + ready (the files are there)", bool(inst and inst.get("ready")), json.dumps({k: (inst or {}).get(k) for k in ("ready", "missing", "images", "draftLayer", "context", "visionPrepared")}))
     check("installed row: images yes, draft layer on, context 131072", bool(inst) and inst.get("images") == "yes" and inst.get("draftLayer") is True and inst.get("context") == 131072, json.dumps({k: (inst or {}).get(k) for k in ("images", "draftLayer", "context")}))
@@ -184,10 +186,11 @@ try:
         except Exception:
             pass
     check("found the instance config", bool(key))
-    if key:
+    if isinstance(key, str) and key:
+        instance_key = key
         def ask(messages, **extra):
             body = {"model": "ling-3.2-air-sq-96", "messages": messages, "max_tokens": 32, **extra}
-            req = urllib.request.Request(f"http://127.0.0.1:{port_i}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+            req = urllib.request.Request(f"http://127.0.0.1:{port_i}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Authorization": "Bearer " + instance_key})
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)
         r = ask([{"role": "user", "content": "What is two plus two?"}])
@@ -203,7 +206,7 @@ try:
             print("SKIP picture (no PIL)")
         gens = record.read_text().splitlines() if record.exists() else []
         check("the engine got GEN lines (a picture one with image=)", len(gens) >= 2 and any("image=" in g for g in gens), len(gens))
-        req = urllib.request.Request(f"http://127.0.0.1:{port_i}/metrics", headers={"Authorization": "Bearer " + key})
+        req = urllib.request.Request(f"http://127.0.0.1:{port_i}/metrics", headers={"Authorization": "Bearer " + instance_key})
         with urllib.request.urlopen(req, timeout=20) as rr:
             metrics = json.load(rr)
         l32 = (metrics.get("engine") or {}).get("ling32") or {}

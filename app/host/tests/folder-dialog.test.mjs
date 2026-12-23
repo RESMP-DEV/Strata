@@ -14,12 +14,12 @@ const recorder = () => {
   return { seen, run: (outcome) => async (command, args) => { seen.push({ command, args }); if (outcome instanceof Error) throw outcome; return { stdout: outcome }; } };
 };
 
-test('macOS keeps the osascript chooser and treats any dismissal as a cancel', async () => {
+test('macOS uses the typed-path fallback without launching a host chooser', async () => {
   const c = recorder();
-  assert.deepEqual(await chooseFolder('Pick', { platform: 'darwin', run: c.run('/Users/me/skills/\n') }), { path: '/Users/me/skills' });
-  assert.equal(c.seen[0].command, 'osascript');
-  assert.equal(c.seen[0].args[1], 'POSIX path of (choose folder with prompt "Pick")');
-  assert.deepEqual(await chooseFolder('Pick', { platform: 'darwin', run: c.run(failure(1)) }), { cancelled: true });
+  assert.deepEqual(await chooseFolder('Pick', { platform: 'darwin', run: c.run('/Users/me/skills/\n') }), {
+    unavailable: true, reason: 'No folder chooser is available on this system, so type the folder path instead.',
+  });
+  assert.deepEqual(c.seen, []);
 });
 
 test('Windows uses a PowerShell FolderBrowserDialog passed as an encoded command', async () => {

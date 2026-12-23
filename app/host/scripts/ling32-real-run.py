@@ -169,9 +169,13 @@ try:
             pass
         time.sleep(2)
     check("host up, catalog read", bool(native and native.get("catalog")))
+    if not isinstance(native, dict) or not native.get("catalog"):
+        raise RuntimeError("Host did not return a native catalog.")
     fams = {f["family"]: f for f in native["catalog"]["families"]}
     ling = fams.get("ling-3.2-air")
     check("Ling group in the catalog (a source is configured)", ling is not None, list(fams))
+    if ling is None:
+        raise RuntimeError("Ling group was not in the host catalog.")
     size = ling["sizes"][0]
     row = size.get("ling32") or {}
     print("ROW", json.dumps({k: row.get(k) for k in ("tier", "placement", "mode", "backend", "engine_exists", "notes", "mtp_default", "feasible")}), flush=True)
@@ -265,6 +269,8 @@ try:
             pass
 
     def ask(messages, **extra):
+        if not isinstance(key, str) or not key:
+            raise RuntimeError("Missing native instance API key.")
         body = {"model": "ling-3.2-air-sq-96", "messages": messages, "temperature": 0, "max_tokens": extra.pop("max_tokens", 48), **extra}
         req = urllib.request.Request(f"http://127.0.0.1:{iport}/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
         t = time.time()
@@ -273,11 +279,15 @@ try:
         return out, time.time() - t
 
     def metrics():
+        if not isinstance(key, str) or not key:
+            raise RuntimeError("Missing native instance API key.")
         req = urllib.request.Request(f"http://127.0.0.1:{iport}/metrics", headers={"Authorization": "Bearer " + key})
         with urllib.request.urlopen(req, timeout=30) as r:
             return json.load(r)
 
-    if key:
+    if isinstance(key, str) and key:
+        instance_key = key
+        instance_port = iport
         out, dt = ask([{"role": "user", "content": "What is two plus two? Answer with one word."}])
         text = out["choices"][0]["message"]["content"]
         print(f"CHAT {dt:.1f}s {text!r} usage={out.get('usage')}", flush=True)
@@ -308,9 +318,11 @@ try:
         if os.environ.get("LING32_BENCH") == "1":                  # decode speed of the host's instance: a warm-up and five greedy requests of 256 tokens
             import importlib.util
             spec = importlib.util.spec_from_file_location("ling32_bench_common", WT / "app" / "host" / "scripts" / "ling32-bench-common.py")
+            if spec is None or spec.loader is None:
+                raise RuntimeError("Could not load ling32 bench common module")
             common = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(common)
-            common.bench(iport, key, "host")
+            common.bench(instance_port, instance_key, "host")
             cfg_inst = next((f for f in list((SB / "data").rglob("native-instances/*.json")) + list((SB / "host").rglob("native-instances/*.json"))), None)
             if cfg_inst:
                 d = json.load(open(cfg_inst))

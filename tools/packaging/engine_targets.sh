@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # tools/packaging/engine_targets.sh - the engine targets a configured build tree has (sourced, POSIX sh).
 #
 #   targets=$(engine_targets <cmake> <build dir>)

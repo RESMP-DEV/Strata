@@ -223,7 +223,7 @@ The interaction layer added on top of the kit — see
 - **Workspaces are real, not decorative.** The host gained a persisted registry
   (`data/workspaces.json`), `GET/POST/DELETE /api/workspaces`, `?root=` on the
   workspace listing, and `POST /api/workspaces/pick` which borrows the *system*
-  folder chooser via `osascript`. The seed root cannot be removed and a stale id
+  folder chooser on Windows/Linux and a typed-path fallback on macOS. The seed root cannot be removed and a stale id
   falls back to it, so a deleted folder cannot break a saved session.
 - **First run is a modal over the live shell.** The wizard was a
   `position: fixed; inset: 0` takeover, which contributes no height when nested —

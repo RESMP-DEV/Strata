@@ -262,6 +262,8 @@ def _rest(lang):
     """The existing Use sentence without its first sentence: the reassurance, as it is translated today."""
     text = _USE[lang]
     cut = re.search(r"[。.]\s*", text)
+    if cut is None:
+        raise ValueError(f"Missing sentence boundary in {lang!r} translation")
     return text[cut.end():]
 
 

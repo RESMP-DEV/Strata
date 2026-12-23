@@ -16,6 +16,8 @@ cfg = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
 mtp_off = "--mtp-off" in sys.argv
 TERMINAL = WT / "terminal"
 spec = importlib.util.spec_from_file_location("ling32_bench_common", WT / "app" / "host" / "scripts" / "ling32-bench-common.py")
+if spec is None or spec.loader is None:
+    raise RuntimeError("Could not load ling32 bench common module")
 common = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(common)
 with socket.socket() as s:

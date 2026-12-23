@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # tools/packaging/symbols_build.sh - keep the debug symbols of a release build (sourced, POSIX sh).  Owner decision 2026-11-25 (0.2.22):
 # every engine package of a release keeps a symbol file, stored OUTSIDE the package and never uploaded (docs/RELEASING.md, "Symbols").
 #

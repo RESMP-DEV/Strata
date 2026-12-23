@@ -10,7 +10,10 @@ import re
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
-LANGS = re.findall(r"\{value:'([a-z]{2,3}(?:-[A-Za-z]+)?)'", re.search(r"export const LANGUAGES=\[(.*?)\] as const", (APP / "src" / "lib" / "i18n.ts").read_text(encoding="utf-8")).group(1))
+languages = re.search(r"export const LANGUAGES=\[(.*?)\] as const", (APP / "src" / "lib" / "i18n.ts").read_text(encoding="utf-8"))
+if languages is None:
+    raise RuntimeError("Could not find LANGUAGES in src/lib/i18n.ts")
+LANGS = re.findall(r"\{value:'([a-z]{2,3}(?:-[A-Za-z]+)?)'", languages.group(1))
 assert LANGS and LANGS[0] == "en", LANGS
 S = []
 

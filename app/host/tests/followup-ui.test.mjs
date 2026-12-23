@@ -51,14 +51,16 @@ test('missing prerequisites and connector failure leave no inference listener ru
   failed.child.emit('exit', 1); await new Promise(resolve => setImmediate(resolve));
   assert.equal(failed.connector.state().status, 'error'); assert.equal(failed.stopped(), 1);
 });
-test('snapshot validates PNGs, writes only a dialog-selected path, and respects Cancel', async () => {
+test('snapshot validates PNGs, writes only a dialog-selected path, respects Cancel, and downloads on macOS', async () => {
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=';
   assert.throws(() => snapshotBytes('data:image/png;base64,ZXZpbA=='));
   let writes = [];
-  const saved = await saveSnapshot(png, { platform: 'darwin', run: async () => ({ stdout: '/tmp/user-selected.png\n' }), write: async (...args) => { writes.push(args); } });
+  const saved = await saveSnapshot(png, { platform: 'win32', run: async () => ({ stdout: '/tmp/user-selected.png\n' }), write: async (...args) => { writes.push(args); } });
   assert.equal(saved.saved, true); assert.equal(writes[0][0], '/tmp/user-selected.png'); assert.deepEqual(writes[0][1], snapshotBytes(png));
-  const cancelled = await saveSnapshot(png, { platform: 'darwin', run: async () => { throw { stderr: 'User canceled. (-128)' }; }, write: async () => { throw new Error('Must not write'); } });
+  const cancelled = await saveSnapshot(png, { platform: 'win32', run: async () => { throw { stderr: 'User canceled. (-128)' }; }, write: async () => { throw new Error('Must not write'); } });
   assert.equal(cancelled.cancelled, true);
+  const mac = await saveSnapshot(png, { platform: 'darwin', run: async () => { throw new Error('Must not launch a host chooser'); } });
+  assert.equal(mac.download, true); assert.match(mac.name, /^Strata-Monitor-.*\.png$/);
 });
 test('shortcut overrides persist, clear, restore, and change the composer send combination', async () => {
   const memory = new Map(); globalThis.localStorage = { getItem: k => memory.get(k), setItem: (k,v) => memory.set(k,v), removeItem: k => memory.delete(k) };
