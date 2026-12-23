@@ -31,6 +31,7 @@
 #include "strata/core/token_mask.hpp"
 #include "strata/core/tap_plan.hpp"
 #include "strata/core/pf_alias.hpp"
+#include "strata/core/reasoning_entropy_stop.hpp"
 #if defined(STRATA_VERIFY_HGL)
 #include "strata/core/host_graph_launch.hpp"
 #if defined(__linux__)
@@ -995,6 +996,16 @@ const bool g_entropy_trace = [] {
     return e != nullptr && e[0] != '\0' && e[0] != '0';
 }();
 
+// GEN ent_stop=1 (reasoning_entropy_stop.hpp): the request's early stop reads
+// the same rows, so the device scan runs whenever either the trace or the stop
+// wants them (a GEN request sets the flag after the verifiers are built, so
+// note_nonfinite creates the buffers lazily, outside any graph capture).
+std::atomic<bool> g_entropy_stop_requested{false};
+std::atomic<int> g_entropy_stop_active{0};
+inline bool entropy_device_trace_on() {
+    return g_entropy_trace || g_entropy_stop_requested.load(std::memory_order_relaxed);
+}
+
 struct EntropyBufs {
     const Verifier* owner = nullptr;    ///< the verifier the buffers belong to (null: the slot is free)
     int device = -1;
@@ -1051,6 +1062,21 @@ std::FILE* entropy_trace_file() {
     }();
     return f;
 }
+
+// The rows the last window on each verifier wrote (verify_entropy_row_bits
+// reads them; keyed by the Verifier so the pipelined stages never mix).
+const void* g_entropy_last_owner = nullptr;
+bool g_entropy_last_batch = false;
+int g_entropy_last_rows = 0;
+
+// Whether the graph that last ran on this verifier included the entropy scan.
+// A graph captured before GEN ent_stop=1 did not, so its replay runs the scan
+// outside the graph before the mapped rows are read.
+const void* g_entropy_graph_owner = nullptr;
+int g_entropy_graph_rows = 0;
+bool g_entropy_graph_batch = false;
+bool g_entropy_graph_scan = false;
+bool g_entropy_record_scan = false;   // the last record_window actually added the scan after valid head logits
 
 void append_entropy_rows(const Verifier* owner, bool batch, int T, const int64_t* pos_b, int64_t pos0) {
     if (!g_entropy_trace || T <= 0) return;
@@ -1448,7 +1474,7 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     release_gpu_fn().store(&release_live_verifiers);
     release_gpu_within_fn().store(&release_live_verifiers_within);
     cudaGetDevice(&device_);   // a layer split's stage on another GPU: its streams, graphs and buffers live there
-    if (g_entropy_trace) (void) entropy_bufs(this, device_, true);   // STRATA_ENTROPY: mapped buffers before any capture
+    if (entropy_device_trace_on()) (void) entropy_bufs(this, device_, true);   // STRATA_ENTROPY / GEN ent_stop: mapped buffers before any capture
 #if defined(STRATA_MOE_PROVIDER) && STRATA_MOE_PROVIDER
     provider_ = providers_ ? providers_->at(device_) : nullptr;
     if (!provider_) { err = "verify: missing CUDA provider for stage"; return false; }
@@ -5864,11 +5890,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // sync, no copy of the logits.  The buffers are created at window init (a capture cannot allocate).
             // The device scan lives in verify_kernels.cu (CUDA / HIP); the Metal window has no such kernel.
 #if !defined(STRATA_GPU_METAL)
-            if (g_entropy_trace) {
+            if (entropy_device_trace_on()) {
                 EntropyBufs* eb = entropy_bufs(this, device_, false);
-                if (eb != nullptr && eb->d[batch_rec_ ? 1 : 0] != nullptr)
+                if (eb != nullptr && eb->d[batch_rec_ ? 1 : 0] != nullptr) {
                     strata::kernels::logits_entropy_rows(head_logits_, T, (int) n_vocab_,
                                                          eb->d[batch_rec_ ? 1 : 0], cs);
+                    g_entropy_record_scan = true;
+                }
             }
 #endif
         }
@@ -6068,6 +6096,8 @@ bool Verifier::capture(int T, std::string& err) {
         ? (ar_off_ ? exec_tree_nr_[sel_long_][T] : exec_tree_[sel_long_][T])
         : (ar_off_ ? exec_nr_[sel_long_][T] : exec_[sel_long_][T]);
     if (exec_t != nullptr) return true;
+    const bool captured_scan_on = entropy_device_trace_on();   // this graph's nodes are chosen now
+    g_entropy_record_scan = false;
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess)
@@ -6115,6 +6145,10 @@ bool Verifier::capture(int T, std::string& err) {
         err = std::string("verify: end capture: ") + cudaGetErrorString(ce);
         return false;
     }
+    g_entropy_graph_owner = this;
+    g_entropy_graph_rows = T;
+    g_entropy_graph_batch = false;
+    g_entropy_graph_scan = captured_scan_on && g_entropy_record_scan;
 #if defined(STRATA_USE_HIP)   // 143-amdk: the same listing on HIP (kernel names by hipKernelNameRefByPtr); STRATA_VERIFY_NODES=2 also lists the first nodes in graph order
     if (std::getenv("STRATA_VERIFY_NODES") != nullptr) {
         size_t nn = 0;
@@ -8339,6 +8373,8 @@ bool Verifier::record_batch_window_graph(const int* rows, int S, int hbase, cuda
         err = "verify: begin batch capture failed";
         return false;
     }
+    const bool captured_scan_on = entropy_device_trace_on();   // this graph's nodes are chosen now
+    g_entropy_record_scan = false;
     batch_rec_ = true;
     row_base_ = hbase;
     for (int t = 0; t < S; ++t) brow_[t] = rows[t];
@@ -8368,6 +8404,10 @@ bool Verifier::record_batch_window_graph(const int* rows, int S, int hbase, cuda
         err = !ok ? rerr : std::string("verify: end batch capture: ") + cudaGetErrorString(ce);
         return false;
     }
+    g_entropy_graph_owner = this;
+    g_entropy_graph_rows = S;
+    g_entropy_graph_batch = true;
+    g_entropy_graph_scan = captured_scan_on && g_entropy_record_scan;
     return true;
 }
 
@@ -10234,7 +10274,28 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     // STRATA_ENTROPY (RESMP-DEV Class B, opt-in): the window's rows' entropy, read from the mapped buffer the
     // device wrote (the window's own sync is behind us) and appended to the trace.  Every window ends here, so
     // plain, batch and pipelined windows are all covered by this one read.
-    if (g_entropy_trace && last_stage()) append_entropy_rows(this, last_batch_, T, pos_b, last_pos0_);
+    if (entropy_device_trace_on() && last_stage()) {
+#if !defined(STRATA_GPU_METAL)
+        cudaStreamCaptureStatus cst = cudaStreamCaptureStatusNone;
+        if (cudaStreamIsCapturing(cs_, &cst) == cudaSuccess && cst == cudaStreamCaptureStatusNone)
+#endif
+            if (entropy_bufs(this, device_, false) == nullptr)
+                (void) entropy_bufs(this, device_, true);   // a late GEN ent_stop=1: the mapped rows, outside any capture
+            EntropyBufs* scan_buf = entropy_bufs(this, device_, false);
+            if (scan_buf != nullptr && scan_buf->d[last_batch_ ? 1 : 0] != nullptr &&
+                !(g_entropy_graph_owner == this && g_entropy_graph_rows == T &&
+                  g_entropy_graph_batch == last_batch_ && g_entropy_graph_scan)) {
+                // A graph captured while the stop was off has no scan node.  Head logits
+                // remain valid after its replay, so launch the scan now, outside the graph.
+                strata::kernels::logits_entropy_rows(head_logits_, T, (int) n_vocab_,
+                                                     scan_buf->d[last_batch_ ? 1 : 0], cs_);
+                (void) cudaStreamSynchronize(cs_);
+            }
+        g_entropy_last_owner = this;
+        g_entropy_last_batch = last_batch_;
+        g_entropy_last_rows = T;
+        append_entropy_rows(this, last_batch_, T, pos_b, last_pos0_);
+    }
 #if defined(STRATA_GPU_METAL)
     // the Metal port has no device flags (h_nf_ stays null: its rows are scanned on the host after this, metal_scan_rows);
     // STRATA_NAN_INJECT below still applies, so the #879 path can be tested on a Mac (#3287)
@@ -10272,6 +10333,35 @@ void Verifier::ensure_full_logits(int T, bool sync) const {
     if (sync) (void) cudaStreamSynchronize(cs_);
     split_logits_materialized_ = true;
 #endif
+}
+
+void set_entropy_stop_device_active(bool on) {
+    g_entropy_stop_requested.store(on, std::memory_order_relaxed);
+}
+
+void entropy_stop_device_begin() {
+    if (g_entropy_stop_active.fetch_add(1, std::memory_order_acq_rel) == 0)
+        g_entropy_stop_requested.store(true, std::memory_order_release);
+}
+
+void entropy_stop_device_end() {
+    const int prior = g_entropy_stop_active.fetch_sub(1, std::memory_order_acq_rel);
+    if (prior <= 1) {
+        g_entropy_stop_active.store(0, std::memory_order_release);   // no negative lease can hide an active request
+        g_entropy_stop_requested.store(false, std::memory_order_release);
+    }
+}
+
+bool verify_entropy_row_bits(const void* verifier, int row, float* out_bits) {
+    if (verifier == nullptr || out_bits == nullptr || row < 0 ||
+        row >= g_entropy_last_rows || row >= strata::kernels::kVerifyMaxT) return false;
+    if (verifier != g_entropy_last_owner) return false;   // not the verifier whose window ended last
+    EntropyBufs* b = entropy_bufs(static_cast<const Verifier*>(verifier), -1, false);
+    if (b == nullptr) return false;
+    const volatile float* rows = b->h[g_entropy_last_batch ? 1 : 0];   // volatile: the device wrote it (the sync is behind us)
+    if (rows == nullptr) return false;
+    *out_bits = rows[(size_t) row * 4];   // row 0 of 4: H, in bits (the trace's own field)
+    return true;
 }
 
 bool Verifier::copy_logits(int t, float* host) const {

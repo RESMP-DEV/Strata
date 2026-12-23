@@ -360,6 +360,11 @@ void dense_take_back();
 // process opens it, so the trace holds one run.  Off unless STRATA_ENTROPY names a file.
 namespace {
 
+// GEN ent_stop=1[:<id>]: the request's reasoning early stop (reasoning_entropy_stop.hpp), kept where the plain
+// per-token loop below can read it.  Default-constructed (off): with no GEN key the decode's wire lines and its
+// work are byte-identical.
+strata::core::EntropyStopConfig g_plain_ent_cfg;
+
 bool entropy_trace_enabled() {
     static const bool on = [] {
         const char* e = std::getenv("STRATA_ENTROPY");
@@ -22697,6 +22702,7 @@ int main(int argc, char** argv) {
             int64_t produced = 0, max_new = 0;
             int64_t drafts_off = 0, drafts_acc = 0;   ///< --batch-mtp: the proposals its windows checked / kept since the admission (BDONE's drafts=, #5890)
             strata::core::SlotHold hold;   ///< GEN / BGEN hold=N:ID (the server's thinking budget): the slot ends with BDONE "hold" after N emitted tokens unless ID came first
+            strata::core::EntropyStopState ent;   ///< GEN ent_stop=1 (reasoning_entropy_stop.hpp): the slot's own stop, from the admission's request config
             Clock::time_point t0;
             // the slot's own conversation cache: the tokens its sessions hold (the prompt, then every token a window
             // fed).  Kept when the request ends (`cached`), so the next turn of that conversation continues from it
@@ -22741,6 +22747,13 @@ int main(int argc, char** argv) {
             bool rd_ck_due = false;        ///< its read is at rd_ck: the checkpoint is taken once nothing is in flight
             Clock::time_point rd_t0;
             double rd_ms = 0.0;
+
+            void end_entropy() {
+                if (ent.cfg.enabled) {
+                    strata::core::entropy_stop_device_end();
+                    ent = strata::core::EntropyStopState{};
+                }
+            }
         };
         std::vector<BSlot> bs((size_t) std::max(o.batch, 0));
         uint64_t next_batch_gen = 1;
@@ -24815,6 +24828,7 @@ int main(int argc, char** argv) {
                 std::printf("BDONE %d %lld length %.1f%s\n", victim, (long long) vsl.produced, vms,
                             strata::program::bdone_drafts_text(vsl.drafts_off, vsl.drafts_acc).c_str());
                 std::fflush(stdout);
+                vsl.end_entropy();
                 vsl.active = false;
                 vsl.cached = false;
                 vsl.partial = false;
@@ -25015,6 +25029,7 @@ int main(int argc, char** argv) {
                                  (long long) pos[first[t]]);
                     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
                     std::printf("BDONE %d %lld nonfinite %.1f\n", b, (long long) sl.produced, ms);
+                    sl.end_entropy();
                     sl.active = false;
                     sl.cached = false;
                     sl.checks.clear();
@@ -25049,13 +25064,22 @@ int main(int argc, char** argv) {
                     ++sl.produced;
                     if (linear_on) ++linear_slots[(size_t)b].totals.emitted;
                     strata::core::slot_hold_emitted(sl.hold, (int64_t) y);
+                    // GEN ent_stop=1 (reasoning_entropy_stop.hpp): the committed row's entropy, from the window's
+                    // device scan.  A rejected draft row never reaches here, so it is never observed.
+                    bool ent_hit = false;
+                    if (sl.ent.cfg.enabled) {
+                        float ent_h = 0.0f;
+                        if (strata::core::verify_entropy_row_bits(&ver, first[t] + j, &ent_h)) ent_hit = sl.ent.observe(y, ent_h);
+                    }
                     const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
-                    const char* fin = eos ? "stop" : sl.stop ? "cancel" : sl.produced >= sl.max_new ? "length"
+                    const char* fin = eos ? "stop" : sl.stop ? "cancel" : ent_hit ? "hold" : sl.produced >= sl.max_new ? "length"
                                     : strata::core::slot_hold_reached(sl.hold, sl.produced, sl.max_new) ? "hold"
                                     : sl.p + 2 > o.max_context ? "length" : nullptr;
                     if (fin != nullptr) {
                         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
-                        std::printf("BDONE %d %lld %s %.1f%s\n", b, (long long) sl.produced, fin, ms, strata::program::bdone_drafts_text(sl.drafts_off, sl.drafts_acc).c_str());
+                        std::printf("BDONE %d %lld %s %.1f%s%s\n", b, (long long) sl.produced, fin, ms, strata::program::bdone_drafts_text(sl.drafts_off, sl.drafts_acc).c_str(),
+                                    strata::core::entropy_stop_suffix(sl.ent).c_str());
+                        sl.end_entropy();
                         sl.active = false;
                         sl.draft_ready = false;
                         sl.n_drafts = 0;
@@ -25906,6 +25930,7 @@ int main(int argc, char** argv) {
                                          "nonfinite) and the next request reads its prompt from token 0\n", b, (long long) sl.p);
                     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
                     std::printf("BDONE %d %lld nonfinite %.1f\n", b, (long long) sl.produced, ms);
+                    sl.end_entropy();
                     sl.active = false;
                     sl.fly = 0;
                     sl.cached = false;
@@ -25922,7 +25947,10 @@ int main(int argc, char** argv) {
                     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
                     char rd_txt[40] = "";   // (STRATA_SLOT_READ: what the slot's own read of the turn took)
                     if (sl.rd_ms > 0.0) std::snprintf(rd_txt, sizeof rd_txt, " read=%.1f", sl.rd_ms);
-                    std::printf("BDONE %d %lld %s %.1f%s%s\n", blk.b, (long long) sl.produced, fin, ms, rd_txt, strata::program::bdone_drafts_text(sl.drafts_off, sl.drafts_acc).c_str());
+                    std::printf("BDONE %d %lld %s %.1f%s%s%s\n", blk.b, (long long) sl.produced, fin, ms, rd_txt,
+                                strata::program::bdone_drafts_text(sl.drafts_off, sl.drafts_acc).c_str(),
+                                strata::core::entropy_stop_suffix(sl.ent).c_str());
+                    sl.end_entropy();
                     sl.active = false;
                     sl.draft_ready = false;
                     // a cache again (#857), as on the pipelined path without drafts: final once its commits have run
@@ -25993,7 +26021,14 @@ int main(int argc, char** argv) {
                     ++bt_rows;
                     ++pipe_rows;
                     strata::core::slot_hold_emitted(sl.hold, (int64_t) y);
-                    const char* fin = is_eos(y) ? "stop" : sl.stop ? "cancel" : sl.produced >= sl.max_new ? "length"
+                    // GEN ent_stop=1 (reasoning_entropy_stop.hpp): the committed row's entropy; a draft row that
+                    // the verdict rejected is never observed.
+                    bool ent_hit = false;
+                    if (sl.ent.cfg.enabled) {
+                        float ent_h = 0.0f;
+                        if (strata::core::verify_entropy_row_bits(&vk, blk.f + j, &ent_h)) ent_hit = sl.ent.observe(y, ent_h);
+                    }
+                    const char* fin = is_eos(y) ? "stop" : sl.stop ? "cancel" : ent_hit ? "hold" : sl.produced >= sl.max_new ? "length"
                                     : strata::core::slot_hold_reached(sl.hold, sl.produced, sl.max_new) ? "hold"
                                     : sl.p + 2 > o.max_context ? "length" : nullptr;
                     sl.ids.push_back(G.tok[blk.f + j]);
@@ -26158,6 +26193,7 @@ int main(int argc, char** argv) {
                                      b, (long long) sl.p);
                         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
                         std::printf("BDONE %d %lld nonfinite %.1f\n", b, (long long) sl.produced, ms);
+                        sl.end_entropy();
                         sl.active = false;
                         sl.cached = false;
                         sl.checks.clear();
@@ -26173,14 +26209,24 @@ int main(int argc, char** argv) {
                     ++bt_rows;
                     ++pipe_rows;
                     strata::core::slot_hold_emitted(sl.hold, (int64_t) y);
+                    // GEN ent_stop=1 (reasoning_entropy_stop.hpp): the committed row's entropy; rejected draft
+                    // rows never reach this loop.
+                    bool ent_hit = false;
+                    if (sl.ent.cfg.enabled) {
+                        float ent_h = 0.0f;
+                        if (strata::core::verify_entropy_row_bits(&vk, t, &ent_h)) ent_hit = sl.ent.observe(y, ent_h);
+                    }
                     const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
-                    const char* fin = eos ? "stop" : sl.stop ? "cancel" : sl.produced >= sl.max_new ? "length"
+                    const char* fin = eos ? "stop" : sl.stop ? "cancel" : ent_hit ? "hold" : sl.produced >= sl.max_new ? "length"
                                     : strata::core::slot_hold_reached(sl.hold, sl.produced, sl.max_new) ? "hold"
                                     : sl.p + 2 > o.max_context ? "length" : nullptr;
                     sl.ids.push_back(sl.x);
                     if (fin != nullptr) {
                         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - sl.t0).count();
-                        std::printf("BDONE %d %lld %s %.1f%s\n", b, (long long) sl.produced, fin, ms, strata::program::bdone_drafts_text(sl.drafts_off, sl.drafts_acc).c_str());
+                        std::printf("BDONE %d %lld %s %.1f%s%s\n", b, (long long) sl.produced, fin, ms,
+                                    strata::program::bdone_drafts_text(sl.drafts_off, sl.drafts_acc).c_str(),
+                                    strata::core::entropy_stop_suffix(sl.ent).c_str());
+                        sl.end_entropy();
                         sl.active = false;
                         sl.draft_ready = false;
                         sl.n_drafts = 0;
@@ -26264,6 +26310,7 @@ int main(int argc, char** argv) {
                             strata::program::bdone_drafts_text(vsl.drafts_off, vsl.drafts_acc).c_str());
                 std::fflush(stdout);
                 if (vsl.rd_ck_due && rd_ck_pending > 0) --rd_ck_pending;
+                vsl.end_entropy();
                 vsl.active = false;
                 vsl.cached = false;
                 vsl.partial = false;
@@ -27484,6 +27531,10 @@ int main(int argc, char** argv) {
             // (</think>) came first, with the session at exactly what was emitted (serve_hold_remaining); DONE says "hold".
             // Absent = as before.  An older engine skips the key (unknown keys are skipped), and says no "hold" in READY.
             long long req_hold_n = -1, req_hold_id = -1;
+            // ent_stop=1[:<id>] (GEN): opt-in reasoning early stop (reasoning_entropy_stop.hpp).  ent_cb / ent_cw /
+            // ent_min: converge; ent_wb / ent_ww: wander; ent_rep: the 8-gram loop floor.  Absent = the stop is off and
+            // the request's wire lines are byte-identical.
+            strata::core::EntropyStopConfig req_ent_cfg;
             // tuning keys (setup's calibration measures settings without restarting the engine): the PCIe share of
             // the missed experts and the draft-probability floor, for this request only
             double req_pcie_frac = o.pcie_frac, req_spec_min_p = o.spec_min_p;
@@ -27531,6 +27582,20 @@ int main(int argc, char** argv) {
                             if (ie != he + 1 && *ie == '\0' && hid >= 0) { req_hold_n = hn; req_hold_id = hid; }
                         }
                     }
+                    else if (key == "ent_stop") {
+                        long long ent_end = -1;
+                        // Keys may come in any order: never reset the tuning values
+                        // already parsed from this GEN line.  A malformed stop is off,
+                        // not a reset of ent_cb / ent_cw / ent_min / ent_wb / ent_ww / ent_rep.
+                        req_ent_cfg.enabled = strata::core::parse_ent_stop_value(tok.c_str() + eq + 1, &ent_end);
+                        req_ent_cfg.end_token_id = req_ent_cfg.enabled ? (int32_t) ent_end : -1;
+                    }
+                    else if (key == "ent_cb") req_ent_cfg.converge_bits = fv;
+                    else if (key == "ent_cw") req_ent_cfg.converge_window = std::atoi(tok.c_str() + eq + 1);
+                    else if (key == "ent_min") req_ent_cfg.min_tokens = std::atoi(tok.c_str() + eq + 1);
+                    else if (key == "ent_wb") req_ent_cfg.wandering_bits = fv;
+                    else if (key == "ent_ww") req_ent_cfg.wandering_window = std::atoi(tok.c_str() + eq + 1);
+                    else if (key == "ent_rep") req_ent_cfg.repeat_threshold = fv;
                     else if (key == "temperature") req_temperature = fv;
                     else if (key == "top_p") req_top_p = fv;
                     else if (key == "top_k") req_top_k = std::atoi(tok.c_str() + eq + 1);
@@ -27574,6 +27639,14 @@ int main(int argc, char** argv) {
                     // unknown keys are skipped: the ids start at the first token without '='
                 }
             }
+            // GEN ent_stop=1 (reasoning_entropy_stop.hpp): the device scan for the stop's entropy rows follows
+            // this request's config, so a request without the key never pays it and never leaves it on.  A batch
+            // slot that asked for the stop on an earlier request keeps working until another request's parse
+            // turns the scan off: then it stops observing (no stop) rather than scanning rows it does not use.
+            g_plain_ent_cfg = req_ent_cfg;
+            // The scan is leased per live request / slot: another concurrent parse
+            // cannot turn it off under one, and the last lease cannot leak it on.
+            strata::core::EntropyStopDeviceLease req_ent_lease(req_ent_cfg);
             strata::prefill::Prefill::set_pipe_request(req_pipe);   // every request sets it: none carries over
 #ifdef STRATA_WITH_LOOP
             if (req_loop_passes_set) {
@@ -28196,6 +28269,7 @@ int main(int argc, char** argv) {
                     std::vector<int32_t> held = std::move(sl.ids);
                     held.resize((size_t) rd_from);
                     const bool held_cvec = sl.cvec;
+                    sl.end_entropy();
                     sl = BSlot{};
                     sl.pad_bias_free = req_bias.empty();
                     sl.ids = std::move(held);
@@ -28292,6 +28366,7 @@ int main(int argc, char** argv) {
                     std::vector<int32_t> held = std::move(sl.ids);
                     std::vector<ConvCheckpoint> kept = std::move(sl.checks);
                     const bool held_cvec = sl.cvec;
+                    sl.end_entropy();
                     sl = BSlot{};
                     sl.pad_bias_free = req_bias.empty();
                     sl.ids = std::move(held);
@@ -30577,6 +30652,7 @@ int main(int argc, char** argv) {
                             const int slot = used[i]->slot;
                             if (mutated_slot[i] || wipe_live) {
                                 release_slot_shared_kv(slot);
+                                bs[(size_t) slot].end_entropy();
                                 bs[(size_t) slot] = BSlot{};
                             } else {
                                 if (plans[i].source == strata::prefill::SuffixPrefixSource::SlotLive) {
@@ -30652,6 +30728,7 @@ int main(int argc, char** argv) {
                                 rollback_followers(fi + 1, false);
                                 return -1;
                             }
+                            bs[(size_t) c->slot].end_entropy();
                             bs[(size_t) c->slot] = BSlot{};
                             std::vector<int32_t> pre_ids((size_t) pl.pos0);
                             for (int64_t t = 0; t < pl.pos0; ++t) pre_ids[(size_t) t] = (int32_t) ids[(size_t) t];
@@ -30680,6 +30757,7 @@ int main(int argc, char** argv) {
                                 rollback_followers(fi + 1, false);
                                 return -1;
                             }
+                            bs[(size_t) c->slot].end_entropy();
                             bs[(size_t) c->slot] = BSlot{};
                             strata::core::session_zero(*bslot_ss[0][(size_t) c->slot], g, nullptr, nullptr);
                             if (batch_mtp) {
@@ -30742,6 +30820,7 @@ int main(int argc, char** argv) {
                     for (size_t fi = 0; fi < used.size(); ++fi) {
                         const CoReq* c = used[fi];
                         BSlot& sl = bs[(size_t) c->slot];
+                        sl.end_entropy();
                         sl = BSlot{};
                         sl.ids.assign(c->ids.begin(), c->ids.end() - 1);
                         sl.checks = std::move(kept_checks[fi]);
@@ -30916,6 +30995,7 @@ int main(int argc, char** argv) {
                     }
                     for (const CoReq* c : used) {
                         BSlot& sl = bs[(size_t) c->slot];
+                        sl.end_entropy();
                         sl = BSlot{};
                         sl.ids.assign(c->ids.begin(), c->ids.end() - 1);
                         sl.cached = true;
@@ -31139,6 +31219,7 @@ int main(int argc, char** argv) {
                     }
                     if (can && yielded_ok) {
                         BSlot& sl = bs[(size_t) ys];
+                        sl.end_entropy();
                         sl = BSlot{};
                         sl.ids = std::move(pre);
                         sl.cached = true;
@@ -31908,6 +31989,7 @@ int main(int argc, char** argv) {
                                 co_ok = false;
                                 break;
                             }
+                            bs[(size_t) b].end_entropy();
                             bs[(size_t) b] = BSlot{};
                             strata::core::session_zero(*bslot_ss[0][(size_t) b], g, nullptr, nullptr);
                         }
@@ -32012,6 +32094,7 @@ int main(int argc, char** argv) {
                                         fin, (long long) c.ids.size() - 1, (long long) sp.chunk());
                             if (cont) {
                                 BSlot& sl = bs[(size_t) b];
+                                sl.end_entropy();
                                 sl = BSlot{};
                                 sl.pad_bias_free = true;
                                 sl.active = true;
@@ -32357,6 +32440,7 @@ int main(int argc, char** argv) {
                         const CoReq* c = used[ui];
                         park_slot(c->slot);
                         if (!ensure_slot_kv(c->slot, (int64_t) c->ids.size() + 64, ce, &used)) { prep_ok = false; break; }
+                        bs[(size_t) c->slot].end_entropy();
                         bs[(size_t) c->slot] = BSlot{};
                         for (size_t k = 0; k < bslot_ss.size(); ++k) {
                             const strata::core::OnDevice on_k(k == 0 ? 0 : stages[k - 1]->dev);
@@ -32445,6 +32529,7 @@ int main(int argc, char** argv) {
                         if (co_ok) {
                             for (const CoReq* c : used) {
                                 BSlot& sl = bs[(size_t) c->slot];
+                                sl.end_entropy();
                                 sl = BSlot{};
                                 sl.ids.assign(c->ids.begin(), c->ids.end() - 1);
                                 sl.cached = true;
@@ -32705,6 +32790,8 @@ int main(int argc, char** argv) {
             // GEN hold=N:ID: on until ID is emitted; meanwhile the request's cap is min(max_new, N)
             bool hold_on = req_hold_n > 0 && req_hold_id >= 0;
             auto cap_now = [&]() -> int64_t { return hold_on ? std::min<int64_t>(max_new, req_hold_n) : (int64_t) max_new; };
+            // GEN ent_stop=1: the request's own state (the batch slots below make one of their own at admission)
+            strata::core::EntropyStopState req_ent{req_ent_cfg};
             const Clock::time_point d0 = Clock::now();
             // STRATA_DECODE_TIMING=1: where a request's decode time goes (one line per request)
             static const bool dec_timing = ::strata::program::RuntimeConfig::value("STRATA_DECODE_TIMING") != nullptr;
@@ -33363,9 +33450,13 @@ int main(int argc, char** argv) {
                     const bool nf = nonfinite_hit(V1(A), "decode");   // #879: none of its tokens goes out
                     const auto start_output=produced_n;
                     bool eos = false;
-                    for (int i = 0; !nf && i <= a && produced_n < cap_now() && !eos; ++i) {
+                    bool ent_stop_now = false;
+                    for (int i = 0; !nf && i <= a && produced_n < cap_now() && !eos && !ent_stop_now; ++i) {
                         emit_token(outp[(size_t) i]);
                         if (hold_on && (int64_t) outp[(size_t) i] == req_hold_id) hold_on = false;
+                        float ent_h = 0.0f;
+                        if (req_ent.cfg.enabled && strata::core::verify_entropy_row_bits(&V1(A), i, &ent_h) &&
+                            req_ent.observe((int32_t) outp[(size_t) i], ent_h)) ent_stop_now = true;   // a committed token only
                         if (dump_on) dump_ids.push_back(outp[(size_t) i]);
                         if (req_logprobs >= 0) emit_lp_line(V1(A), i, outp[(size_t) i]);
                         strata::core::progress_beat();
@@ -33377,7 +33468,8 @@ int main(int argc, char** argv) {
                     if (nf) finish = "nonfinite";
                     else if (eos) finish = "stop";
                     else if (stop_req.load()) finish = "cancel";
-                    const bool last = nf || eos || produced_n >= cap_now() || stop_req.load();
+                    else if (ent_stop_now) finish = "hold";
+                    const bool last = nf || eos || produced_n >= cap_now() || stop_req.load() || ent_stop_now;
                     const bool on = pipeline_control.on_path(B,!nf,A.T,a,outp.data());
                     if (B.made) {   // the gate's calibration: would B have been on the path, by its estimate p_on
                         const bool would = a == A.T - 1 && B.tok[0] == outp[(size_t) A.T - 1];
@@ -35386,7 +35478,8 @@ int main(int argc, char** argv) {
                 int emit_n_gpu = 0;
                 const auto gen_before=produced_n;
                 int32_t emit_toks_gpu[64];
-                for (int i = merged ? a : 0; i <= a && produced_n < cap_now() && !eos; ++i) {   // (merged: row T-1 only)
+                bool ent_hit = false;
+                for (int i = merged ? a : 0; i <= a && produced_n < cap_now() && !eos && !ent_hit; ++i) {   // (merged: row T-1 only)
                     if (batch_capture && admit_slot >= 0) {
                         if (clone_admission) {
                             capture_copy_row(ver, i, admit_slot, produced_n, p + i, outv[(size_t) i],
@@ -35402,6 +35495,11 @@ int main(int argc, char** argv) {
                     }
                     emit_token(outv[(size_t) i]);
                     if (hold_on && (int64_t) outv[(size_t) i] == req_hold_id) hold_on = false;
+                    if (req_ent.cfg.enabled) {   // row a is committed on a merged admission window too; rejected draft rows never reach here
+                        float ent_h = 0.0f;
+                        if (strata::core::verify_entropy_row_bits(&ver, i, &ent_h) &&
+                            req_ent.observe((int32_t) outv[(size_t) i], ent_h)) ent_hit = true;
+                    }
                     if (dump_on) dump_ids.push_back(outv[(size_t) i]);
                     if (req_logprobs >= 0) emit_lp_line(ver, i, outv[(size_t) i]);
                     strata::core::progress_beat();
@@ -35413,6 +35511,7 @@ int main(int argc, char** argv) {
                     if (o.lookup_chain > 0) extra_sources_append(&outv[(size_t) i], 1);
                     eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) outv[(size_t) i]) != o.eos_ids.end();
                 }
+                if (ent_hit && !eos && !stop_req.load()) finish = "hold";   // the window's end bookkeeping still runs below
 #if defined(STRATA_HAVE_DFLASH2)
                 if (srv_gpu_sam_on && emit_n_gpu > 0 && srv_gpu_sam.d_ring != nullptr && srv_gpu_sam_stream != nullptr) {
                     srv_gpu_sam.ingest_host_dyn(emit_toks_gpu, emit_n_gpu, srv_gpu_sam_stream);
@@ -35423,7 +35522,7 @@ int main(int argc, char** argv) {
                     int count=int(produced_n-gen_before);
                     if(!count)serving_control.cancel(gen_ticket);
                     else if(!serving_control.commit(gen_ticket,at,outv.data(),count,std::min(a,count),
-                           eos || produced_n>=cap_now(),!(use_mtp && active_mtp().prob()))) {
+                           eos || ent_hit || produced_n>=cap_now(),!(use_mtp && active_mtp().prob()))) {
                         if(adapt_thr.joinable()) adapt_thr.join();
                         std::printf("ERR stale serve draft commit\n");return 1;
                     }
@@ -35434,14 +35533,14 @@ int main(int argc, char** argv) {
                 const Clock::time_point tw2 = Clock::now();
                 // coupled drafts with penalties: the next window's row-0 history (`consumed` holds this window's
                 // commit, outv[a] is its row 0) - the drafts extend it on the device as the verify rows will
-                if (use_mtp && hist_n > 0 && active_mtp().coupled() && !eos && produced_n < cap_now())
+                if (use_mtp && hist_n > 0 && active_mtp().coupled() && !eos && !ent_hit && produced_n < cap_now())
                     active_mtp().set_draft_history(consumed.data() + pen_gen0, (int64_t) (consumed.size() - pen_gen0), outv[(size_t) a]);
                 generation = {};   // a skipped or failed production must not expose an older q view
 #if defined(STRATA_HAVE_DFLASH2)
                 // The request ends here, so no draft follows and the window's committed rows would never reach the drafter's ring or its log: every turn would
                 // leave a hole of a + 1 positions behind it, which a later turn that resumes after this one finds blank (and cannot rebuild). Update them now.
                 static const bool df2_end_update = ::strata::program::RuntimeConfig::value("STRATA_DF2_END_UPDATE") == nullptr || ::strata::program::RuntimeConfig::value("STRATA_DF2_END_UPDATE")[0] != '0';   // =0: the pre-fix behaviour (diagnostics)
-                if (df2_end_update && use_df2 && req_df2 && !merged && (eos || produced_n >= cap_now())) {
+                if (df2_end_update && use_df2 && req_df2 && !merged && (eos || ent_hit || produced_n >= cap_now())) {
                     if (!flush_solo_df2(p)) { if (adapt_thr.joinable()) adapt_thr.join(); std::printf("ERR %s\n", err.c_str()); return 1; }
                     const float* tp_end = df2_win_taps(a + 1, err);   // (on a layer split: every stage's taps gathered onto the drafter's card)
                     if (tp_end == nullptr || !df2.context(tp_end, a + 1, p, err)) { if (adapt_thr.joinable()) adapt_thr.join(); std::printf("ERR %s\n", err.c_str()); return 1; }
@@ -35487,7 +35586,7 @@ int main(int argc, char** argv) {
                     }
                     return ok;
                 };
-                bool drafted = !draft_on || solo_mtp_oom_skip || eos || produced_n >= cap_now() ||
+                bool drafted = !draft_on || solo_mtp_oom_skip || eos || ent_hit || produced_n >= cap_now() ||
                                (req_df2 ? ((!merged && defer_df2(a)) || draft_df2(a)) : draft_mtp_only());
                 if (!drafted && !req_df2 && strata::core::shared_kv_is_pool_oom_error(err) &&
                     cudaPeekAtLastError() == cudaSuccess) {
@@ -35578,6 +35677,7 @@ int main(int argc, char** argv) {
                     policy.observe_chain(T_mtp, chain_n, a, cm,
                                          std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
                 if (eos) { finish = "stop"; break; }
+                if (ent_hit && !stop_req.load()) break;   // finish is already "hold"; end-of-window work is complete
                 if (stop_req.load()) {
 #if defined(STRATA_HAVE_DFLASH2)
                     if (df2_end_update && use_df2 && req_df2 && !merged && produced_n < cap_now() && (df2_deferred || !draft_on)) {
@@ -36053,14 +36153,15 @@ int main(int argc, char** argv) {
                 }
                 if (yielded_at >= 0) std::printf("YIELDED %d %lld\n", yielded_slot, (long long) yielded_at);
                 std::printf("DONE %lld %lld %.1f %.1f %s %lld %lld %lld %lld %lld %lld %lld %.1f %lld %lld%s chunk=%lld "
-                            "experts_streamed=%lld\n",
+                            "experts_streamed=%lld%s\n",
                             (long long) produced_n,
                             (long long) n, prompt_ms, decode_ms, finish, (long long) draft_accepted, (long long) draft_offered,
                             (long long) resume, (long long) req_hits, (long long) req_look,
                             (long long) (src.ram_reads() - ram0), (long long) (src.file_reads() - files0),
                             (double) (src.file_read_bytes() - file_bytes0) / 1e6, (long long) read_n,
                             (long long) req_offload, chain_txt, (long long) req_chunk,
-                            (long long) (sp.chain_experts_streamed() - streamed0));
+                            (long long) (sp.chain_experts_streamed() - streamed0),
+                            strata::core::entropy_stop_suffix(req_ent).c_str());   // GEN ent_stop=1: after the existing fields
                 std::fflush(stdout);
             };
             if (!clone_admission) publish_done();
@@ -36116,6 +36217,7 @@ int main(int argc, char** argv) {
                     BSlot& sl = bs[(size_t) admit_slot];
                     if (ckpt_pool.on())
                         for (ConvCheckpoint& c : sl.checks) ckpt_pool.give(std::move(c));
+                    sl.end_entropy();
                     sl = BSlot{};
                     sl.pad_bias_free = req_bias.empty();
                     const auto tc2 = Clock::now();   // (the slot's old checkpoints freed)
@@ -36128,6 +36230,9 @@ int main(int argc, char** argv) {
                     sl.produced = 1;
                     sl.max_new = admit_max_new;
                     sl.hold = strata::core::slot_hold_from(req_hold_n, req_hold_id, hold_on);   // the thinking budget goes on in the slot's windows (hold_on: the first token was not ID)
+                    if (req_ent.cfg.enabled) req_ent_lease.release();   // ownership moves to the slot
+                    sl.ent = std::move(req_ent);   // GEN ent_stop=1 continues in the slot's windows (the admission's first token is in it)
+                    if (sl.ent.cfg.enabled) strata::core::entropy_stop_device_begin();
                     sl.t0 = Clock::now();
                     sl.ids = live;
                     {   // the penalty window of the slot's decode: the reply, from the last prompt token (the first window fed it), as the solo loop counts it
@@ -36373,6 +36478,7 @@ int main(int argc, char** argv) {
                         if (ckpt_pool.on())
                             for (ConvCheckpoint& c : dsl.checks) ckpt_pool.give(std::move(c));
                         dsl.checks.clear();
+                        dsl.end_entropy();
                         dsl.active = false;
                         dsl.partial = false;
                         if (eplan.keep_cached_on_end && !live.empty()) {
@@ -36416,6 +36522,7 @@ int main(int argc, char** argv) {
                     if (ckpt_pool.on())
                         for (ConvCheckpoint& c : dsl.checks) ckpt_pool.give(std::move(c));
                     dsl.checks.clear();
+                    dsl.end_entropy();
                     dsl.active = false;
                     dsl.partial = false;
                     const bool keep_cancelled = cancelled && !nf_hit && pp_exact && pp_reached > 0 && o.prompt_cache > 0 &&
@@ -37060,6 +37167,8 @@ int main(int argc, char** argv) {
         kvg_start(xcache.slots());
         if (!kvg_ensure(n_prompt + o.max_new + 64, [] { cudaDeviceSynchronize(); })) return 1;
     }
+    strata::core::EntropyStopState plain_ent{g_plain_ent_cfg};   // GEN ent_stop=1: the same opt-in stop (off here unless GEN set it)
+    bool plain_ent_hit = false;
     for (int64_t pos = pos_start;; ++pos) {
         // plan v0.3 P6: a native pack's last prompt token is the first verify window (T = 1)
         if (native_pack) { spec_pos = pos; break; }
@@ -37183,7 +37292,8 @@ int main(int argc, char** argv) {
         }
         const bool emit_logits = dump != nullptr &&
             strata::program::logits_selection::selected(pos, dump_positions, o.logits_stride);
-        const bool read_logits = !o.stream_token || o.check_logits || emit_logits || entropy_trace_enabled();
+        const bool plain_ent_on = plain_ent.cfg.enabled;
+        const bool read_logits = !o.stream_token || o.check_logits || emit_logits || entropy_trace_enabled() || plain_ent_on;
         if (read_logits && (cudaMemcpyAsync(logits.data(), d_logits, (size_t) n_vocab * 4,
                                            cudaMemcpyDeviceToHost, (cudaStream_t) token_stream) != cudaSuccess ||
                             cudaStreamSynchronize((cudaStream_t) token_stream) != cudaSuccess)) {
@@ -37271,7 +37381,12 @@ int main(int argc, char** argv) {
         // separate handling - and the version that "obviously" only samples after the prompt loses exactly one
         // token's worth of conditioning.
         if (pos >= n_prompt - 1) produced.push_back(next);
+        if (plain_ent_on && pos >= n_prompt - 1) {   // the stop sees a GENERATED token only, from the row that produced it
+            const float ent_h = (float) strata::core::shannon_entropy_bits(logits.data(), n_vocab);
+            if (plain_ent.observe((int32_t) next, ent_h)) plain_ent_hit = true;
+        }
         if ((int64_t) produced.size() >= o.max_new) break;
+        if (plain_ent_hit) break;
         if (o.stop_eos && pos >= n_prompt - 1 &&
             std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) next) != o.eos_ids.end()) break;
         // TEACHER FORCING while the prompt lasts: the next input is the prompt's own next token, not the
@@ -37292,7 +37407,7 @@ int main(int argc, char** argv) {
     // round emits (accepted drafts + 1) tokens.  `commit` keeps the state of the tokens that were emitted.
     const bool ended = o.stop_eos && !produced.empty() &&
                        std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) produced.back()) != o.eos_ids.end();
-    if (strata::spec::spec_loop_runs(spec_pos, (int64_t) produced.size(), o.max_new, ended)) {
+    if (!plain_ent_hit && strata::spec::spec_loop_runs(spec_pos, (int64_t) produced.size(), o.max_new, ended)) {
         auto read_ids = [](const std::string& path, std::vector<int64_t>& ids) {
             std::ifstream in(path);
             std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
