@@ -171,6 +171,7 @@ class WireAndHold(EntropyStopCase):
                 self.assertEqual(content, "The answer is 4.")
                 self.assertEqual(done["finish"], "stop")
                 self.assertEqual(len(self.engine.samples), 2)
+                self.assertNotIn(ENT_STOP_KEY, self.engine.samples[1])  # post-</think> answer pass must not re-arm ent_stop
                 ent = self.engine.samples[0].get(ENT_STOP_KEY) or {}
                 self.assertEqual(ent.get("close_token_id"),
                                  self.tok.encode("</think>", parse_special=True)[0])

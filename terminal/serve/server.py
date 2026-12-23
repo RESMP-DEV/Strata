@@ -7862,6 +7862,7 @@ class Service:
         recovery_count, reasoning_text, repeat_coverage = 0, "", 0.0
         looped, next_loop_check = False, LOOP_CHECK_EVERY       # #728: reasoning that repeats whole passages
         loop_wrap = False       # a loop closed like the budget (no effort sentence to swap)
+        ent_wrap = False        # Shannon-entropy stop closed the reasoning (do not re-arm on answer pass)
         raw_ids = []                                    # every generated id (STRATA_DEBUG: dump raw model text)
         admission_rejected = False                      # #3040: the engine's batch slots refused it before it read anything
         emb, self.embeddings.path = getattr(self.embeddings, "path", None), None   # this run's to delete now
@@ -8313,8 +8314,10 @@ class Service:
                                 and (parser.state == "reasoning" or getattr(parser, "reasoning_now", False))):
                             # the Shannon-entropy early stop fired (the engine ends the reasoning with "hold"): close it the
                             # way the budget does, with no token-count budget of its own, and let the model answer
-                            print(f"[strata] the reasoning's entropy stopped it at {thought} tokens "
+                            print(f"[strata] the reasoning's entropy stopped it at {thinking_n} tokens "
                                   "(reasoning_entropy_stop): wrapping up the thinking", flush=True)
+                            ent_stop = None
+                            ent_wrap = True
                             wrap = True
                         if (hold.armed and not hold.calls and finish == "stop" and not (wrap or opens)
                                 and not cancel.is_set() and not repeated and not looped
@@ -8404,6 +8407,7 @@ class Service:
                         # thinking ended, after the blank line the template puts before a call.
                         if wrap:
                             wraps += 1
+                            ent_stop = None             # post-</think> answer pass must never re-arm entropy stop
                             reached, opener = thought, ""
                             if self.inkling and INKLING_REWRAP_BUDGET > 0 and budget:
                                 # #7084: the model may open a second thinking turn after the wrap-up; with the budget cleared nothing capped it (32,000 hidden
@@ -8438,6 +8442,8 @@ class Service:
                             print(f"[strata] repeated reasoning detected at {n} tokens (coverage={repeat_coverage:.3f}) "
                                   "and no effort sentence to swap: wrapping up the thinking (reasoning_loop_recovery)",
                                   flush=True)
+                        elif wrap and ent_wrap:
+                            ent_wrap = False
                         elif wrap:
                             print(f"[strata] thinking budget reached ({reached} tokens): wrapping up the thinking"
                                   + (" (a thinking turn the model opened again: the answer is opened too)" if opener else "")
