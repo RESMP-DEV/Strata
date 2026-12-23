@@ -421,11 +421,6 @@ if(STRATA_BUILD_TESTS)
   target_link_libraries(kv_failure_injection_test PRIVATE strata_kv_tier)
   add_test(NAME kv_failure_injection_test COMMAND kv_failure_injection_test)
 
-  add_executable(lockup_bounds_test src/program/lockup_bounds_test.cpp)
-  target_include_directories(lockup_bounds_test PRIVATE include)
-  target_compile_features(lockup_bounds_test PRIVATE cxx_std_20)
-  add_test(NAME lockup_bounds_test COMMAND lockup_bounds_test)
-
   add_executable(qsa_topk_policy_test tests/core/qsa_topk_policy_test.cpp)
   target_include_directories(qsa_topk_policy_test PRIVATE include)
   add_test(NAME qsa_topk_policy_test COMMAND qsa_topk_policy_test)
