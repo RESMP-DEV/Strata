@@ -5,14 +5,13 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
-from collections.abc import Iterator
+import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socket import socket
 from typing import Any
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "strata_telemetry_pull.py"
@@ -88,9 +87,7 @@ def make_handler(payload: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             else:
                 self.send_error(404)
                 return
-            encoded = (
-                body.encode() if isinstance(body, str) else json.dumps(body).encode()
-            )
+            encoded = body.encode() if isinstance(body, str) else json.dumps(body).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
@@ -105,26 +102,6 @@ def make_handler(payload: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
 def make_server(payload: dict[str, Any]) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(("127.0.0.1", 0), make_handler(payload))
-
-
-@pytest.fixture()
-def lane_factory() -> Iterator[Any]:
-    servers: list[ThreadingHTTPServer] = []
-    threads: list[threading.Thread] = []
-
-    def create(payload: dict[str, Any]) -> str:
-        server = make_server(payload)
-        servers.append(server)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        threads.append(thread)
-        return f"http://127.0.0.1:{server.server_port}"
-
-    yield create
-    for server, thread in zip(servers, threads, strict=True):
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 def run_tool(
@@ -158,18 +135,8 @@ def finding_checks(summary: dict[str, Any]) -> set[tuple[str, str]]:
     }
 
 
-def test_cli_usage_is_invalid() -> None:
-    process = subprocess.run(
-        [sys.executable, str(TOOL), "--endpoints", "not-a-url"],
-        check=False,
-        capture_output=True,
-    )
-    assert process.returncode == 2
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
+class TelemetryPullTestCase(unittest.TestCase):
+    CLI_INVALID_ARGUMENTS = [
         ["--endpoints", "http://a,,http://b"],
         ["--endpoints", ""],
         ["--endpoints", "ftp://example.invalid"],
@@ -179,283 +146,344 @@ def test_cli_usage_is_invalid() -> None:
         ["--endpoints", "http://127.0.0.1:1", "--min-context", "-1"],
         ["--endpoints", "http://127.0.0.1:1", "--min-draft-accept", "-0.1"],
         ["--endpoints", "http://127.0.0.1:1", "--min-draft-accept", "1.5"],
-    ],
-)
-def test_cli_validation_rejects_bad_inputs(argv: list[str]) -> None:
-    process = subprocess.run(
-        [sys.executable, str(TOOL), *argv],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert process.returncode == 2
-
-
-def test_unreachable_lane_fails(tmp_path: Path) -> None:
-    with socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    code, summary, _ = run_tool(f"http://127.0.0.1:{port}", tmp_path, ["--strict"])
-    assert code == 1
-    assert ("endpoint_error", "fail") in finding_checks(summary)
-
-
-@pytest.mark.parametrize(
-    ("mutation", "check", "expected_status"),
-    [
-        (lambda p: p["engine"].update(expert_slots=5000), "expert_residency", "fail"),
+    ]
+    NEGATIVE_CONTROLS = [
         (
-            lambda p: p["config"].update(max_context=16384),
+            lambda payload: payload["engine"].update(expert_slots=5000),
+            "expert_residency",
+            "fail",
+        ),
+        (
+            lambda payload: payload["config"].update(max_context=16384),
             "config_drift",
             "fail",
         ),
         (
-            lambda p: p["config"].update(reasoning_budget_tokens=256),
+            lambda payload: payload["config"].update(reasoning_budget_tokens=256),
             "config_drift",
             "fail",
         ),
-        (lambda p: p["config"].update(answer_room=True), "config_drift", "fail"),
         (
-            lambda p: p["conversation_cache"].update(
-                prompt_tokens=4000,
-                reused_tokens=0,
-            )
-            or p["requests"][0].update(reused=0),
+            lambda payload: payload["config"].update(answer_room=True),
+            "config_drift",
+            "fail",
+        ),
+        (
+            lambda payload: (
+                payload["conversation_cache"].update(
+                    prompt_tokens=4000,
+                    reused_tokens=0,
+                )
+                or payload["requests"][0].update(reused=0)
+            ),
             "prompt_cache_evictions",
             "warn",
         ),
         (
-            lambda p: p["totals"].update(drafts_accepted=5),
+            lambda payload: payload["totals"].update(drafts_accepted=5),
             "mtp_draft_acceptance",
             "warn",
         ),
-    ],
-)
-def test_negative_controls(
-    tmp_path: Path,
-    lane_factory: Any,
-    mutation: Any,
-    check: str,
-    expected_status: str,
-) -> None:
-    payload = base_metrics()
-    mutation(payload)
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, ["--strict", "--fail-on-warn"])
-    assert code == 1
-    assert (check, expected_status) in finding_checks(summary)
+    ]
 
+    def setUp(self) -> None:
+        self._temporary_directory = tempfile.TemporaryDirectory()
+        self._tmp_path = Path(self._temporary_directory.name)
+        self._servers: list[ThreadingHTTPServer] = []
+        self._threads: list[threading.Thread] = []
 
-@pytest.mark.parametrize("full_schema", [True, False])
-def test_healthy_lane(
-    tmp_path: Path,
-    lane_factory: Any,
-    full_schema: bool,
-) -> None:
-    payload = base_metrics()
-    if not full_schema:
-        del payload["config"]
-        del payload["totals"]["finish_reasons"]
-    endpoint = lane_factory(payload)
-    code, summary, command = run_tool(endpoint, tmp_path, ["--strict"])
-    assert code == 0
-    assert summary["ok"] is True
-    expected_lane_status = "pass" if full_schema else "unknown"
-    assert summary["lanes"][0]["status"] == expected_lane_status
-    assert (tmp_path / "state.json").is_file()
-    state = json.loads((tmp_path / "state.json").read_text())
-    assert state["ok"] is True
-    assert state["command"]
-    assert state["exit_code"] == 0
-    assert state["payload"]["schema_version"] == 1
-    jsonl_path = tmp_path / "wire.jsonl"
-    envelope = json.loads(jsonl_path.read_text())
-    assert envelope["kind"] == "metric"
-    assert isinstance(envelope["seq"], int)
-    assert isinstance(envelope["ts_unix_ns"], int)
-    assert envelope["fields"]["endpoint"] == endpoint
-    if shutil.which("canary-wire"):
-        rules_path = tmp_path / "rules.json"
-        rules_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "rules": [
-                        {
-                            "id": "seq_present",
-                            "field": "seq",
-                            "topic_prefix": "strata.telemetry.pull",
-                            "gte": 0,
-                            "severity": "warn",
-                        }
-                    ],
-                }
+    def tearDown(self) -> None:
+        for server, thread in zip(self._servers, self._threads, strict=True):
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        self._temporary_directory.cleanup()
+
+    def lane_factory(self, payload: dict[str, Any]) -> str:
+        server = make_server(payload)
+        self._servers.append(server)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self._threads.append(thread)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def assert_cli_rejects(self, argv: list[str]) -> None:
+        with self.subTest(argv=argv):
+            process = subprocess.run(
+                [sys.executable, str(TOOL), *argv],
+                check=False,
+                capture_output=True,
+                text=True,
             )
+            self.assertEqual(process.returncode, 2)
+
+    def assert_negative_control(
+        self,
+        mutation: Any,
+        check: str,
+        expected_status: str,
+    ) -> None:
+        with self.subTest(check=check, expected_status=expected_status):
+            payload = base_metrics()
+            mutation(payload)
+            endpoint = self.lane_factory(payload)
+            code, summary, _ = run_tool(
+                endpoint,
+                self._tmp_path,
+                ["--strict", "--fail-on-warn"],
+            )
+            self.assertEqual(code, 1)
+            self.assertIn((check, expected_status), finding_checks(summary))
+
+    def assert_healthy_lane(self, full_schema: bool) -> None:
+        with self.subTest(full_schema=full_schema):
+            payload = base_metrics()
+            if not full_schema:
+                del payload["config"]
+                del payload["totals"]["finish_reasons"]
+            endpoint = self.lane_factory(payload)
+            code, summary, command = run_tool(endpoint, self._tmp_path, ["--strict"])
+            self.assertEqual(code, 0)
+            self.assertIs(summary["ok"], True)
+            expected_lane_status = "pass" if full_schema else "unknown"
+            self.assertEqual(summary["lanes"][0]["status"], expected_lane_status)
+            self.assertTrue((self._tmp_path / "state.json").is_file())
+            state = json.loads((self._tmp_path / "state.json").read_text())
+            self.assertIs(state["ok"], True)
+            self.assertTrue(state["command"])
+            self.assertEqual(state["exit_code"], 0)
+            self.assertEqual(state["payload"]["schema_version"], 1)
+            jsonl_path = self._tmp_path / "wire.jsonl"
+            envelope = json.loads(jsonl_path.read_text())
+            self.assertEqual(envelope["kind"], "metric")
+            self.assertIsInstance(envelope["seq"], int)
+            self.assertIsInstance(envelope["ts_unix_ns"], int)
+            self.assertEqual(envelope["fields"]["endpoint"], endpoint)
+            if shutil.which("canary-wire"):
+                rules_path = self._tmp_path / "rules.json"
+                rules_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "rules": [
+                                {
+                                    "id": "seq_present",
+                                    "field": "seq",
+                                    "topic_prefix": "strata.telemetry.pull",
+                                    "gte": 0,
+                                    "severity": "warn",
+                                }
+                            ],
+                        }
+                    )
+                )
+                replay = subprocess.run(
+                    [
+                        "canary-wire",
+                        "replay",
+                        "--rules",
+                        str(rules_path),
+                        "--input",
+                        str(jsonl_path),
+                        "--state-out",
+                        str(self._tmp_path / "wire-state.json"),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(replay.returncode, 0, replay.stderr)
+                wire_state = json.loads((self._tmp_path / "wire-state.json").read_text())
+                self.assertEqual(wire_state["envelopes_seen"], 1)
+            self.assertEqual(state["command"][0], "strata_telemetry_pull.py")
+            self.assertEqual(
+                state["command"][1:],
+                [
+                    "--endpoints",
+                    endpoint,
+                    "--timeout",
+                    "1",
+                    "--json",
+                    "--state-file",
+                    str(self._tmp_path / "state.json"),
+                    "--jsonl",
+                    str(self._tmp_path / "wire.jsonl"),
+                    "--strict",
+                ],
+            )
+
+    def test_cli_usage_is_invalid(self) -> None:
+        process = subprocess.run(
+            [sys.executable, str(TOOL), "--endpoints", "not-a-url"],
+            check=False,
+            capture_output=True,
         )
-        replay = subprocess.run(
+        self.assertEqual(process.returncode, 2)
+
+    def test_unreachable_lane_fails(self) -> None:
+        with socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        code, summary, _ = run_tool(f"http://127.0.0.1:{port}", self._tmp_path, ["--strict"])
+        self.assertEqual(code, 1)
+        self.assertIn(("endpoint_error", "fail"), finding_checks(summary))
+
+    def test_truncation_warn_and_fail_on_warn(self) -> None:
+        payload = base_metrics()
+        payload["totals"]["finish_reasons"] = {"length": 1, "stop": 1}
+        payload["totals"]["failed"] = 1
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, ["--strict"])
+        self.assertEqual(code, 0)
+        self.assertIn(("truncations_and_errors", "warn"), finding_checks(summary))
+        code, summary, _ = run_tool(
+            endpoint,
+            self._tmp_path,
+            ["--strict", "--fail-on-warn"],
+        )
+        self.assertEqual(code, 1)
+        self.assertIn(("truncations_and_errors", "warn"), finding_checks(summary))
+
+    def test_full_track1_contract(self) -> None:
+        values, errors = telemetry_pull.parse_prometheus(PROMETHEUS)
+        self.assertEqual(errors, [])
+        self.assertEqual(values["strata:vram_free_mib"]["strata:vram_free_mib"], 4096)
+        self.assertEqual(
+            values["strata:outcomes_total"],
+            {'strata:outcomes_total{outcome="ok"}': 10.0},
+        )
+
+    def test_prometheus_labels_spaces_and_timestamp(self) -> None:
+        values, errors = telemetry_pull.parse_prometheus(
+            'strata:finish_reasons_total{reason="long stop"} 10 1700000000000\n'
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            values["strata:finish_reasons_total"][
+                'strata:finish_reasons_total{reason="long stop"}'
+            ],
+            10.0,
+        )
+
+    def test_prometheus_escaped_labels(self) -> None:
+        values, errors = telemetry_pull.parse_prometheus(
+            'strata:outcomes_total{path="a\\"b\\\\c\\nd"} 3\n'
+        )
+        self.assertEqual(errors, [])
+        series = list(values["strata:outcomes_total"])
+        self.assertEqual(len(series), 1)
+        self.assertEqual(values["strata:outcomes_total"][series[0]], 3.0)
+
+    def test_jsonl_failure_does_not_leave_ok_state(self) -> None:
+        jsonl_path = self._tmp_path / "wire.jsonl"
+        jsonl_path.mkdir()
+        process = subprocess.run(
             [
-                "canary-wire",
-                "replay",
-                "--rules",
-                str(rules_path),
-                "--input",
+                sys.executable,
+                str(TOOL),
+                "--endpoints",
+                "http://127.0.0.1:1",
+                "--timeout",
+                "1",
+                "--state-file",
+                str(self._tmp_path / "state.json"),
+                "--jsonl",
                 str(jsonl_path),
-                "--state-out",
-                str(tmp_path / "wire-state.json"),
             ],
             check=False,
             capture_output=True,
             text=True,
         )
-        assert replay.returncode == 0, replay.stderr
-        assert json.loads((tmp_path / "wire-state.json").read_text())[
-            "envelopes_seen"
-        ] == 1
-    assert state["command"][0] == "strata_telemetry_pull.py"
-    assert state["command"][1:] == [
-        "--endpoints",
-        endpoint,
-        "--timeout",
-        "1",
-        "--json",
-        "--state-file",
-        str(tmp_path / "state.json"),
-        "--jsonl",
-        str(tmp_path / "wire.jsonl"),
-        "--strict",
-    ]
+        self.assertEqual(process.returncode, 1)
+        state = json.loads((self._tmp_path / "state.json").read_text())
+        self.assertIs(state["ok"], False)
+        self.assertEqual(state["exit_code"], 1)
+        self.assertIsNotNone(state["error"])
+
+    def test_fail_on_warn_without_strict_fails_on_warn(self) -> None:
+        payload = base_metrics()
+        payload["totals"]["finish_reasons"] = {"length": 1}
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, ["--fail-on-warn"])
+        self.assertEqual(code, 1)
+        self.assertIn(("truncations_and_errors", "warn"), finding_checks(summary))
+
+    def test_empty_conversation_cache_is_unknown(self) -> None:
+        payload = base_metrics()
+        payload["conversation_cache"] = {}
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, [])
+        self.assertEqual(code, 0)
+        self.assertIn(("prompt_cache_evictions", "unknown"), finding_checks(summary))
+
+    def test_missing_error_counters_are_unknown(self) -> None:
+        payload = base_metrics()
+        del payload["totals"]["failed"]
+        del payload["totals"]["refused"]
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, [])
+        self.assertEqual(code, 0)
+        self.assertIn(("truncations_and_errors", "unknown"), finding_checks(summary))
+
+    def test_nan_counters_are_unknown(self) -> None:
+        payload = base_metrics()
+        payload["totals"]["failed"] = float("nan")
+        payload["totals"]["refused"] = float("inf")
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, [])
+        self.assertEqual(code, 0)
+        self.assertIn(("truncations_and_errors", "unknown"), finding_checks(summary))
+
+    def test_large_prompt_with_missing_reuse_is_unknown(self) -> None:
+        payload = base_metrics()
+        del payload["requests"][0]["reused"]
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, [])
+        self.assertEqual(code, 0)
+        self.assertIn(("prompt_cache_evictions", "unknown"), finding_checks(summary))
 
 
-def test_truncation_warn_and_fail_on_warn(
-    tmp_path: Path,
-    lane_factory: Any,
-) -> None:
-    payload = base_metrics()
-    payload["totals"]["finish_reasons"] = {"length": 1, "stop": 1}
-    payload["totals"]["failed"] = 1
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, ["--strict"])
-    assert code == 0
-    assert ("truncations_and_errors", "warn") in finding_checks(summary)
-    code, summary, _ = run_tool(
-        endpoint,
-        tmp_path,
-        ["--strict", "--fail-on-warn"],
+def make_cli_validation_test(argv: list[str]):
+    def test(self: TelemetryPullTestCase) -> None:
+        self.assert_cli_rejects(argv)
+
+    test.__doc__ = f"Reject invalid CLI arguments: {argv!r}."
+    return test
+
+
+def make_negative_control_test(case: tuple[Any, str, str]):
+    mutation, check, expected_status = case
+
+    def test(self: TelemetryPullTestCase) -> None:
+        self.assert_negative_control(mutation, check, expected_status)
+
+    test.__doc__ = f"Control {check} remains {expected_status}."
+    return test
+
+
+def make_healthy_lane_test(full_schema: bool):
+    def test(self: TelemetryPullTestCase) -> None:
+        self.assert_healthy_lane(full_schema)
+
+    test.__doc__ = f"Accept a {'full' if full_schema else 'partial'} healthy lane."
+    return test
+
+
+for index, arguments in enumerate(TelemetryPullTestCase.CLI_INVALID_ARGUMENTS):
+    setattr(
+        TelemetryPullTestCase,
+        f"test_cli_validation_rejects_bad_inputs_{index}",
+        make_cli_validation_test(arguments),
     )
-    assert code == 1
-    assert ("truncations_and_errors", "warn") in finding_checks(summary)
-
-
-def test_full_track1_contract() -> None:
-    values, errors = telemetry_pull.parse_prometheus(PROMETHEUS)
-    assert errors == []
-    assert values["strata:vram_free_mib"]["strata:vram_free_mib"] == 4096
-    assert values["strata:outcomes_total"] == {
-        'strata:outcomes_total{outcome="ok"}': 10.0
-    }
-
-
-def test_prometheus_labels_spaces_and_timestamp() -> None:
-    values, errors = telemetry_pull.parse_prometheus(
-        'strata:finish_reasons_total{reason="long stop"} 10 1700000000000\n'
+for index, control in enumerate(TelemetryPullTestCase.NEGATIVE_CONTROLS):
+    setattr(
+        TelemetryPullTestCase,
+        f"test_negative_control_{index}",
+        make_negative_control_test(control),
     )
-    assert errors == []
-    assert values["strata:finish_reasons_total"][
-        'strata:finish_reasons_total{reason="long stop"}'
-    ] == 10.0
-
-
-def test_prometheus_escaped_labels() -> None:
-    values, errors = telemetry_pull.parse_prometheus(
-        'strata:outcomes_total{path="a\\"b\\\\c\\nd"} 3\n'
+for full_schema in (True, False):
+    setattr(
+        TelemetryPullTestCase,
+        f"test_healthy_lane_full_schema_{str(full_schema).lower()}",
+        make_healthy_lane_test(full_schema),
     )
-    assert errors == []
-    series = list(values["strata:outcomes_total"])
-    assert len(series) == 1
-    assert values["strata:outcomes_total"][series[0]] == 3.0
-
-
-def test_jsonl_failure_does_not_leave_ok_state(tmp_path: Path) -> None:
-    jsonl_dir = tmp_path / "wire.jsonl"
-    jsonl_dir.mkdir()
-    process = subprocess.run(
-        [
-            sys.executable,
-            str(TOOL),
-            "--endpoints",
-            "http://127.0.0.1:1",
-            "--timeout",
-            "1",
-            "--state-file",
-            str(tmp_path / "state.json"),
-            "--jsonl",
-            str(jsonl_dir),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert process.returncode == 1
-    state = json.loads((tmp_path / "state.json").read_text())
-    assert state["ok"] is False
-    assert state["exit_code"] == 1
-    assert state["error"] is not None
-
-
-def test_fail_on_warn_without_strict_fails_on_warn(
-    tmp_path: Path,
-    lane_factory: Any,
-) -> None:
-    payload = base_metrics()
-    payload["totals"]["finish_reasons"] = {"length": 1}
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, ["--fail-on-warn"])
-    assert code == 1
-    assert ("truncations_and_errors", "warn") in finding_checks(summary)
-
-
-def test_empty_conversation_cache_is_unknown(
-    tmp_path: Path,
-    lane_factory: Any,
-) -> None:
-    payload = base_metrics()
-    payload["conversation_cache"] = {}
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, [])
-    assert code == 0
-    assert ("prompt_cache_evictions", "unknown") in finding_checks(summary)
-
-
-def test_missing_error_counters_are_unknown(
-    tmp_path: Path,
-    lane_factory: Any,
-) -> None:
-    payload = base_metrics()
-    del payload["totals"]["failed"]
-    del payload["totals"]["refused"]
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, [])
-    assert code == 0
-    assert ("truncations_and_errors", "unknown") in finding_checks(summary)
-
-
-def test_nan_counters_are_unknown(tmp_path: Path, lane_factory: Any) -> None:
-    payload = base_metrics()
-    payload["totals"]["failed"] = float("nan")
-    payload["totals"]["refused"] = float("inf")
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, [])
-    assert code == 0
-    assert ("truncations_and_errors", "unknown") in finding_checks(summary)
-
-
-def test_large_prompt_with_missing_reuse_is_unknown(
-    tmp_path: Path,
-    lane_factory: Any,
-) -> None:
-    payload = base_metrics()
-    del payload["requests"][0]["reused"]
-    endpoint = lane_factory(payload)
-    code, summary, _ = run_tool(endpoint, tmp_path, [])
-    assert code == 0
-    assert ("prompt_cache_evictions", "unknown") in finding_checks(summary)
