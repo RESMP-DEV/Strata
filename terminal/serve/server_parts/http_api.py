@@ -10,6 +10,7 @@ import re
 import socket
 import socketserver
 import sys
+import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from strata_control import engine_component
@@ -43,11 +44,48 @@ class Server(ThreadingHTTPServer):
     # first ones (measured on 4 x R9700, also with one request at a time); the requests wait in the server, not the kernel
     # (STRATA_HTTP_BACKLOG overrides it)
     request_queue_size = max(5, int(os.environ.get("STRATA_HTTP_BACKLOG") or 256))
+    # #1608: how many connections this server serves at once.  0 (the default) is unbounded, the old behaviour;
+    # serve/server.py sets it from STRATA_HTTP_MAX_CONNECTIONS when the module loads.
+    max_connections = 0
 
     def __init__(self, server_address, RequestHandlerClass, bind_and_activate=True):
         if ":" in server_address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+        # The connection cap.  Unbounded (max_connections = 0) is the old behaviour.  The semaphore counts the
+        # connections being served right now.
+        self._conn_sem = threading.BoundedSemaphore(self.max_connections) if self.max_connections else None
+
+    def process_request(self, request, client_address):
+        """Serve the connection, or refuse it when the cap is reached (#1608).
+
+        A refused connection is closed at once: the client sees a closed connection, not a request that waits for a
+        free slot.  The slot is given back when the request thread ends, so the cap counts the connections being
+        served and not the connections ever opened.
+        """
+        if self._conn_sem is not None and not self._conn_sem.acquire(blocking=False):
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            if self._conn_sem is not None:       # the request thread never started: the slot is free again
+                self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if self._conn_sem is not None:
+                self._conn_sem.release()
 
     def server_bind(self):
         # http.server's own server_bind also asks socket.getfqdn(host) for a server_name nothing here reads; on a Mac whose reverse lookup

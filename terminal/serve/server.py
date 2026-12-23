@@ -591,6 +591,91 @@ class ReadyDeadline:
 # A stalled peer must release the request turn; 0 preserves unbounded socket waits.
 PEER_STALL_S = _timeout_env("STRATA_PEER_STALL_S", 120.0)
 
+# #1608: the bounds that keep a stalled client, a wedged engine or a dead request thread from pinning a thread or a
+# console for good.  Each one is an environment variable, and each defaults to the upstream behaviour it came from,
+# so a healthy request, a healthy stream and a healthy build never reach them.
+
+# The response phase is bounded per write, not per response: an SSE stream is idle between tokens by design, so a
+# total deadline would end healthy streams.  One write may wait this long for the client to read it; a client that
+# stopped reading fills the socket buffer, the write blocks and this fires (a client disconnect, not a server
+# error).  STRATA_WRITE_IDLE_S overrides it (0 = off, the default: STRATA_STREAM_WRITE_TIMEOUT_S already bounds an
+# SSE stream's writes, and a non-streamed answer is written in one piece).
+WRITE_IDLE_S = _timeout_env("STRATA_WRITE_IDLE_S", 0.0)
+
+# Whole-request deadline (opt-in; 0 = off, the default).  A request that keeps making a little progress can hold a
+# queue slot and a batch slot indefinitely, so STRATA_REQUEST_DEADLINE_S > 0 bounds the whole request from route
+# entry through generation via the request's existing cancel event.  Off by default so healthy streams are untouched.
+REQUEST_DEADLINE_S = _timeout_env("STRATA_REQUEST_DEADLINE_S", 0.0)
+
+# The read side of the same bound: a client that opens a connection and then says nothing holds a request thread
+# for good.  STRATA_HTTP_TIMEOUT_S overrides the handler's socket read timeout (0 = off, the default: the handler
+# keeps its own STRATA_PEER_STALL_S bound).
+HTTP_TIMEOUT_S = _timeout_env("STRATA_HTTP_TIMEOUT_S", 0.0)
+# How many connections the server serves at once.  Unbounded (0) is the default, so the default runtime path is
+# unchanged; set STRATA_HTTP_MAX_CONNECTIONS to refuse a connection above the cap instead of starting another
+# request thread.  A refused connection is closed at once, not queued.
+try:
+    HTTP_MAX_CONNECTIONS = max(0, int(os.environ.get("STRATA_HTTP_MAX_CONNECTIONS") or 0))
+except ValueError:
+    HTTP_MAX_CONNECTIONS = 0
+# The listen backlog (already the HTTP layer's own default; read here too, so one module names every knob).
+try:
+    HTTP_BACKLOG = max(5, int(os.environ.get("STRATA_HTTP_BACKLOG") or 256))
+except ValueError:
+    HTTP_BACKLOG = 256
+
+# The engine's turn (the FIFO) and its control lines: a request that waits longer than either ends with a loud
+# error instead of waiting for good.  STRATA_FIFO_WAIT_S and STRATA_CONTROL_WAIT_S override them (0 = off: the CLI
+# flag / the engine's class default stays, the upstream behaviour).
+FIFO_WAIT_S = _timeout_env("STRATA_FIFO_WAIT_S", 0.0)
+CONTROL_WAIT_S = _timeout_env("STRATA_CONTROL_WAIT_S", 0.0)
+
+# The engine's line queues are bounded: a request thread that died (its reader is gone) cannot let them grow
+# without limit.  STRATA_ENGINE_QUEUE_MAX changes the bound (0 = the default).  The engine writes a line per prompt
+# chunk (PP) and a handful more per request, so 4096 is far above a healthy request's line count (a 100k-token
+# prompt read is a few hundred lines) and caps what a dead reader can hold at a few MiB.
+try:
+    ENGINE_QUEUE_MAX = int(os.environ.get("STRATA_ENGINE_QUEUE_MAX") or 4096)
+except ValueError:
+    ENGINE_QUEUE_MAX = 4096
+if ENGINE_QUEUE_MAX <= 0:
+    ENGINE_QUEUE_MAX = 4096
+# How long the engine's reader may hold up its output before the queue counts as stuck: backpressure first (the
+# producer waits for room), then a loud failure.  STRATA_QUEUE_BACKPRESSURE_S overrides it (0 = do not wait).  The
+# default is under the engine's stall bound (ENGINE_STALL_S = 90 s): a reader that takes a minute to take a line
+# is gone, not slow.
+QUEUE_BACKPRESSURE_S = _timeout_env("STRATA_QUEUE_BACKPRESSURE_S", 60.0)
+
+
+def engine_queue() -> queue.Queue:
+    """The engine's line queue: bounded (ENGINE_QUEUE_MAX), so a request thread that died - its reader is gone -
+ cannot let it grow without limit."""
+    return queue.Queue(maxsize=ENGINE_QUEUE_MAX)
+
+
+def queue_put(q: queue.Queue, item, wait_s: float | None) -> bool:
+    """Put a line into a bounded queue with backpressure: the producer waits (up to wait_s) for room, so a slow
+    reader slows the engine down instead of losing its output.  False when the queue stays full: its reader is
+    gone, and the caller says so out loud instead of waiting for good."""
+    try:
+        q.put_nowait(item)
+        return True
+    except queue.Full:
+        pass
+    if not wait_s:
+        return False
+    try:
+        q.put(item, timeout=wait_s)
+        return True
+    except queue.Full:
+        return False
+
+
+# The HTTP layer's own bounds (serve/server_parts/http_api.py) read these class attributes at run time; the class
+# cannot import this module back, and the attributes are set here, where the environment is read.
+Server.max_connections = HTTP_MAX_CONNECTIONS
+Server.request_queue_size = HTTP_BACKLOG
+
 
 # ------------------------------------------------------------------------------------------------ engines
 
@@ -1200,7 +1285,9 @@ class StrataEngine:
         # the engine's stdout on a thread, so a request can wait with a timeout (heartbeats, cancel checks)
         self.gen = self.__dict__.get("gen", 0) + 1      # which engine process this is (a request notes its own); first, so
         #                                                 a request that sees the new number sees the new queues (#4451)
-        self.lines: queue.Queue = queue.Queue()
+        self.overflow = None                            # #1608: why the engine's output queue stayed full (once)
+        # the engine's stdout on a thread, so a request can wait with a timeout (heartbeats, cancel checks)
+        self.lines: queue.Queue = engine_queue()          # #1608: bounded, so a dead reader cannot grow it for good
         # --batch: concurrent requests in the engine's batch slots (see generate_batched).  The engine says how many
         # it runs (INFO batch_slots=N: it may have fewer than asked, or none, when they do not fit)
         asked = next((int(args[args.index(k) + 1]) for k in ("--batch", "--slots", "--parallel") if k in args), 0)
@@ -1224,7 +1311,7 @@ class StrataEngine:
         # slot_read=1): its windows leave an idle slot alone, so every slot keeps its conversation as elsewhere.
         groups_run = int(self.info.get("batch_groups") or groups)
         self.slot_gs = gs if groups > 1 and groups_run > 1 and not self.info.get("slot_read") else 0
-        self.slot_q = [queue.Queue() for _ in range(self.batch)]
+        self.slot_q = [engine_queue() for _ in range(self.batch)]
         self.slot_busy = [False] * self.batch
         # #1603: who owns a busy flag.  slot_claims: slots a request of this server picked or reserved and has not
         # given back; slot_releasing: slots handed to the background BDONE wait.  A busy slot in neither has no owner
@@ -1316,11 +1403,15 @@ class StrataEngine:
                         self.stale_frames = getattr(self, "stale_frames", 0) + 1
                         btrace("stale frame dropped", line.strip()[:60])
                         continue
-                    slot_q[b].put(line)
-                    continue
+                    if queue_put(slot_q[b], line, QUEUE_BACKPRESSURE_S):
+                        continue
+                    self._overflow(slot_q[b])             # that slot's reader is gone: its lines cannot be read
+                    break
                 except (IndexError, ValueError):
                     pass
-            lines.put(line)
+            if not queue_put(lines, line, QUEUE_BACKPRESSURE_S):
+                self._overflow(lines)                     # the reader is gone: the engine's output cannot be read
+                break
         if self.proc is proc:                           # a killed engine's pump must not mark its successor dead
             self.ended = True                           # its output closed: it is gone, even before the OS says so
             rc = proc.poll() if hasattr(proc, "poll") else getattr(proc, "returncode", None)
@@ -1328,9 +1419,23 @@ class StrataEngine:
                 self._last_exit_code = rc
             if line and line.startswith("ERR"):         # #997 #890: why it exited, though no request may read it
                 self.last_err = line[4:].strip()        # (a failed batch window: every request reads its slot)
-        lines.put(None)
+        queue_put(lines, None, 1.0)                      # the EOF: a full queue means the reader is gone (it timed out)
         for q in slot_q:
-            q.put(None)
+            queue_put(q, None, 1.0)
+
+    def _overflow(self, q) -> None:
+        """#1608: the engine's line queue stayed full: its reader is gone (a request thread that died), so the output
+        cannot be delivered.  The engine is ended (as a frozen one is) and the fact is said out loud: the request
+        ends with an error instead of waiting for a line nobody will read."""
+        if not getattr(self, "overflow", None):
+            self.overflow = "the engine's output queue stayed full: its reader is gone"
+            print(f"[strata] {self.overflow}; the engine is ended", flush=True)
+        proc = self.proc
+        if proc is not None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
 
     def death_note(self) -> str:
         """Why the engine most likely ended, from the end of its log: its own watchdog (issue #29), else RAM."""
@@ -4660,7 +4765,143 @@ def gpu_vram_mib(indices: list[int], hip: bool = False) -> dict[int, int] | None
     return out
 
 
-def ordered_gpus(cfg: dict, scores=None, vrams=None, archs=None) -> list[int]:
+_PCIE_GEN_BY_GTS = {2.5: 1, 5.0: 2, 8.0: 3, 16.0: 4, 32.0: 5, 64.0: 6}
+_PCIE_GBPS_PER_LANE = {1: 0.25, 2: 0.5, 3: 0.985, 4: 1.97, 5: 3.94, 6: 7.56}
+
+
+def _is_pci_bdf(name: str) -> bool:
+    return (len(name) == 12 and name[4] == ":" and name[7] == ":" and name[10] == "."
+            and name[11] in "01234567"
+            and all(c in "0123456789abcdefABCDEF" for c in name[:4] + name[5:7] + name[8:10]))
+
+
+def _sysfs_pcie_score(dev_dir: str) -> float:
+    real = os.path.realpath(dev_dir)
+    hops, prefix = [], []
+    for part in real.split(os.sep):
+        prefix.append(part)
+        if _is_pci_bdf(part):
+            hops.append(os.sep.join(prefix) or os.sep)
+    if not hops:
+        hops = [dev_dir]
+    gens, widths = [], []
+    for d in hops:
+        try:
+            with open(os.path.join(d, "max_link_speed"), encoding="utf-8") as f:
+                gts = float(f.read().strip().split()[0])
+            gen = _PCIE_GEN_BY_GTS.get(gts)
+            if gen:
+                gens.append(gen)
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            with open(os.path.join(d, "max_link_width"), encoding="utf-8") as f:
+                w = int(f.read().strip())
+            if w > 0:
+                widths.append(w)
+        except (OSError, ValueError):
+            pass
+    if not gens or not widths:
+        return 0.0
+    rate = _PCIE_GBPS_PER_LANE.get(min(gens), 0.0)
+    return round(rate * min(widths), 4) if rate > 0.0 else 0.0
+
+
+def gpu_pcie_scores(gpus: list[int], sysfs_root: str = "/sys/bus/pci/devices") -> dict[int, float]:
+    """PCIe link capability score (approx. unidirectional GB/s) per GPU index.
+    Reads Linux sysfs max_link_speed/max_link_width or nvidia-smi pcie.link.gen.max/width.max;
+    returns empty/zeros on non-Linux, mock GPUs, or errors."""
+    want = [int(i) for i in gpus]
+    if not want:
+        return {}
+    out: dict[int, float] = {i: 0.0 for i in want}
+    try:
+        r = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,pcie.link.gen.max,pcie.link.width.max",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode == 0:
+            for line in r.stdout.splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 3:
+                    continue
+                try:
+                    idx, gen, width = int(parts[0]), int(parts[1]), int(parts[2])
+                except ValueError:
+                    continue
+                if idx in out and gen in _PCIE_GBPS_PER_LANE and width > 0:
+                    out[idx] = round(_PCIE_GBPS_PER_LANE[gen] * width, 4)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if os.path.isdir(sysfs_root):
+        bus_map: dict[int, str] = {}
+        if sysfs_root == "/sys/bus/pci/devices":
+            try:
+                rb = subprocess.run(
+                    ["nvidia-smi", "--query-gpu=index,pci.bus_id", "--format=csv,noheader"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if rb.returncode == 0:
+                    for line in rb.stdout.splitlines():
+                        parts = [p.strip() for p in line.split(",")]
+                        if len(parts) < 2:
+                            continue
+                        try:
+                            idx = int(parts[0])
+                        except ValueError:
+                            continue
+                        bdf = parts[1].lower()
+                        if len(bdf) == 16 and bdf.startswith("00000000:"):
+                            bdf = bdf[4:]
+                        if _is_pci_bdf(bdf):
+                            bus_map[idx] = os.path.join(sysfs_root, bdf)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            if not bus_map:
+                try:
+                    from serve.telemetry import amd_device_dir
+                    for i in want:
+                        d = amd_device_dir(i)
+                        if d:
+                            bus_map[i] = d
+                except Exception:
+                    pass
+        else:
+            gpu_bdfs = []
+            for e in sorted(os.listdir(sysfs_root)):
+                if not _is_pci_bdf(e):
+                    continue
+                p = os.path.join(sysfs_root, e)
+                cls_path = os.path.join(p, "class")
+                vnd_path = os.path.join(p, "vendor")
+                if os.path.isfile(cls_path):
+                    try:
+                        with open(cls_path, encoding="utf-8") as f:
+                            if not f.read().strip().lower().startswith("0x03"):
+                                continue
+                    except OSError:
+                        continue
+                if os.path.isfile(vnd_path):
+                    try:
+                        with open(vnd_path, encoding="utf-8") as f:
+                            if f.read().strip().lower() not in ("0x10de", "0x1002"):
+                                continue
+                    except OSError:
+                        continue
+                gpu_bdfs.append(p)
+            for idx, p in enumerate(gpu_bdfs):
+                bus_map[idx] = p
+        for i in want:
+            dev_dir = bus_map.get(i)
+            if dev_dir and os.path.isdir(dev_dir):
+                s = _sysfs_pcie_score(dev_dir)
+                if s > 0.0:
+                    out[i] = min(out[i], s) if out[i] > 0.0 else s
+    return out
+
+
+def ordered_gpus(cfg: dict, scores=None, vrams=None, archs=None, pcie_scores=None) -> list[int]:
     """#1352: the cards of a layer split in the order the engine stages them.  With "layer_split": "auto" (the
     default) the faster card goes LAST - the last stage runs the head, the draft layer and the verify, and a prompt
     chunk waits on it (the reporter's 4070 Ti SUPER + 5060 Ti: a 6K prompt took 50 s one way round and 15 s the
@@ -4669,7 +4910,10 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None, archs=None) -> list[int]:
     manual "layer_split" ("24") also keeps it: the user placed the layers.  #1576: the reorder is skipped when it
     would land the last stage on a card with less total VRAM than the one the config put there - that stage's head,
     draft and verify have a floor the smaller card cannot afford.  scores/vrams: {index: value} (tests); None asks
-    the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam)."""
+    the driver - injected scores without injected vrams means no VRAM check (a test seam is a test seam).
+    Two-tier PCIe tie-break: when cards are within the 5% compute/VRAM tie band and have unequal PCIe link scores,
+    the higher-link GPU (Tier 1) orders ahead of the slower-link GPU (Tier 2) unless STRATA_GPU_TIER_SORT=0 or
+    "tier_order": "explicit"."""
     gl = gpu_list(cfg)
     if len(gl) < 2 or cfg.get("gpu_order") == "as_given" or gpu_roles_active(cfg):
         return gl
@@ -4711,6 +4955,23 @@ def ordered_gpus(cfg: dict, scores=None, vrams=None, archs=None) -> list[int]:
     elif why == "faster-last":
         print(f"[strata] layer split: card order {','.join(map(str, out))} (the faster card last; "
               f'"gpu_order": "as_given" keeps {",".join(map(str, gl))}, #1352)', flush=True)
+    elif why == "same":
+        # #1608: the cards are the same speed (#1760) but may sit on different PCIe links: the higher-link GPU
+        # (Tier 1) orders ahead of the slower-link one (Tier 2), unless STRATA_GPU_TIER_SORT=0 or
+        # "tier_order": "explicit" keeps the config's order.
+        tier_sort = os.environ.get("STRATA_GPU_TIER_SORT") != "0" and cfg.get("tier_order") != "explicit"
+        if tier_sort:
+            pcie = pcie_scores if pcie_scores is not None else (None if scores is not None else gpu_pcie_scores(gl))
+            if pcie and not any(pcie.get(i, 0) <= 0 for i in gl) and max(pcie[i] for i in gl) > min(pcie[i] for i in gl):
+                tiered = sorted(gl, key=lambda i: pcie[i], reverse=True)
+                if tiered != gl:
+                    vram = vrams if vrams is not None else (None if scores is not None else gpu_vram_mib(gl, hip))
+                    if not (vram is not None and all(i in vram and vram[i] > 0 for i in gl) and
+                            max(vram[i] for i in gl) >= 1.05 * min(vram[i] for i in gl)):
+                        print(f"[strata] two-tier GPU order: {','.join(map(str, tiered))} (higher PCIe link first; "
+                              f'"tier_order": "explicit" or STRATA_GPU_TIER_SORT=0 keeps {",".join(map(str, gl))})',
+                              flush=True)
+                        out = tiered
     return out
 
 
@@ -5226,6 +5487,10 @@ class Service:
         # since the server started (the Monitor's totals, issue #35)
         self.totals = {"since": time.time(), "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
                        "prompt_ms": 0.0, "wrapup_ms": 0.0, "decode_ms": 0.0,
+                       # the queue's refusals and the turn's outcomes: what the Prometheus counters read (a
+                       # request that reached the turn is one of the two, an error being neither refused nor
+                       # a success)
+                       "refused": 0, "succeeded": 0, "failed": 0,
                        "drafts_offered": 0, "drafts_accepted": 0}   # #457: the MTP drafts, summed where reported
         self.last_timings = None                         # the last finished request's, llama.cpp's names (/v1/status)
         # /metrics/prometheus' two throughput gauges need the totals as they stood at the last scrape, because
@@ -5423,6 +5688,7 @@ class Service:
             limit = self.admission_limit()
             if limit is not None and self.admission_reserved >= limit:
                 self.admission_rejected += 1
+                self.totals["refused"] = self.totals.get("refused", 0) + 1
                 return False
             self.admission_reserved += 1
             return True
@@ -5448,6 +5714,9 @@ class Service:
 
     @contextlib.contextmanager
     def _inference_fifo(self, deadline: float | None, cancel: threading.Event | None = None):
+        if deadline is None and FIFO_WAIT_S:
+            # STRATA_FIFO_WAIT_S (opt-in): bound the wait for the engine's turn even without --queue-timeout
+            deadline = time.monotonic() + FIFO_WAIT_S
         if deadline is None:
             with self.fifo:
                 yield
@@ -8121,6 +8390,12 @@ class Service:
                             if not admission_rejected:                  # #3040: a refused admission did no work
                                 t = self.totals
                                 t["requests"] += 1
+                                # the turn's outcome: an error is a failure, a disconnect and a cancel are not (the
+                                # client went away, the request was not refused and the server did not fail)
+                                if finish == "error":
+                                    t["failed"] = t.get("failed", 0) + 1
+                                else:
+                                    t["succeeded"] = t.get("succeeded", 0) + 1
                                 t["prompt_tokens"] += seen
                                 t["reused"] += last.get("reused") or 0
                                 t["output_tokens"] += n
@@ -8179,6 +8454,7 @@ class Service:
             finish = "timeout"
             with self.status_lock:
                 self.queue_timeouts += 1
+                self.totals["refused"] = self.totals.get("refused", 0) + 1
             raise
         except Exception:
             finish = "error"
@@ -8698,9 +8974,39 @@ def body_limit() -> int:
     return mib << 20 if mib > 0 else CHUNKED_BODY_MAX
 
 
+class IdleWriter:
+    """#1608: the response writer with an idle bound.  One write may not wait longer than WRITE_IDLE_S for the
+    client to read it.  The bound is on a blocked write, not on the gap between writes: an SSE stream is idle
+    between tokens by design, and a healthy client drains the buffer as it fills and never notices the bound.  A
+    client that stopped reading fills the buffer, the write blocks and the timeout ends it - that is a client
+    disconnect, not a server error."""
+
+    def __init__(self, wfile, sock):
+        self._w, self._sock = wfile, sock
+
+    def write(self, data):
+        idle = WRITE_IDLE_S
+        if not idle:
+            return self._w.write(data)
+        old = self._sock.gettimeout()
+        try:
+            self._sock.settimeout(idle)
+            return self._w.write(data)
+        finally:
+            self._sock.settimeout(old)
+
+    def flush(self):
+        return self._w.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__["_w"], name)
+
+
 def make_handler(svc: Service):
     class Handler(BaseHTTPRequestHandler):
-        timeout = PEER_STALL_S
+        # The socket's read timeout: a client that connects and says nothing is disconnected instead of holding the
+        # request thread for good.  0 means off, the upstream default (STRATA_PEER_STALL_S still applies).
+        timeout = HTTP_TIMEOUT_S if HTTP_TIMEOUT_S else PEER_STALL_S
         protocol_version = "HTTP/1.0"                       # SSE ends by closing the connection
 
         record = None                                       # #332: this request's monitor record, if kept
@@ -8708,6 +9014,13 @@ def make_handler(svc: Service):
         cancel_event = None                                 # active generation owned by this handler
         body_read = False                                   # whether a handler took this request's body
         DRAIN_SECONDS = 5                                   # the longest an unread body is read and dropped
+
+        def setup(self):
+            # #1608: every write of the response phase is bounded (IdleWriter, opt-in): a client that stopped
+            # reading cannot pin this thread for good.  The reads keep their own bounds.
+            super().setup()
+            if WRITE_IDLE_S:
+                self.wfile = IdleWriter(self.wfile, self.connection)
 
         def log_message(self, fmt, *args):
             pass
@@ -8871,14 +9184,19 @@ def make_handler(svc: Service):
             self.send_header("Connection", "close")
             super().end_headers()
 
-        def _watch_client(self, cancel: threading.Event) -> None:
+        def _watch_client(self, cancel: threading.Event, deadline: float | None = None) -> None:
             """#430 #431: cancel the request as soon as its client hangs up.  A non-streamed request writes nothing
             until it ends, and a streamed one only a keep-alive per prompt chunk (and the first write after a hang-up
             usually still succeeds), so a dropped request kept the engine busy until its answer or the whole prompt
             was done.  Every 0.5 s: the socket readable with nothing to read (EOF) means the client closed it.  A
-            request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up."""
+            request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up.
+            When `deadline` (monotonic) is set, or STRATA_REQUEST_DEADLINE_S is, the same watcher also ends the
+            request once that time has passed (#1608: the whole-request deadline)."""
+            if deadline is None and REQUEST_DEADLINE_S:
+                deadline = time.monotonic() + REQUEST_DEADLINE_S
             done = self.watch_done = threading.Event()
             self.cancel_event = cancel
+            self.deadline_hit = False
             # #5004 (the config's "api_keys"): carry the key this request arrived on to Service.run(), where the
             # per-key limits count it.  Every inference path watches its cancel Event right after creating it.
             cancel._strata_key = getattr(self, "key_id", None)
@@ -8886,14 +9204,47 @@ def make_handler(svc: Service):
                 svc.active_cancels.add(cancel)
             sock = self.connection
 
+            def expired() -> bool:
+                self.deadline_hit = True
+                self._note(outcome="deadline")
+                svc.note_client_disconnect(cancel, self._deadline_message())
+                return True
+
             def watch():
-                while not done.wait(0.5) and not cancel.is_set():
+                if deadline is None:
+                    while not done.wait(0.5) and not cancel.is_set():
+                        try:
+                            readable, _, _ = select.select([sock], [], [], 0)
+                            gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+                        except socket.timeout:
+                            continue                       # #1608: the socket had the write bound set on it
+                        except (ConnectionError, TimeoutError):
+                            gone = True
+                        except (OSError, ValueError):        # the socket was closed here: the request has ended
+                            return
+                        if gone and not done.is_set():
+                            self._note(outcome="disconnected")
+                            svc.note_client_disconnect(cancel, "the client closed its connection (seen by the 0.5 s watcher)")
+                            return
+                    return
+                while not cancel.is_set():
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        expired()
+                        return
+                    if done.wait(min(0.5, rem)):
+                        return
+                    if time.monotonic() >= deadline:
+                        expired()
+                        return
                     try:
                         readable, _, _ = select.select([sock], [], [], 0)
                         gone = bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+                    except socket.timeout:
+                        continue                       # #1608: the socket had the write bound set on it
                     except (ConnectionError, TimeoutError):
                         gone = True
-                    except (OSError, ValueError):            # the socket was closed here: the request has ended
+                    except (OSError, ValueError):        # the socket was closed here: the request has ended
                         return
                     if gone and not done.is_set():
                         self._note(outcome="disconnected")
@@ -8901,6 +9252,10 @@ def make_handler(svc: Service):
                         return
 
             threading.Thread(target=watch, daemon=True, name="strata-client-watch").start()
+
+        def _deadline_message(self) -> str:
+            return (f"the request did not finish within its deadline ({REQUEST_DEADLINE_S:g} s; "
+                    "STRATA_REQUEST_DEADLINE_S sets this, 0 = off)")
 
         def _note(self, **values):
             """#332: what the monitor shows about this request (nothing when the monitor is off)."""
@@ -9463,7 +9818,8 @@ def make_handler(svc: Service):
                 return
             reserved = False
             try:
-                if path in ("/completion", "/v1/chat/completions", "/v1/messages", "/v1/responses"):
+                if path in ("/completion", "/v1/chat/completions", "/v1/messages", "/v1/responses",
+                            "/v1/images/generations"):   # #1608: the image job's queue admission before its prepare
                     reserved = svc.reserve_inference()
                     if reserved is None:
                         error = {"type": "server_error", "code": "server_draining",
@@ -10874,6 +11230,12 @@ def apply_vision_defaults(cfg: dict) -> dict:
         args[args.index("--vram-reserve-mib") + 1] = str(VISION_RESERVE_MIB)
     cfg["args"] = args
     return cfg
+
+
+# STRATA_CONTROL_WAIT_S (opt-in): the engine's control-line wait bound, applied to the class the engine reads it
+# from (the class cannot see the environment itself: the module is the one place every knob is read).
+if CONTROL_WAIT_S:
+    StrataEngine.CONTROL_WAIT_S = CONTROL_WAIT_S
 
 
 def main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> int:

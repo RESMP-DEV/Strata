@@ -27,6 +27,11 @@ class KeepAwake:
     def __init__(self, call=None):
         self._call = call
         self._count = 0
+        # Queued hold transitions, not a level to poll.  A request that starts and ends inside the
+        # daemon thread's scheduling latency moves _count 0 -> 1 -> 0 without ever being seen, so a
+        # level-triggered loop never holds the machine awake for it; on Windows that is a request the
+        # machine can sleep through.  Each edge is queued instead, and the loop drains them in order.
+        self._pending = []
         self._cond = threading.Condition()
         self._closed = False
         self._thread = None
@@ -49,21 +54,21 @@ class KeepAwake:
         return ka
 
     def _loop(self):
-        held = False
         while True:
             with self._cond:
-                while not self._closed and (self._count > 0) == held:
+                while not self._closed and not self._pending:
                     self._cond.wait()
                 if self._closed:
                     break
-                want = self._count > 0
-            try:
-                self._call(ES_CONTINUOUS | ES_SYSTEM_REQUIRED if want else ES_CONTINUOUS)
-                held = want
-            except Exception:         # noqa: BLE001  never fail a request over this
-                held = want
+                todo, self._pending = self._pending, []
+            for want in todo:
+                self._apply(ES_CONTINUOUS | ES_SYSTEM_REQUIRED if want else ES_CONTINUOUS)
+        self._apply(ES_CONTINUOUS)
+
+    def _apply(self, state):
+        """Set the execution state and never fail a request over it."""
         try:
-            self._call(ES_CONTINUOUS)
+            self._call(state)
         except Exception:             # noqa: BLE001
             pass
 
@@ -77,12 +82,17 @@ class KeepAwake:
             if self._closed:
                 return
             self._count += 1
+            if self._count == 1:
+                self._pending.append(True)        # the hold starts, even if the request ends first
             self._start()
             self._cond.notify_all()
 
     def release(self):
         with self._cond:
-            self._count = max(0, self._count - 1)
+            if self._count > 0:
+                self._count -= 1
+                if self._count == 0:
+                    self._pending.append(False)  # the hold ends
             self._cond.notify_all()
 
     def close(self):

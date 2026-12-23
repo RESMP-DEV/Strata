@@ -108,6 +108,26 @@ class Units(unittest.TestCase):
         self.assertNotIn(("strata:gpu_power_watts", lab + ',gpu="0"'), got)   # not measured: no sample
         self.assertEqual(got[("strata:ram_total_bytes", lab)], 64 << 30)
 
+    def test_the_outcome_counters_are_rendered(self):
+        m = {"engine": {"model": "m"}, "live": {},
+             "totals": {"requests": 7, "succeeded": 5, "failed": 1, "refused": 3}}
+        got = parse(render(m, Latencies().snapshot()))
+        lab = 'model_name="m"'
+        self.assertEqual(got[("strata:requests_refused_total", lab)], 3)
+        self.assertEqual(got[("strata:requests_succeeded_total", lab)], 5)
+        self.assertEqual(got[("strata:requests_failed_total", lab)], 1)
+        # the finished requests are the successes, so an error does not read as a success
+        self.assertEqual(got[("vllm:request_success_total", lab)], 5)
+
+    def test_an_older_service_without_the_split_falls_back_to_requests(self):
+        m = {"engine": {"model": "m"}, "live": {}, "totals": {"requests": 4}}
+        got = parse(render(m, Latencies().snapshot()))
+        lab = 'model_name="m"'
+        self.assertEqual(got[("vllm:request_success_total", lab)], 4)
+        self.assertEqual(got[("strata:requests_succeeded_total", lab)], 4)
+        self.assertEqual(got[("strata:requests_refused_total", lab)], 0)
+        self.assertEqual(got[("strata:requests_failed_total", lab)], 0)
+
 
 class Endpoint(unittest.TestCase):
     @classmethod
