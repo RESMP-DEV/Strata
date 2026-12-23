@@ -2861,29 +2861,102 @@ int32_t* res_pairs_alloc(size_t cap, const std::vector<int>& devs) {
     return (int32_t*) p;
 }
 
+// ---- the bounded waits.  A wait that never ends is not a slow path, it is a hang: the request it belongs to
+// never answers, and nothing says which side is stuck.  Every wait on the request path therefore carries a
+// deadline, and the deadline is a knob (an environment variable), so a slow but healthy device can be given
+// more room without a rebuild.
+//
+// STRATA_LOCKUP_TIMEOUT_MS: the deadline of the engine's request path - the adaptive tier's background job,
+// the device's event waits, the checkpoint's stage threads.  Default 180 s.  The basis is the repository's own
+// direct-read stress protocol, which bounded every chunk of the same class of storage read at 180 s
+// (docs/architecture.md, 2026-10-13, the Strix wedge); a healthy device copy or event wait is milliseconds and
+// a checkpoint is ~118 MB, so a healthy run cannot reach the default.  0 or a negative value means the default.
+constexpr int kLockupTimeoutMs = 180000;
+int lockup_timeout_ms() {
+    const char* v = std::getenv("STRATA_LOCKUP_TIMEOUT_MS");
+    if (v == nullptr || *v == 0) return kLockupTimeoutMs;
+    const int n = std::atoi(v);
+    return n > 0 ? n : kLockupTimeoutMs;
+}
+
+// The verdict of a bounded wait for a CUDA event.
+enum class EvWait { kDone, kTimeout, kError };
+
+// A bounded wait for a CUDA event.  `cudaEventSynchronize` has no deadline: a wedged driver or device hangs the
+// request forever, with no message and no way out.  This is the poll CapturedGraph::wait_ms already uses
+// (src/core/graph.cpp): `cudaEventQuery` does not block and does not synchronise, and the deadline is a real
+// clock rather than a count of pauses.
+EvWait cuda_event_wait_ms(cudaEvent_t ev, int timeout_ms, cudaError_t* err) {
+    if (err != nullptr) *err = cudaSuccess;
+    if (ev == nullptr) return EvWait::kDone;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        const cudaError_t q = cudaEventQuery(ev);
+        if (q == cudaSuccess) return EvWait::kDone;
+        if (q != cudaErrorNotReady) {   // a real error, not "not finished"
+            if (err != nullptr) *err = q;
+            return EvWait::kError;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) return EvWait::kTimeout;
+        std::this_thread::yield();
+    }
+}
+
 /// --adapt-async: one background job at a time (the asynchronous adaptive tier's copies and memcpys).  `post` hands
 /// it over, `idle` says whether it has finished; the owner never posts while a job runs.
 class JobThread {
 public:
-    JobThread() : th_([this] { loop(); }) {}
+    // The state is a shared_ptr on purpose: a job that never returns (a wedged device, a wedged storage read) is
+    // detached at teardown instead of joined, and a detached thread must not touch an owner that is gone.  The
+    // thread holds the state, not the owner, so it stays safe either way.
+    struct State {
+        std::mutex mu;
+        std::condition_variable cv;       // the worker waits here for a job
+        std::condition_variable cv_done;  // the waiter waits here for the job to finish
+        std::function<void()> job;
+        bool has = false, quit = false;
+        std::atomic<bool> done{true};
+    };
+    // The thread starts in the body, not in the initializer list: a lambda in a mem-initializer is not a
+    // complete-class context, so it cannot see the members.
+    JobThread() : st_(std::make_shared<State>()) { th_ = std::thread([st = st_] { loop(st); }); }
     ~JobThread() {
-        { std::lock_guard<std::mutex> lk(mu_); quit_ = true; }
-        cv_.notify_one();
-        th_.join();
+        {
+            std::lock_guard<std::mutex> lk(st_->mu);
+            st_->quit = true;
+        }
+        st_->cv.notify_all();
+        // The normal path joins, as before: the job in flight is waited for first.  A job that never returns must
+        // not hang the teardown, so the wait is bounded and the thread is detached when it is still stuck.
+        {
+            std::unique_lock<std::mutex> lk(st_->mu);
+            st_->cv_done.wait_for(lk, std::chrono::milliseconds(lockup_timeout_ms()), [this] {
+                return st_->done.load(std::memory_order_acquire);
+            });
+        }
+        if (st_->done.load(std::memory_order_acquire)) th_.join();
+        else th_.detach();
     }
     JobThread(const JobThread&) = delete;
     JobThread& operator=(const JobThread&) = delete;
     void post(std::function<void()> f) {
         {
-            std::lock_guard<std::mutex> lk(mu_);
-            job_ = std::move(f);
-            has_ = true;
-            done_.store(false, std::memory_order_release);
+            std::lock_guard<std::mutex> lk(st_->mu);
+            st_->job = std::move(f);
+            st_->has = true;
+            st_->done.store(false, std::memory_order_release);
         }
-        cv_.notify_one();
+        st_->cv.notify_one();
     }
-    bool idle() const { return done_.load(std::memory_order_acquire); }
-    void wait() const { while (!idle()) std::this_thread::yield(); }
+    bool idle() const { return st_->done.load(std::memory_order_acquire); }
+    /// Wait for the posted job to finish, bounded: a job that never returns must fail the request instead of
+    /// hanging it.  False means the deadline passed and the job is still running.
+    bool wait(int timeout_ms) const {
+        std::unique_lock<std::mutex> lk(st_->mu);
+        return st_->cv_done.wait_for(lk, std::chrono::milliseconds(timeout_ms), [this] {
+            return st_->done.load(std::memory_order_acquire);
+        });
+    }
 private:
     // The second logical processor of the last physical core that has two: an SMT sibling no pool worker or host loop
     // is pinned to (the pool takes the first of every core but the first, the host the first core), or -1.
@@ -2910,7 +2983,7 @@ private:
         return -1;
 #endif
     }
-    void loop() {
+    static void loop(std::shared_ptr<State> st) {   // static: the thread must not touch the owner (see above)
         // the job's memcpys stay off the host's core and the pool's: by default the spare SMT sibling of the last
         // two-thread core (Windows); STRATA_ADAPT_JOB_CPU=<logical cpu>, or -1 for no pinning.  Without either, --aux-cpus
         // (off by default) puts the thread on the spare CPUs; an explicit STRATA_ADAPT_JOB_CPU is the user's word over it.
@@ -2923,21 +2996,22 @@ private:
         for (;;) {
             std::function<void()> f;
             {
-                std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait(lk, [&] { return has_ || quit_; });
-                if (!has_) return;
-                f = std::move(job_);
-                has_ = false;
+                std::unique_lock<std::mutex> lk(st->mu);
+                st->cv.wait(lk, [&] { return st->has || st->quit; });
+                if (!st->has) return;
+                f = std::move(st->job);
+                st->has = false;
             }
             f();
-            done_.store(true, std::memory_order_release);
+            // The completion is signalled under the lock, so a waiter that has just checked the flag cannot miss it.
+            {
+                std::lock_guard<std::mutex> lk(st->mu);
+                st->done.store(true, std::memory_order_release);
+            }
+            st->cv_done.notify_all();
         }
     }
-    std::mutex mu_;
-    std::condition_variable cv_;
-    std::function<void()> job_;
-    bool has_ = false, quit_ = false;
-    std::atomic<bool> done_{true};
+    std::shared_ptr<State> st_;
     std::thread th_;   // last: started once the members above exist
 };
 
@@ -3077,38 +3151,82 @@ private:
 /// time, and returns when all have.  The threads live as long as this object: a short-lived thread would leave its
 /// private copy stream behind on every device it used (conversation_detail::copy_nonblocking).  A thread inherits the
 /// host thread's one CPU (aux_cpus.hpp), where the copies would only take turns, so each first goes to the aux CPUs
-/// (--aux-cpus) or else to every CPU the process may use.  One caller at a time; a job does not throw.
+/// (--aux-cpus) or else to every CPU the process may use.  One caller at a time; a job that throws is caught by
+/// the stage thread and rethrown to the caller, and a job that never returns (a wedged device, a wedged disk)
+/// ends the round with an error instead of hanging the request.
 class StageThreads {
 public:
-    StageThreads() = default;
+    // The state is a shared_ptr: a stage that never returns is detached at teardown, and a detached thread must
+    // not touch an owner that is gone.  The thread holds the state, not the owner, so it stays safe either way.
+    struct State {
+        std::mutex mu;
+        std::condition_variable go_, done_;
+        std::function<void(size_t)> job;
+        std::vector<std::exception_ptr> thrown;
+        size_t n = 0, pending = 0;
+        uint64_t round = 0;
+        bool stop = false;
+    };
+    StageThreads() : st_(std::make_shared<State>()) {}
     StageThreads(const StageThreads&) = delete;
     StageThreads& operator=(const StageThreads&) = delete;
     ~StageThreads() {
         {
-            std::lock_guard<std::mutex> lk(mu_);
-            stop_ = true;
+            std::lock_guard<std::mutex> lk(st_->mu);
+            st_->stop = true;
         }
-        go_.notify_all();
-        for (std::thread& t : threads_) t.join();
+        st_->go_.notify_all();
+        for (std::thread& t : threads_) {
+            // A stage that never returns is detached: joining it would hang the teardown the same way the wait did.
+            if (abandoned_) t.detach();
+            else t.join();
+        }
     }
-    void run(size_t n, const std::function<void(size_t)>& job) {
-        if (n == 0) return;
+    /// Run `job(0)` on the calling thread and `job(k)` on the stage threads, and return when all have.  The wait
+    /// carries a deadline: false means the deadline passed with a stage still running (the round failed).  A job
+    /// that throws is caught by the stage thread, so the round can finish, and rethrown here.
+    bool run(size_t n, const std::function<void(size_t)>& job, int timeout_ms) {
+        if (n == 0) return true;
+        if (abandoned_) return false;   // a stage of an earlier round never returned: this one cannot be trusted
         {
-            std::lock_guard<std::mutex> lk(mu_);
+            std::lock_guard<std::mutex> lk(st_->mu);
             while (threads_.size() + 1 < n) {
                 const size_t k = threads_.size() + 1;
-                threads_.emplace_back([this, k] { loop(k); });
+                threads_.emplace_back([st = st_, k] { loop(st, k); });
             }
-            job_ = &job;
-            n_ = n;
-            pending_ = n - 1;
-            ++round_;
+            st_->job = job;
+            st_->thrown.assign(n, nullptr);
+            st_->n = n;
+            st_->pending = n - 1;
+            ++st_->round;
         }
-        go_.notify_all();
-        job(0);
-        std::unique_lock<std::mutex> lk(mu_);
-        done_.wait(lk, [&] { return pending_ == 0; });
-        job_ = nullptr;
+        st_->go_.notify_all();
+        std::exception_ptr self;
+        try {
+            job(0);
+        } catch (...) {
+            self = std::current_exception();
+        }
+        if (self) {   // the calling thread's stage failed: the round ends now, and the error is the caller's
+            {
+                std::lock_guard<std::mutex> lk(st_->mu);
+                st_->pending = 0;
+                st_->done_.notify_all();
+            }
+            std::rethrow_exception(self);
+        }
+        std::unique_lock<std::mutex> lk(st_->mu);
+        const bool finished = st_->done_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [this] {
+            return st_->pending == 0;
+        });
+        if (!finished) {
+            abandoned_ = true;   // a stage is wedged: the round failed, and the teardown must not join it
+            return false;
+        }
+        st_->job = nullptr;
+        for (const std::exception_ptr& ex : st_->thrown)
+            if (ex) std::rethrow_exception(ex);
+        return true;
     }
     static void spread_current_thread() {
 #if defined(__linux__)
@@ -3120,30 +3238,32 @@ public:
 #endif
     }
 private:
-    void loop(size_t k) {
+    static void loop(std::shared_ptr<State> st, size_t k) {   // static: the thread must not touch the owner
         strata::platform::name_this_thread("strata-ckpt", (int) k);
         spread_current_thread();
         uint64_t seen = 0;
-        std::unique_lock<std::mutex> lk(mu_);
+        std::unique_lock<std::mutex> lk(st->mu);
         for (;;) {
-            go_.wait(lk, [&] { return stop_ || round_ != seen; });
-            if (stop_) return;
-            seen = round_;
-            if (k >= n_) continue;   // a round with fewer jobs than threads
-            const std::function<void(size_t)>* job = job_;
+            st->go_.wait(lk, [&] { return st->stop || st->round != seen; });
+            if (st->stop) return;
+            seen = st->round;
+            if (k >= st->n) continue;   // a round with fewer jobs than threads
+            const std::function<void(size_t)> job = st->job;
             lk.unlock();
-            (*job)(k);
+            try {
+                job(k);
+            } catch (...) {
+                // A job that throws must not leave the round hanging: the error is kept and rethrown to the caller.
+                std::lock_guard<std::mutex> l2(st->mu);
+                if (k < st->thrown.size() && !st->thrown[k]) st->thrown[k] = std::current_exception();
+            }
             lk.lock();
-            if (--pending_ == 0) done_.notify_all();
+            if (st->pending > 0 && --st->pending == 0) st->done_.notify_all();
         }
     }
-    std::mutex mu_;
-    std::condition_variable go_, done_;
     std::vector<std::thread> threads_;
-    const std::function<void(size_t)>* job_ = nullptr;
-    size_t n_ = 0, pending_ = 0;
-    uint64_t round_ = 0;
-    bool stop_ = false;
+    std::shared_ptr<State> st_;
+    bool abandoned_ = false;   // a stage never returned: the threads are detached, not joined
 };
 
 // --control-vector-scaled: llama.cpp's `common_control_vector_load` (every file's `direction.<l>` times its scale,
@@ -19307,7 +19427,11 @@ int main(int argc, char** argv) {
                 };
                 const Clock::time_point t0 = Clock::now();
                 if (ckpt_threads_env()) {
-                    ckpt_threads.run(n, save_part);
+                    if (!ckpt_threads.run(n, save_part, lockup_timeout_ms())) {
+                        ckpt_why = ": a checkpoint stage did not finish within " + std::to_string(lockup_timeout_ms()) +
+                                   " ms (a wedged device or storage)";
+                        return false;
+                    }
                 } else {
                     for (size_t k = 0; k < n; ++k) {
                         save_part(k);
@@ -20100,7 +20224,7 @@ int main(int argc, char** argv) {
             }
             return r;
         };
-        auto apply_pending = [&](bool wait) {
+        auto apply_pending = [&](bool wait) -> bool {
             if (peer.valid()) peer.apply_pending(wait);
             if (pending.empty()) {
                 // a round where only the peer swapped: its copies have landed (or, without the wait, are still in
@@ -20109,14 +20233,33 @@ int main(int argc, char** argv) {
                     agate.active.store(false, std::memory_order_release);
                     aflipped = false;
                 }
-                return;
+                return true;
             }
-            if (wait) cudaEventSynchronize(adapt_ev);
-            else if (cudaEventQuery(adapt_ev) != cudaSuccess) return;
+            if (wait) {
+                cudaError_t ev_err = cudaSuccess;
+                const EvWait w = cuda_event_wait_ms(adapt_ev, lockup_timeout_ms(), &ev_err);
+                if (w != EvWait::kDone) {
+                    std::fprintf(stderr, "strata serve: adaptive tier: the refill copies did not land within %d ms (%s)\n",
+                                 lockup_timeout_ms(),
+                                 w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                    return false;
+                }
+            }
+            else if (cudaEventQuery(adapt_ev) != cudaSuccess) return true;
             for (auto& st : stages)
                 if (st->adapt_live) {
-                    if (wait) cudaEventSynchronize(st->adapt_ev);
-                    else if (cudaEventQuery(st->adapt_ev) != cudaSuccess) return;
+                    if (wait) {
+                        cudaError_t ev_err = cudaSuccess;
+                        const EvWait w = cuda_event_wait_ms(st->adapt_ev, lockup_timeout_ms(), &ev_err);
+                        if (w != EvWait::kDone) {
+                            std::fprintf(stderr,
+                                         "strata serve: adaptive tier: a stage's refill copies did not land within %d ms (%s)\n",
+                                         lockup_timeout_ms(),
+                                         w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                            return false;
+                        }
+                    }
+                    else if (cudaEventQuery(st->adapt_ev) != cudaSuccess) return true;
                 }
             for (auto& st : stages) st->adapt_live = false;
             unpin_blobs(pin_live);
@@ -20140,6 +20283,7 @@ int main(int argc, char** argv) {
                 drive.d.res_dirty = false;
                 drive.d.res_dirty_idx.clear();
             }
+            return true;
         };
         // Where the tier does not wait for its copies (STRATA_ADAPT_NOWAIT=1, STRATA_ADAPT_LAG > 1), its evictions reach
         // the device's tables before the next window: adapt() marks them non-resident at once, apply_pending uploads
@@ -20897,12 +21041,27 @@ int main(int argc, char** argv) {
             if (any) a_mark(ahomes[(size_t) hi]);
         };
         auto a_ready = [&](bool wait) -> bool {   // the job and its copies are done
-            if (wait) ajob->wait();
+            if (wait) {
+                if (!ajob->wait(lockup_timeout_ms())) {   // the job never finished: a wedged device or storage read
+                    std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                                 lockup_timeout_ms());
+                    a_err = true;   // the caller checks a_err right after this returns
+                }
+            }
             else if (!ajob->idle()) return false;
             for (AHome& h : ahomes)
                 if (h.used) {
                     const strata::core::OnDevice on(h.dev);
-                    if (wait) { if (cudaEventSynchronize(h.ev) != cudaSuccess) a_err = true; }
+                    if (wait) {
+                        cudaError_t ev_err = cudaSuccess;
+                        const EvWait w = cuda_event_wait_ms(h.ev, lockup_timeout_ms(), &ev_err);
+                        if (w != EvWait::kDone) {
+                            std::fprintf(stderr, "strata serve: adaptive tier: a copy did not land within %d ms (%s)\n",
+                                         lockup_timeout_ms(),
+                                         w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                            a_err = true;   // the caller checks a_err right after this returns
+                        }
+                    }
                     else if (const cudaError_t q = cudaEventQuery(h.ev); q == cudaErrorNotReady) return false;
                     else if (q != cudaSuccess) a_err = true;
                 }
@@ -20969,7 +21128,12 @@ int main(int argc, char** argv) {
                 case AState::Pick:   // (pipelined) step 1: the copies back wait for the choice, then for their card's gap
                     if (!ajob->idle()) {
                         if (!drain) return true;
-                        ajob->wait();
+                        if (!ajob->wait(lockup_timeout_ms())) {   // the job never finished: the round cannot go on
+                            std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                                         lockup_timeout_ms());
+                            a_err = true;
+                            return false;
+                        }
                     }
                     a_picked();
                     continue;
@@ -21070,10 +21234,13 @@ int main(int argc, char** argv) {
         // slot the K/V is lent.  A failed refill is surfaced as ERR at the next tick (a_err).
         auto adapt_quiesce = [&] {
             cudaDeviceSynchronize();
-            apply_pending(true);
+            if (!apply_pending(true)) a_err = true;   // the copies never landed: the tier is wedged
             if (!adapt_tick(true)) {   // a failed round still has copies in flight: they land before any slot moves
                 a_err = true;
-                if (ajob) ajob->wait();
+                if (ajob && !ajob->wait(lockup_timeout_ms())) {
+                    std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                                 lockup_timeout_ms());
+                }
                 cudaDeviceSynchronize();
             }
         };
@@ -21082,7 +21249,11 @@ int main(int argc, char** argv) {
         // job's work is the host's alone, so the wait for it ends.
         auto a_pl_settle = [&]() {
             if (!ajob || !a_pl_idle) return;
-            ajob->wait();
+            if (!ajob->wait(lockup_timeout_ms())) {   // the job never finished: the round cannot go on
+                std::fprintf(stderr, "strata serve: adaptive tier: the background job did not finish within %d ms\n",
+                             lockup_timeout_ms());
+                a_err = true;
+            }
             bool idle = true;
             for (int st = 0; st < (int) ahomes.size(); ++st) idle = idle && a_pl_idle(st);
             if (idle) {
@@ -24966,7 +25137,10 @@ int main(int argc, char** argv) {
                 ++bt_adapt_rounds;
                 bt_adapt_swaps += (int64_t) pending.size();
                 if (adapt_zero_stall && !ajob) apply_pending(false);
-                else apply_pending(true);   // the copies land and the tables follow (the next window plans from them)
+                else if (!apply_pending(true)) {   // the copies land and the tables follow (the next window plans from them)
+                    std::printf("ERR an adaptive refill failed\n");
+                    return false;
+                }
                 bt_adapt_wait += msd(wa, Clock::now());
             }
             strata::core::progress().busy.store(was_busy);
@@ -26370,7 +26544,10 @@ int main(int argc, char** argv) {
                 if (pa_auto)
                     pipe_adapt_every = strata::program::batch_groups::pipe_adapt_next(pipe_adapt_every, (long long) pending.size(),
                                                                                       o.adapt_swaps);
-                apply_pending(true);   // the copies land and the tables follow (the next launch plans from them)
+                if (!apply_pending(true)) {   // the copies land and the tables follow (the next launch plans from them)
+                    std::printf("ERR an adaptive refill failed\n");
+                    return false;
+                }
                 pa_ms += std::chrono::duration<double, std::milli>(Clock::now() - ta).count();
             }
             if (batch_telemetry_enabled) {
@@ -31184,7 +31361,10 @@ int main(int argc, char** argv) {
                                  (long long) itl_pieces, (long long) itl_min_seen, (long long) piece, (long long) (b0 - a0));
                 return true;
             };
-            apply_pending(true);
+            if (!apply_pending(true)) {   // the round's copies never landed: the device is wedged
+                std::printf("ERR an adaptive refill failed\n");
+                return 1;
+            }
             const auto drain_t0 = Clock::now();
             const bool drained_ok = adapt_tick(true);
             // 149: how long the request waited for the adaptive round still in flight (in the prompt's time)
@@ -32329,7 +32509,7 @@ int main(int argc, char** argv) {
                     strata::core::release_gpu_waits(stderr);
                     if (pl_adapt_thr.joinable()) pl_adapt_thr.join();
                     if (ajob) {
-                        ajob->wait();
+                        ajob->wait(lockup_timeout_ms());   // bounded: the error path must not hang either
                         a_pl_idle = nullptr;
                     }
                     std::printf("ERR %s\n", m.c_str());
@@ -34377,7 +34557,10 @@ int main(int argc, char** argv) {
                     // (resident RAM mode: the staged evicted experts look committed to the planner at once, the RAM
                     // copy's places stay as they are until the copies have landed; see soft_commit_exchanges)
                     if (src.complement_ready() && !src.soft_commit_exchanges()) {
-                        apply_pending(true);   // not possible here: the plain wait
+                        if (!apply_pending(true)) {   // not possible here: the plain wait
+                            std::printf("ERR an adaptive refill failed\n");
+                            return 1;
+                        }
                     } else {
                         for (const auto& [i, slot] : pending) host_res[(size_t) i] = slot;
                         if (peer.valid()) peer.flip_pending();   // its copies land over its own link, gated the same way
@@ -34387,7 +34570,12 @@ int main(int argc, char** argv) {
                         agate.active.store(true, std::memory_order_release);
                     }
                 }
-                else if (pending.empty() || ++pending_age >= adapt_lag()) apply_pending(true);
+                else if (pending.empty() || ++pending_age >= adapt_lag()) {
+                    if (!apply_pending(true)) {
+                        std::printf("ERR an adaptive refill failed\n");
+                        return 1;
+                    }
+                }
                 // STRATA_RAM_ADAPT=<n> (opt-in, the resident RAM mode on one GPU): the RAM copy is chosen once, at
                 // start, so an expert it does not hold is read from the file every time the conversation routes to
                 // it.  With this, before a window and while no adaptive round is in flight, up to n experts the windows
@@ -34636,7 +34824,10 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", drive.d.failed && drive.d.fail ? drive.d.fail : err.c_str());
                     return 1;
                 }
-                if (aflipped) apply_pending(true);   // 0.1.43: every layer's copies were waited for in the window; the bookkeeping now
+                if (aflipped && !apply_pending(true)) {   // 0.1.43: every layer's copies were waited for in the window; the bookkeeping now
+                    std::printf("ERR an adaptive refill failed\n");
+                    return 1;
+                }
                 // Diagnostics (as in generate): STRATA_DUMP_FIRST_LOGITS=<path> writes the logits of each request's first
                 // window to <path>.<n>, so the prompt paths (a peer card's share, a split) can be compared by KL
                 if (first_window) {
@@ -37101,16 +37292,25 @@ int main(int argc, char** argv) {
         strata::core::async_promo::CooldownTracker promo_cd;
         promo_cd.resize((size_t) std::max<int64_t>(0, xcache.full_slots()));
         int64_t adapt_rounds = 0;   // counted here: `rounds` is declared below the adapt lambda
-        auto apply_pending = [&](bool wait) {
-            if (pending.empty()) return;
+        auto apply_pending = [&](bool wait) -> bool {
+            if (pending.empty()) return true;
             // STRATA_TRACE_ADAPT=1: whether a round's copies had landed when the next window read the table
             static const bool trace_pending = ::strata::program::RuntimeConfig::value("STRATA_TRACE_ADAPT") != nullptr;
-            if (wait) cudaEventSynchronize(adapt_ev);
+            if (wait) {
+                cudaError_t ev_err = cudaSuccess;
+                const EvWait w = cuda_event_wait_ms(adapt_ev, lockup_timeout_ms(), &ev_err);
+                if (w != EvWait::kDone) {
+                    std::fprintf(stderr, "strata generate: adaptive tier: the refill copies did not land within %d ms (%s)\n",
+                                 lockup_timeout_ms(),
+                                 w == EvWait::kError ? cudaGetErrorString(ev_err) : "the device did not answer");
+                    return false;
+                }
+            }
             else if (cudaEventQuery(adapt_ev) != cudaSuccess) {
                 if (trace_pending)
                     std::fprintf(stderr, "strata: PENDING not landed, %zu stay non-resident this window\n",
                                  pending.size());
-                return;
+                return true;
             }
             if (trace_pending)
                 std::fprintf(stderr, "strata: PENDING landed, %zu experts become resident\n", pending.size());
@@ -37133,6 +37333,7 @@ int main(int argc, char** argv) {
                 drive.d.res_dirty = false;
                 drive.d.res_dirty_idx.clear();
             }
+            return true;
         };
         // Plan v0.3 P6: the VRAM tier follows the conversation.  Candidates are missing experts routed at least
         // twice (decayed); each is paired with its layer's least-routed resident expert and swapped when it was
@@ -37941,7 +38142,12 @@ int main(int argc, char** argv) {
             // expert ran on the GPU or the CPU (they round differently) depended on the copy's timing
             // (STRATA_ADAPT_NOWAIT=1: 0.1.37's non-blocking query, the A/B)
             if (adapt_nowait() || cli_zero_stall) apply_pending(false);
-                else if (pending.empty() || ++pending_age >= adapt_lag()) apply_pending(true);
+                else if (pending.empty() || ++pending_age >= adapt_lag()) {
+                    if (!apply_pending(true)) {
+                        std::printf("ERR an adaptive refill failed\n");
+                        return 1;
+                    }
+                }
             if (!drive.d.fetch_log.empty()) {   // STRATA_ADAPT_FETCH_VERIFY: each admitted slot read back
                 static int64_t checked = 0, bad = 0;
                 cudaDeviceSynchronize();

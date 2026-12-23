@@ -86,6 +86,23 @@ from strata_control.discovery import in_trash
 from strata_control import user_args
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """A number of seconds from the environment (a bad or empty value is the default)."""
+    try:
+        value = float(os.environ.get(name) or default)
+    except ValueError:
+        value = default
+    return value if value > 0 else default
+
+
+# #1608: how long the engine build may take before it is ended and reported, and how often it says it is still
+# alive.  The bound is three times the 10-20 minutes docs/INSTALL.md gives for a source build, so a healthy build
+# never reaches it; a wedged nvcc or ninja is ended with a message instead of hanging the console for good.
+# STRATA_BUILD_TIMEOUT_S overrides the bound (in seconds).
+BUILD_TIMEOUT_S = _env_seconds("STRATA_BUILD_TIMEOUT_S", 3600.0)
+BUILD_BEAT_S = 60.0                # how often a long build says that it is still running
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 import download_source          # noqa: E402  tools/download_source.py: the Download source setting and the Automatic choice (an install tool: it names the model hosts, so not strata_control)
@@ -1296,8 +1313,10 @@ def net_fail(e: "netpolicy.NetFailure", url: str, what=None):
     fail(e.headline(netpolicy.what_words(what)), e.next_step() + extra)
 
 
-def run(cmd, cwd=None, env=None, check=True, quiet=False):
-    """An install, build or preparation step (pip, cmake, a package manager, tools/*.py): never part of a start."""
+def run(cmd, cwd=None, env=None, check=True, quiet=False, timeout=None, label=None):
+    """An install, build or preparation step (pip, cmake, a package manager, tools/*.py): never part of a start.
+    With `timeout` (seconds) the command is ended and reported when it overruns it, and a heartbeat says it is
+    still alive: a wedged compiler must not hang this console for good (#1608)."""
     acquisition.require("an install or build step (" + Path(str(cmd[0])).name + ")")
     if CONTROL:                                        # the app: only this Python running a bundled tool (or strata-hy4/strata-inkling/strata-ling32/strata-glimmer --export-tokenizer)
         argv = [str(c) for c in cmd]
@@ -1315,13 +1334,57 @@ def run(cmd, cwd=None, env=None, check=True, quiet=False):
         env["STRATA_EXIT_WITH_PARENT"] = str(os.getpid())   # our id, not "1".  .venv\Scripts\python.exe on Windows is a launcher
         # that spawns the interpreter as its child, so a tool watching its parent id would watch a stub that lives exactly as
         # long as the download does, and a cancel would stop nothing (tools/mtp_fetch.py exit_with_parent, #3257).
-    r = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env,
+    args = [str(c) for c in cmd]
+    if timeout:
+        return run_bounded(args, cwd=cwd, env=env, check=check, quiet=quiet, timeout=timeout, label=label)
+    r = subprocess.run(args, cwd=cwd, env=env,
                        stdout=subprocess.PIPE if quiet else None, stderr=subprocess.STDOUT if quiet else None,
                        text=True, errors="replace")
     if check and r.returncode != 0:
         if quiet and r.stdout:
             say(r.stdout[-4000:])
         fail(f"command failed (exit {r.returncode}): {Path(str(cmd[0])).name}")
+    return r
+
+
+def run_bounded(args, cwd=None, env=None, check=True, quiet=False, timeout=0, label=None):
+    """A command with a time limit and a heartbeat: a long build says that it is alive, and one that overruns the
+    limit is ended and reported instead of hanging the console for good (#1608)."""
+    name = label or Path(str(args[0])).name
+    started = time.monotonic()
+    if quiet:                                    # the output is collected: subprocess.run reads it while it runs
+        try:
+            r = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            if e.stdout:
+                say(e.stdout[-4000:] if isinstance(e.stdout, str) else e.stdout.decode("utf-8", "replace")[-4000:])
+            fail(f"{name} did not finish in {timeout:g} s (it was ended)")
+        if check and r.returncode != 0:
+            if r.stdout:
+                say(r.stdout[-4000:])
+            fail(f"command failed (exit {r.returncode}): {Path(str(args[0])).name}")
+        return r
+    proc = subprocess.Popen(args, cwd=cwd, env=env)
+    while True:
+        try:
+            proc.wait(timeout=BUILD_BEAT_S)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        left = time.monotonic() - started
+        if left > timeout:
+            proc.kill()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            fail(f"{name} did not finish in {timeout:g} s (it was ended): it is probably wedged - run it again and "
+                 "read the compiler's output above")
+        say(f"  still {name} ({int(left)} s so far) ...")
+    r = subprocess.CompletedProcess(args, proc.returncode, None, None)
+    if check and r.returncode != 0:
+        fail(f"command failed (exit {r.returncode}): {Path(str(args[0])).name}")
     return r
 
 
@@ -7521,12 +7584,12 @@ def cmake_build(src, bdir, target, defs, vcvars, bat_name):
         bat.write_bytes((f'@echo off\r\ncall "{vcvars}" >nul\r\n{q(conf)} || exit /b 1\r\n{q(build)} && exit /b 0\r\n'
                          f'echo   (the build stopped - trying it once more)\r\n{q(build)} || exit /b 1\r\n').encode("utf-8"))
         # bytes, not text: the \r\n is written here, and text mode on Windows would turn each one into \r\r\n (#1939)
-        run(["cmd", "/c", str(bat)])
+        run(["cmd", "/c", str(bat)], timeout=BUILD_TIMEOUT_S, label="the engine build")
     else:
-        run(conf)
-        if run(build, check=False).returncode != 0:
+        run(conf, timeout=BUILD_TIMEOUT_S, label="the build setup")
+        if run(build, check=False, timeout=BUILD_TIMEOUT_S, label="the engine build").returncode != 0:
             say("  (the build stopped - trying it once more)")
-            run(build)
+            run(build, timeout=BUILD_TIMEOUT_S, label="the engine build")
 
 
 ENGINE_SOURCES = ("CMakeLists.txt", "cmake", "src", "include", "third_party/ggml", "third_party/strata-ggml")

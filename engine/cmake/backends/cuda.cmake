@@ -88,10 +88,66 @@ macro(strata_cuda_toolchain)
   message(STATUS "Strata: CUDA enabled, arch ${CMAKE_CUDA_ARCHITECTURES}")
   set(_strata_gpu_runtime_target CUDA::cudart)
   set(_strata_gpu_blas_target CUDA::cublas)
-  if(TARGET CUDA::cublasLt AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
+  # Linux GNU link fix (f52fc07ab): CUDA's imported runtime injects an older GCC library
+  # directory ahead of the C++ compiler's own runtime directory, so a bare -lstdc++ can pick
+  # a libstdc++ lacking __cxa_call_terminate.  Resolve the compiler-matched runtime
+  # explicitly from the C++ compiler's implicit link directories.
+  if(UNIX AND NOT APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    find_library(STRATA_HOST_STDCXX
+      NAMES stdc++
+      PATHS ${CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES}
+      NO_DEFAULT_PATH
+      REQUIRED
+    )
+  endif()
+  # STRATA_CUBLASLT_MXFP8 (VEC32_UE8M0 dense prefill): the nvcc version alone does not prove
+  # the resolved cublasLt.h has the 12.8+ MXFP8 symbols (B550: CUDA 13.2 nvcc with the
+  # distro 12.4 cublasLt.h), so autodetect compiles a probe against that header.  An
+  # explicit -DSTRATA_CUBLASLT_MXFP8=ON/OFF overrides the detection (ON without header
+  # support is a hard configure error; OFF always disables).
+  set(_strata_cublaslt_mxfp8_autodetect OFF)
+  if(NOT DEFINED STRATA_CUBLASLT_MXFP8)
+    set(_strata_cublaslt_mxfp8_autodetect ON)
+  endif()
+  set(_strata_cublaslt_mxfp8_supported OFF)
+  if(TARGET CUDA::cublasLt)
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_INCLUDES ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
+    unset(STRATA_CUBLASLT_MXFP8_HEADER_OK CACHE)
+    check_cxx_source_compiles("
+#include <cublasLt.h>
+int main() {
+  cublasLtMatmulMatrixScale_t sm = CUBLASLT_MATMUL_MATRIX_SCALE_VEC32_UE8M0;
+  cublasLtMatmulDescAttributes_t a = CUBLASLT_MATMUL_DESC_A_SCALE_MODE;
+  (void)sm; (void)a;
+  return 0;
+}" STRATA_CUBLASLT_MXFP8_HEADER_OK)
+    if(STRATA_CUBLASLT_MXFP8_HEADER_OK)
+      set(_strata_cublaslt_mxfp8_supported ON)
+    endif()
+    set(CMAKE_REQUIRED_INCLUDES)
+  endif()
+  set(_strata_cublaslt_mxfp8_note "")
+  if(NOT _strata_cublaslt_mxfp8_autodetect)
+    set(_strata_cublaslt_mxfp8_note " (explicit -DSTRATA_CUBLASLT_MXFP8=${STRATA_CUBLASLT_MXFP8})")
+  endif()
+  set(_strata_cublaslt_mxfp8_enable OFF)
+  if(_strata_cublaslt_mxfp8_autodetect)
+    set(_strata_cublaslt_mxfp8_enable ${_strata_cublaslt_mxfp8_supported})
+  elseif(STRATA_CUBLASLT_MXFP8)
+    if(TARGET CUDA::cublasLt AND _strata_cublaslt_mxfp8_supported)
+      set(_strata_cublaslt_mxfp8_enable ON)
+    else()
+      message(FATAL_ERROR "Strata: STRATA_CUBLASLT_MXFP8=ON but the resolved cublasLt.h lacks the "
+                          "CUDA 12.8+ MXFP8 (VEC32_UE8M0) symbols; pass -DSTRATA_CUBLASLT_MXFP8=OFF "
+                          "or point the build at a full 12.8+ toolkit.")
+    endif()
+  endif()
+  if(TARGET CUDA::cublasLt AND _strata_cublaslt_mxfp8_enable)
     list(APPEND _strata_gpu_blas_target CUDA::cublasLt)
     add_compile_definitions(STRATA_CUBLASLT_MXFP8=1)
-    message(STATUS "Strata: CUDA ${CMAKE_CUDA_COMPILER_VERSION} cuBLASLt MXFP8 (VEC32_UE8M0) dense prefill enabled")
+    message(STATUS "Strata: cuBLASLt MXFP8 (VEC32_UE8M0) dense prefill enabled "
+                   "(CUDA ${CMAKE_CUDA_COMPILER_VERSION}${_strata_cublaslt_mxfp8_note})")
   endif()
   set(_strata_gpu_include_directories ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
 endmacro()

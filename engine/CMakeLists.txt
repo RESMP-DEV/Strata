@@ -1096,6 +1096,15 @@ if(STRATA_NATIVE_EXPERTS)
     add_executable(nvfp4_decode_bench src/kernels/nvfp4_decode_bench.cpp)
     target_link_libraries(nvfp4_decode_bench PRIVATE strata_kernels CUDA::cudart)
   endif()
+  if(STRATA_BUILD_TESTS AND STRATA_ENABLE_CUDA)
+    # The engine's bounded waits (the request path).  The program TU is compiled into the test, so the classes under
+    # test are the engine's own: the adaptive tier's job, the checkpoint's stage threads, and the bounded CUDA event
+    # wait.  The test needs a CUDA-capable host (the TU includes the CUDA runtime headers).
+    add_executable(lockup_bounds_test src/program/lockup_bounds_test.cpp)
+    target_include_directories(lockup_bounds_test PRIVATE ${_strata_gpu_include_directories})
+    target_link_libraries(lockup_bounds_test PRIVATE strata_engine strata_prefill strata_spec ${_strata_gpu_runtime_target})
+    add_test(NAME lockup_bounds_test COMMAND lockup_bounds_test)
+  endif()
   if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     if(TARGET ggml-cpu)   # (both read ggml's headers and run ggml-cpu as the reference)
     add_executable(native_expert_parity src/kernels/native_expert_parity.cpp)
