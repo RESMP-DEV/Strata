@@ -131,6 +131,23 @@ from serve.server_parts.base import (  # noqa: F401  (moved unchanged, file spli
     rttime_limit_note,
     write_temporary,
 )
+
+FINISH_REASONS = ("stop", "length", "error", "cancel", "hold")
+# Internal causes are transport or engine events, not API finish reasons.  The contract keeps five; a disconnect is
+# a cancel (the client ended it) and a generation timeout is an error.
+CONTRACT_FINISH_REASONS = {"disconnect": "cancel", "timeout": "error"}
+
+
+def contract_finish_reason(finish):
+    """Map a live finish cause onto the five API finish reasons; None for causes outside the contract."""
+    mapped = CONTRACT_FINISH_REASONS.get(finish, finish)
+    return mapped if mapped in FINISH_REASONS else None
+
+
+def dev_mode_setting(env_value, config=None):
+    """One decision for the opt-in debug surface: STRATA_DEV_MODE or config "dev_mode"; both default off."""
+    env_on = (env_value or "").strip().lower() in ("1", "true", "yes", "on")
+    return env_on or (config or {}).get("dev_mode") is True
 # Strix Halo Q4 opt-in (STRATA_HALO_Q4=1): enable BCO joint multi-slot prefill when STRATA_COALESCE_PREFILL is unset.
 if COALESCE_PREFILL == 0 and not os.environ.get("STRATA_COALESCE_PREFILL") and os.environ.get("STRATA_HALO_Q4") not in (None, "", "0", "false", "off", "no"):
     from strata_control import qwen4_family as _q4f   # the card check of the engine's guard (a Strix Halo 8060S): nothing on any other machine
@@ -5519,6 +5536,9 @@ class Service:
         self.strict_model: bool = os.environ.get("STRATA_STRICT_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
         self.any_model: bool = os.environ.get("STRATA_ANY_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
         self.answer_room = False                      # 0.1.45: synthetic answer-room budgets are opt-in (the config's "answer_room": true turns one on)
+        # Debug hooks (/v1/debug/* and X-Strata-* headers) are opt-in: the environment now, the config "dev_mode"
+        # can turn them on too at start-up.
+        self.dev_mode = dev_mode_setting(os.environ.get("STRATA_DEV_MODE"))
         self.reasoning_entropy_stop = None            # Shannon-entropy early stop (config "reasoning_entropy_stop"): None = off, else a normalized dict
         try:                                          # Inkling: one default thinking budget for every level (STRATA_INKLING_THINKING_BUDGET, tokens, 0 = none); None: by level
             env_budget = os.environ.get("STRATA_INKLING_THINKING_BUDGET", "").strip()
@@ -5601,6 +5621,7 @@ class Service:
                        # request that reached the turn is one of the two, an error being neither refused nor
                        # a success)
                        "refused": 0, "succeeded": 0, "failed": 0,
+                       "finish_reasons": {r: 0 for r in FINISH_REASONS},
                        "drafts_offered": 0, "drafts_accepted": 0,  # #457: the MTP drafts, summed where reported
                        "entropy_stops": {"converged": 0, "loop": 0, "wandering": 0}}   # reasoning ended by the entropy stop
         self.last_timings: dict | None = None            # the last finished request's (/v1/status)
@@ -6786,6 +6807,50 @@ class Service:
                     | {"wallclock_s": r.get("wallclock_s", round(time.perf_counter() - r["_clock"], 3))}
                     for r in reversed(records)]
 
+    def debug_state(self) -> dict:
+        """GET /v1/debug/state: the opt-in debug snapshot (dev_mode)."""
+        with self.status_lock:
+            totals = dict(self.totals)
+            totals["finish_reasons"] = dict(totals.get("finish_reasons") or {})
+            totals["entropy_stops"] = dict(totals.get("entropy_stops") or {})
+            last_timings = dict(self.last_timings) if self.last_timings else None
+        info = getattr(self.engine, "info", {}) or {}
+        parked = self.conv_log.poll(getattr(self.engine, "log_path", None), getattr(self.engine, "log_start", None))
+        return {"service": self.model, "model": self.model, "engine": dict(getattr(self.engine, "info", {}) or {}),
+                "config": {"answer_room": self.answer_room is True,
+                           "reasoning_budget_tokens": int(self.reasoning_budget_tokens or 0),
+                           "reasoning_entropy_stop": self.reasoning_entropy_stop is not None,
+                           "sampling_defaults": dict(self.sampling_defaults),
+                           "max_context": self.reported_ctx(), "dev_mode": self.dev_mode is True},
+                "residency": {k: info.get(k) for k in ("expert_slots", "experts", "vram_free_mib")},
+                "cache": {k: parked.get(k, 0) for k in ("parked", "parks", "restores", "evictions")},
+                "totals": totals, "last_timings": last_timings,
+                "entropy_stop": (last_timings or {}).get("entropy_stop"),
+                "recent_requests_count": len(self.history)}
+
+    def debug_requests(self, limit: int = 20) -> dict:
+        """GET /v1/debug/requests: the last finished requests, newest first (dev_mode)."""
+        limit = max(1, min(int(limit), 200))
+        with self.status_lock:
+            hist = list(self.history)
+        return {"requests": hist[::-1][:limit]}
+
+    def reset_counters(self) -> dict:
+        """POST /v1/debug/reset-counters: zero the totals counters (dev_mode)."""
+        with self.status_lock:
+            zero = {"requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
+                    "prompt_ms": 0.0, "wrapup_ms": 0.0, "decode_ms": 0.0, "refused": 0,
+                    "succeeded": 0, "failed": 0, "drafts_offered": 0, "drafts_accepted": 0,
+                    "finish_reasons": {r: 0 for r in FINISH_REASONS},
+                    "entropy_stops": {r: 0 for r in ("converged", "loop", "wandering")}}
+            for k in ("tool_markup_retries", "tool_calls_unread", "tool_args_repaired",
+                      "tool_calls_from_reasoning", "stray_think_closers", "tool_calls_missing_required"):
+                zero[k] = 0
+            # `since` stays the service's start: it is a window anchor, not a counter.
+            self.totals = {**self.totals, **zero}
+            self.scrape_bucket = (0, 0.0, 0, 0.0)
+        return {"ok": True, "reset": True}
+
     def _replica_live(self, view, many):
         """/metrics live.replicas: each replica's view with what it is doing now.  A request's replica is the one the
         router chose for it (st["replica"]).  tok_s: the sum of its writing requests' rates (None while none writes);
@@ -6870,6 +6935,11 @@ class Service:
         parked = self.conv_log.poll(getattr(self.engine, "log_path", None), getattr(self.engine, "log_start", None))
         return {"engine": engine, "live": live, "requests": hist[::-1][:None if all_requests else 12],
                 "conversation_cache": conversation_cache_view(engine, hist, totals, parked),
+                "config": {
+                    "max_context": self.reported_ctx(), "answer_room": self.answer_room is True,
+                    "reasoning_budget_tokens": int(self.reasoning_budget_tokens or 0),
+                    "reasoning_entropy_stop": self.reasoning_entropy_stop is not None,
+                    "dev_mode": self.dev_mode is True},
                 "requests_kept": len(hist), "totals": totals, "hardware": tel["now"],
                 "hardware_static":
                 tel["static"], "history": tel["history"], "time": now}
@@ -6879,6 +6949,7 @@ class Service:
         metric names (llamacpp:*) so its dashboards work unchanged; the drafts and requests as strata:*."""
         with self.status_lock:
             s, t = dict(self.status), dict(self.totals)
+            hist = list(self.history)
             running = len(self.live_reqs) or int(bool(s.get("busy")))
             prompt_n = t["prompt_tokens"] - t["reused"]               # what was read, as llama.cpp counts it
             prompt_s, decode_s = t["prompt_ms"] / 1000, t["decode_ms"] / 1000
@@ -6926,7 +6997,48 @@ class Service:
         entropy_totals = t.get("entropy_stops")
         if not isinstance(entropy_totals, dict):
             entropy_totals = {}
-        return ("".join(f"# HELP {name} {help_}\n# TYPE {name} {kind}\n{name} {value}\n" for name, kind, help_, value in rows) +
+        finish = "strata:finish_reasons_total"
+        outcome = "strata:outcomes_total"
+        info = getattr(self.engine, "info", {}) or {}
+        last = hist[-1] if hist else {}
+        stop = (last or {}).get("entropy_stop") or {}
+        text = ("".join(f"# HELP {name} {help_}\n# TYPE {name} {kind}\n{name} {value}\n"
+                        for name, kind, help_, value in rows) +
+                f"# HELP {finish} Finished requests, by finish reason\n# TYPE {finish} counter\n" +
+                "".join(f'{finish}{{reason="{r}"}} {(t.get("finish_reasons") or {}).get(r, 0)}\n'
+                        for r in FINISH_REASONS) +
+                f"# HELP {outcome} Finished requests, by outcome\n# TYPE {outcome} counter\n" +
+                "".join(f'{outcome}{{outcome="{r}"}} {t.get(r, 0)}\n'
+                        for r in ("succeeded", "failed", "refused")) +
+                "# HELP strata:expert_slots_resident Expert slots resident\n"
+                "# TYPE strata:expert_slots_resident gauge\n"
+                f"strata:expert_slots_resident {int(info.get('expert_slots') or 0)}\n"
+                "# HELP strata:expert_slots_total Expert slots configured\n"
+                "# TYPE strata:expert_slots_total gauge\n"
+                f"strata:expert_slots_total {int(info.get('experts') or 0)}\n")
+        if isinstance(info.get("vram_free_mib"), (int, float)) and not isinstance(info.get("vram_free_mib"), bool):
+            text += ("# HELP strata:vram_free_mib Free VRAM, MiB\n# TYPE strata:vram_free_mib gauge\n"
+                     f"strata:vram_free_mib {info['vram_free_mib']}\n")
+        text += ("# HELP strata:config_max_context Configured context window\n"
+                 "# TYPE strata:config_max_context gauge\n"
+                 f"strata:config_max_context {self.reported_ctx()}\n"
+                 "# HELP strata:config_answer_room 1 when the answer-room budget is on\n"
+                 "# TYPE strata:config_answer_room gauge\n"
+                 f"strata:config_answer_room {int(self.answer_room is True)}\n"
+                 "# HELP strata:config_reasoning_budget_tokens Configured thinking budget\n"
+                 "# TYPE strata:config_reasoning_budget_tokens gauge\n"
+                 f"strata:config_reasoning_budget_tokens {int(self.reasoning_budget_tokens or 0)}\n"
+                 "# HELP strata:config_entropy_stop_enabled 1 when reasoning_entropy_stop is on\n"
+                 "# TYPE strata:config_entropy_stop_enabled gauge\n"
+                 f"strata:config_entropy_stop_enabled {int(self.reasoning_entropy_stop is not None)}\n")
+        if isinstance(stop, dict):
+            for name, value, help_ in (("strata:entropy_stop_last_h_bits", stop.get("last"),
+                                        "The last request's final entropy, bits"),
+                                       ("strata:entropy_stop_last_mean_h_bits", stop.get("mean"),
+                                        "The last request's mean entropy, bits")):
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    text += f"# HELP {name} {help_}\n# TYPE {name} gauge\n{name} {value}\n"
+        return (text +
                 f"# HELP {refused} Conversations the cache did not park, by reason\n# TYPE {refused} counter\n" +
                 "".join(f'{refused}{{reason="{r}"}} {n}\n' for r, n in sorted(cc["refused"].items())) +
                 f"# HELP {ent} Replies whose reasoning ended by the Shannon-entropy early stop, by reason\n"
@@ -7690,7 +7802,7 @@ class Service:
         return None
 
     def run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
-            declared_only=False, deferred=False) -> Iterator[tuple[str, object]]:
+            declared_only=False, deferred=False, debug_out=None) -> Iterator[tuple[str, object]]:
         """The request's events (see _run); with "prevent_sleep" in the config, the PC stays awake while it runs or waits."""
         ka = self.keep_awake
         if ka is not None:
@@ -7707,7 +7819,8 @@ class Service:
                              deadline=None if self.queue_timeout_s is None else time.monotonic() + self.queue_timeout_s)
                 counted = True
             reasoning, content, calls = [], [], []
-            for item in self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only, deferred):
+            for item in self._run(ids, thinking, tools, max_new, sampling, cancel, force, declared_only,
+                                  deferred, debug_out):
                 if item[0] == "event" and item[1].kind in ("reasoning", "content"):
                     (reasoning if item[1].kind == "reasoning" else content).append(item[1].text or "")
                 elif item[0] == "event" and item[1].kind == "tool_call" and item[1].call is not None:
@@ -7740,7 +7853,7 @@ class Service:
                     f"loop_passes: engine was started without --loop-adapter (only 1 is valid, got {lp})")
 
     def _run(self, ids, thinking, tools, max_new, sampling, cancel, force=None,
-             declared_only=False, deferred=False) -> Iterator[tuple[str, object]]:
+             declared_only=False, deferred=False, debug_out=None) -> Iterator[tuple[str, object]]:
         """Yields ("event", Event) as text arrives, then ("done", {"finish": .., "completion_tokens": ..}).
         `force` (forced_call): the opening of the call the reply must make - see prepare()."""
         req_explicit_loop_passes = isinstance(sampling, dict) and sampling.get("loop_passes") is not None
@@ -8560,6 +8673,10 @@ class Service:
                                     t["failed"] = t.get("failed", 0) + 1
                                 else:
                                     t["succeeded"] = t.get("succeeded", 0) + 1
+                                frs = t.setdefault("finish_reasons", {})
+                                contract_finish = contract_finish_reason(finish)
+                                if contract_finish is not None:
+                                    frs[contract_finish] = frs.get(contract_finish, 0) + 1
                                 t["prompt_tokens"] += seen
                                 t["reused"] += last.get("reused") or 0
                                 t["output_tokens"] += n
@@ -8585,6 +8702,12 @@ class Service:
                                     count = entropy_counts.get(reason, 0)
                                     prior = count if isinstance(count, int) else 0
                                     entropy_counts[reason] = prior + 1
+                                debug = {"finish": finish, "reused": last.get("reused"),
+                                         "entropy_reason": reason,
+                                         "draft_accepted": last.get("drafts_accepted")}
+                                if debug_out is not None:
+                                    debug_out.clear()
+                                    debug_out.update(debug)
                                 ft0 = st.get("first_token")             # this request's own (#465: one per request)
                                 self.latencies.observe(ft0 - started if ft0 else None, n,
                                                        (last.get("decode_ms") or 0.0) / 1000, time.time() - started)
@@ -8668,20 +8791,24 @@ class Service:
             print(f"[strata] no answer could be produced ({finish}, {n} tokens, {thinking_n} of them thinking): the reply says so", flush=True)
             yield "event", Event("content", note)
         if parser.rescued or parser.refused:
-            self.totals["tool_calls_from_reasoning"] = self.totals.get("tool_calls_from_reasoning", 0) + parser.rescued
+            with self.status_lock:
+                self.totals["tool_calls_from_reasoning"] = self.totals.get("tool_calls_from_reasoning", 0) + parser.rescued
             print(f"[strata] tool calls inside the thinking: {parser.rescued} read as calls, {parser.refused} kept as "
                   f"reasoning (quoted, or the turn did not end on a stop)", flush=True)
         if getattr(parser, "stray_think", 0):
             # #4077: the model wrote a closing think tag while thinking; the reasoning after it was sent as the answer
-            self.totals["stray_think_closers"] = self.totals.get("stray_think_closers", 0) + parser.stray_think
+            with self.status_lock:
+                self.totals["stray_think_closers"] = self.totals.get("stray_think_closers", 0) + parser.stray_think
             print(f"[strata] {parser.stray_think} extra closing think tag(s) in the answer were dropped (the model wrote one "
                   "while thinking, so the rest of its reasoning went out as the answer; a call after it still counts)", flush=True)
         if getattr(parser, "notes", None):
-            self.totals["tool_args_repaired"] = self.totals.get("tool_args_repaired", 0) + len(parser.notes)
+            with self.status_lock:
+                self.totals["tool_args_repaired"] = self.totals.get("tool_args_repaired", 0) + len(parser.notes)
             print(f"[strata] {len(parser.notes)} tool call argument(s) repaired: {'; '.join(sorted(set(parser.notes)))}", flush=True)
         missing_req = getattr(parser, "missing_required", None) or []
         if missing_req:
-            self.totals["tool_calls_missing_required"] = self.totals.get("tool_calls_missing_required", 0) + len(missing_req)
+            with self.status_lock:
+                self.totals["tool_calls_missing_required"] = self.totals.get("tool_calls_missing_required", 0) + len(missing_req)
             desc = "; ".join(f"{m['name']} missing {','.join(m['missing'])}" for m in missing_req)
             print(f"[strata] tool call(s) missing required args ({desc})", flush=True)
         rejected = []
@@ -8762,7 +8889,7 @@ def _debug_req(api, req, messages, tools, max_new, thinking, prompt_tokens):
 
 # ------------------------------------------------------------------------------------------------ MCP tool loop
 def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new, max_req, sampling, cancel,
-                 mcp_names):
+                 mcp_names, debug_out=None):
     """Service.run with the MCP tools executed here: the model writes a call to an MCP tool, the server runs it, adds
     the call and its result to the conversation and lets the model continue - up to `max_rounds` times.  Yields what
     Service.run yields (text, thinking, the request's own tool calls) plus ("mcp", {...}) for the tool activity, and
@@ -8778,7 +8905,8 @@ def run_with_mcp(svc: Service, hub, messages, tools, kw, ids, thinking, max_new,
     messages = list(messages)
     while True:
         text, reasoning, calls, own_calls = [], [], [], 0
-        for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel, declared_only=True):
+        for kind, x in svc.run(ids, thinking, tools, max_new, sampling, cancel, declared_only=True,
+                               debug_out=debug_out):
             if kind == "done":
                 done = x
                 continue
@@ -8885,7 +9013,8 @@ def prompt_progress(svc: Service):
             "time_ms": int(getattr(engine, "progress_ms", 0) or 0)}
 
 
-def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None):
+def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel, run=None, force=None,
+                  debug_out=None):
     """`run`: the events to send instead of Service.run's (run_with_mcp); its ("mcp", {...}) items become chunks with
     an empty delta and a `strata_mcp` field, which only the web app reads.  `force`: see Service.run."""
     cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
@@ -8922,7 +9051,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     finished = set()                               # ... and the ones whose final tool_call came (#211)
     answered_done = False                          # the run's own end (its "done" event) arrived
     born = getattr(svc.engine, "gen", None)        # the engine process this request is on (read again with every event: a start inside the run is its own)
-    for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force, declared_only=True):
+    for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force,
+                                                       declared_only=True, debug_out=debug_out):
         born = getattr(svc.engine, "gen", born)
         if kind == "ping":
             # a PP line: the prompt is being read and there is nothing to say yet.  It used to be only the SSE comment;
@@ -9193,6 +9323,7 @@ def make_handler(svc: Service):
         protocol_version = "HTTP/1.0"                       # SSE ends by closing the connection
 
         record = None                                       # #332: this request's monitor record, if kept
+        record_debug = None                                 # the debug fields of this request's finished generation
         watch_done = None                                   # #430 #431: stops this request's disconnect watcher
         cancel_event = None                                 # active generation owned by this handler
         body_read = False                                   # whether a handler took this request's body
@@ -9531,9 +9662,61 @@ def make_handler(svc: Service):
             self._json(401, {"error": {"type": "authentication_error", "message": "missing or wrong telemetry key"}})
             return False
 
+        def _debug_route(self) -> bool:
+            """The opt-in /v1/debug routes.  Off they do not exist (404), and with a key they are normal /v1 auth."""
+            path = self.path.split("?")[0].rstrip("/")
+            if path not in ("/v1/debug/state", "/v1/debug/requests", "/v1/debug/reset-counters"):
+                return False
+            if not svc.dev_mode:
+                self._json(404, {"error": {"message": "dev mode is disabled", "type": "not_found"}})
+                return True
+            # A configured API key normally turns off _foreign_page's origin rule, but a browser page must never
+            # be able to mutate counters by cross-site POST: this surface keeps the origin check even with a key.
+            origin = self.headers.get("Origin")
+            if origin is not None and not origin_allowed(origin, self.headers.get("Host"), svc.host_names,
+                                                         [*svc.trusted_origins, *svc.cors_origins]):
+                self._json(403, {"error": {"type": "forbidden", "message":
+                                           f"web pages of {origin} may not use this server"}})
+                return True
+            if self._foreign_page():
+                return True
+            if not self._authorized():
+                return True
+            if path == "/v1/debug/state":
+                self._json(200, svc.debug_state())
+            elif path == "/v1/debug/requests":
+                raw = (parse_qs(urlsplit(self.path).query).get("limit") or ["20"])[0]
+                try:
+                    limit = int(raw)
+                except ValueError:
+                    self._json(400, {"error": {"type": "invalid_request_error",
+                                               "message": "limit must be a whole number from 1 to 200"}})
+                    return True
+                self._json(200, svc.debug_requests(limit))
+            else:
+                self._json(200, svc.reset_counters())
+            return True
+
+        def _debug_headers(self) -> dict | None:
+            """The finished request's debug headers, only when dev_mode is on.  X-Strata-Debug cannot turn them on
+            by itself: the opt-in is the server's."""
+            d = self.record_debug or {}
+            if not svc.dev_mode or not d:
+                return None
+            out = {"X-Strata-Finish": str(d.get("finish"))}
+            if d.get("reused") is not None:
+                out["X-Strata-Reused"] = str(d["reused"])
+            if d.get("entropy_reason"):
+                out["X-Strata-Entropy-Reason"] = str(d["entropy_reason"])
+            if d.get("draft_accepted") is not None:
+                out["X-Strata-Draft-Accepted"] = str(d["draft_accepted"])
+            return out
+
         def do_GET(self):
             path = self.path.split("?")[0].rstrip("/")
             if path.startswith("/v1/") and self._foreign_page(body=False):
+                return
+            if self._debug_route():
                 return
             if path.startswith("/tool-media/"):
                 if not self._authorized():
@@ -9951,6 +10134,8 @@ def make_handler(svc: Service):
 
         def do_POST(self):
             try:
+                if self._debug_route():
+                    return
                 self._post()
             except BadBody as e:                              # #893: a malformed or oversized chunked body
                 self._json(e.status, {"error": {"type": "invalid_request_error", "message": str(e)}})
@@ -10534,14 +10719,18 @@ def make_handler(svc: Service):
             self._watch_client(cancel)                       # #430 #431 (#1999: before prepare, which can take long)
             ids, thinking, max_new = svc.prepare(messages, tools, kw, max_new, force=force, req=req, cancel=cancel)
             _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
+            debug_out = {}                                    # this request's own X-Strata-* source, not a shared last
             run = run_with_mcp(svc, svc.mcp, messages, tools, kw, ids, thinking, max_new, max_req, req, cancel,
-                               {t["name"] for t in extra}) if use_mcp else None
-            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force)
+                               {t["name"] for t in extra}, debug_out=debug_out) if use_mcp else None
+            chunks = openai_chunks(svc, req, ids, thinking, tools, max_new, cancel, run=run, force=force,
+                                   debug_out=debug_out)
             if validator is not None:
                 chunks = structured_chunks(chunks, validator)
             chunks = self._capture(chunks, "openai")
             if not req.get("stream"):
-                return self._json(200, openai_collect(chunks))
+                answer = openai_collect(chunks)
+                self.record_debug = dict(debug_out)         # run() has finished and has filled this request's dict
+                return self._json(200, answer, headers=self._debug_headers())
             self._sse()
             # OpenAI's streaming contract: with "stream_options": {"include_usage": true} the usage rides in its own
             # last chunk, "choices": []. Clients and gateways read it there (LiteLLM ignores a usage that sits on the
@@ -12096,6 +12285,7 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         per_replica = requested if isinstance(requested, int) and not isinstance(requested, bool) and requested > 0 else 1
         svc.requested_slots = per_replica * len(groups) if groups else per_replica
     svc.answer_room = cfg.get("answer_room") is True      # 0.2.?: strictly opt-in: no synthetic reasoning budget unless the config asks for one
+    svc.dev_mode = dev_mode_setting(os.environ.get("STRATA_DEV_MODE"), cfg)
     if cfg.get("reasoning_entropy_stop") is not None:     # Shannon-entropy early stop: false/None off, true the defaults, an object the validated fields
         try:
             svc.reasoning_entropy_stop = entropy_stop_settings(cfg["reasoning_entropy_stop"])
