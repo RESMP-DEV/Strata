@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "repo_id": "Qwen/Qwen4-35B-A3B",
+    "revision": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
+    "last_modified": "2026-12-08T06:25:25.000Z",
+    "hash_encoding": "Hugging Face canonical LF bytes"
+  },
+  "files": {
+    "README.md": {"bytes": 16181, "sha256": "eed00fb5a379276532f6441312e56ef0d80d1c51d429e72a1438cec40048db42"},
+    "generation_config.json": {"bytes": 201, "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"},
+    "config.json": {"bytes": 3831, "sha256": "14f1a7430d1af641c545ad54bff3c0541994dc5a8061cd58245ff6f484a0b1ba"}
+  },
+  "sampling": {
+    "thinking": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0},
+    "non_thinking": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0}
+  },
+  "context": {
+    "native_context": 1048576,
+    "rope_type": "default",
+    "rope_theta": 10000000,
+    "partial_rotary_factor": 0.25,
+    "yarn": false
+  },
+  "recommended_output_lengths": {"reasoning": 262144, "final": 131072},
+  "thinking_control": {
+    "preserve_thinking": true,
+    "reasoning_effort_default": "high",
+    "supported_efforts": ["xhigh", "high", "low", "off"],
+    "enable_thinking_false_equals_off": true,
+    "force_token_budget": false
+  },
+  "generation_config": {
+    "bos_token_id": 248044,
+    "eos_token_id": [248046, 248044],
+    "pad_token_id": 248044,
+    "do_sample": true
+  },
+  "non_claims": {
+    "entropy_stop_thresholds": "serving policy, not a model-card field",
+    "weights_hash_scope": "The pinned hashes prove the Hugging Face card/config bytes only; the checker does not verify model weights unless --weights-dir is supplied.",
+    "runtime_performance": "No performance, quality, hardware, or entropy behavior is claimed by this standard."
+  },
+  "required_contract": {
+    "dialect": "terminal/serve/qwen4_dialect.py",
+    "api_model_card_sampling": "terminal/serve/server_parts/http_api.py",
+    "test_generation_config": "terminal/tests/data/qwen4/generation_config.json",
+    "fit_context": "terminal/strata_control/qwen4_fit.py",
+    "server_reasoning_budget": "terminal/serve/server.py"
+  }
+}

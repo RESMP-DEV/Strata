@@ -225,6 +225,10 @@ def quality() -> int:
                     [sys.executable, "scripts/check_artifact_placement.py"],
                 ),
                 run_logged(
+                    "model-card-standards",
+                    [sys.executable, "scripts/check_model_card_standards.py", "--json"],
+                ),
+                run_logged(
                     "deepseek-contracts",
                     [sys.executable, "scripts/check_deepseek_contracts.py"],
                 ),

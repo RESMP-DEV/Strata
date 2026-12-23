@@ -6,6 +6,20 @@ list, not a claim that the artifact exists. The instantiated card belongs in
 the private Hugging Face artifact repository; this repository records the
 contract, evidence, and review history.
 
+## Qwen4 SHA-256-pinned inference standard
+
+`data/qwen4_model_card_standard.json` pins the public
+`Qwen/Qwen4-35B-A3B` card/config provenance at revision
+`c93e56b88723044caa5fb44d752795e41f7a0cc8`, exact byte counts, and canonical-LF
+SHA-256 values for `README.md`, `generation_config.json`, and `config.json`. It
+also records the card sampling, native context and RoPE contract, recommended
+output lengths, thinking controls, generation-config tokens, and explicit
+non-claims. `scripts/check_model_card_standards.py` verifies the Qwen4 serve,
+API, fit, and default-budget implementations against that JSON, and `just
+quality` runs that gate. `--weights-dir <mirror>` additionally hashes the three
+pinned card/config files in a local Hugging Face mirror. Entropy-stop thresholds
+remain serving policy, not model-card fields.
+
 ## Publication boundary
 
 The target is a private `RESMP-DEV/<descriptive-name>` repository by default.
