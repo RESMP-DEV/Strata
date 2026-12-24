@@ -5442,6 +5442,7 @@ INKLING_ANSWER_OPENER = "<|message_model|><|content_text|>"     # what opens the
 ENT_STOP_KEY = "_strata_entropy_stop"            # the sampling key the server hands its own GEN keys under (never a client's)
 ENT_STOP_DEFAULTS = {"converge_bits": 0.50, "converge_window": 4, "min_tokens": 12,
                      "wandering_bits": 3.50, "wandering_window": 20, "repeat_threshold": 0.15}
+ENT_STOP_REASONS = ("converged", "loop", "wandering")
 
 
 def entropy_stop_settings(value) -> dict | None:
@@ -5452,7 +5453,7 @@ def entropy_stop_settings(value) -> dict | None:
     if value is True:
         return dict(ENT_STOP_DEFAULTS)
     if not isinstance(value, dict):
-        raise ValueError("reasoning_entropy_stop: true, false or an object")
+        raise ValueError("reasoning_entropy_stop: true, false or an object")  # noqa: TRY004, RUF100
     out = dict(ENT_STOP_DEFAULTS)
     enabled = True
     for key, val in value.items():
@@ -5497,6 +5498,11 @@ def entropy_telemetry_value(key: str, value: str) -> tuple[str, int | float] | N
         return None
     return {"ent_tokens": ("tokens", parsed), "ent_mean": ("mean", parsed),
             "ent_last": ("last", parsed), "ent_rep": ("repeat", parsed)}[key]
+
+
+def entropy_stop_telemetry(value) -> dict | None:
+    """An engine segment's entropy-stop telemetry mapping, or None when absent."""
+    return value if isinstance(value, dict) else None
 
 
 class Service:
@@ -5597,7 +5603,7 @@ class Service:
                        "refused": 0, "succeeded": 0, "failed": 0,
                        "drafts_offered": 0, "drafts_accepted": 0,  # #457: the MTP drafts, summed where reported
                        "entropy_stops": {"converged": 0, "loop": 0, "wandering": 0}}   # reasoning ended by the entropy stop
-        self.last_timings = None                         # the last finished request's, llama.cpp's names (/v1/status)
+        self.last_timings: dict | None = None            # the last finished request's (/v1/status)
         # /metrics/prometheus' two throughput gauges need the totals as they stood at the last scrape, because
         # llama.cpp averages them over the window between two scrapes (#2341).
         self.scrape_bucket = (0, 0.0, 0, 0.0)
@@ -6917,12 +6923,15 @@ class Service:
         ]
         refused = "strata:conversation_cache_refused_total"
         ent = "strata:entropy_stops_total"
+        entropy_totals = t.get("entropy_stops")
+        if not isinstance(entropy_totals, dict):
+            entropy_totals = {}
         return ("".join(f"# HELP {name} {help_}\n# TYPE {name} {kind}\n{name} {value}\n" for name, kind, help_, value in rows) +
                 f"# HELP {refused} Conversations the cache did not park, by reason\n# TYPE {refused} counter\n" +
                 "".join(f'{refused}{{reason="{r}"}} {n}\n' for r, n in sorted(cc["refused"].items())) +
                 f"# HELP {ent} Replies whose reasoning ended by the Shannon-entropy early stop, by reason\n"
                 f"# TYPE {ent} counter\n" +
-                "".join(f'{ent}{{reason="{r}"}} {n}\n' for r, n in sorted((t.get("entropy_stops") or {}).items())))
+                "".join(f'{ent}{{reason="{r}"}} {n}\n' for r, n in sorted(entropy_totals.items())))
 
     def v1_status(self) -> dict:
         """GET /v1/status: what this server is and does, for a client that would rather ask than guess (a front-end
@@ -8559,12 +8568,23 @@ class Service:
                                 t["decode_ms"] += last.get("decode_ms") or 0.0
                                 t["drafts_offered"] += last.get("drafts_offered") or 0
                                 t["drafts_accepted"] += last.get("drafts_accepted") or 0
-                                reason = (last.get("entropy_stop") or {}).get("reason")
+                                stop = entropy_stop_telemetry(last.get("entropy_stop"))
+                                reason = (stop or {}).get("reason")
                                 if not reason:
-                                    reason = next((s.get("entropy_stop", {}).get("reason") for s in reversed(segments)
-                                                   if s.get("entropy_stop")), None)
-                                if reason in ("converged", "loop", "wandering"):
-                                    t.setdefault("entropy_stops", {})[reason] = t["entropy_stops"].get(reason, 0) + 1
+                                    for segment in reversed(segments):
+                                        candidate = entropy_stop_telemetry(
+                                            segment.get("entropy_stop"))
+                                        if candidate:
+                                            stop, reason = candidate, candidate.get("reason")
+                                            break
+                                if isinstance(reason, str) and reason in ENT_STOP_REASONS:
+                                    entropy_counts = t.get("entropy_stops")
+                                    if not isinstance(entropy_counts, dict):
+                                        entropy_counts = {}
+                                        t["entropy_stops"] = entropy_counts
+                                    count = entropy_counts.get(reason, 0)
+                                    prior = count if isinstance(count, int) else 0
+                                    entropy_counts[reason] = prior + 1
                                 ft0 = st.get("first_token")             # this request's own (#465: one per request)
                                 self.latencies.observe(ft0 - started if ft0 else None, n,
                                                        (last.get("decode_ms") or 0.0) / 1000, time.time() - started)
@@ -8572,12 +8592,8 @@ class Service:
                                 if fresh is not None and fresh is not before:      # the engine's clock for THIS request
                                     timings = request_timings(seen, n, last)
                                     self.last_timings = dict(timings, at=int(time.time())) if timings else None
-                                    if self.last_timings is not None:
-                                        ent = (last.get("entropy_stop")
-                                               or next((s.get("entropy_stop") for s in reversed(segments)
-                                                        if s.get("entropy_stop")), None))
-                                        if ent:
-                                            self.last_timings["entropy_stop"] = ent
+                                    if self.last_timings is not None and stop:
+                                        self.last_timings["entropy_stop"] = stop
                             self.last_request_at = time.time()
                             now = time.time()
                             el = now - st.get("started", now)

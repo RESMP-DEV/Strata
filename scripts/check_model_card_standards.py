@@ -321,10 +321,14 @@ def check_standard(root: Path = ROOT, standard_path: Path = STANDARD_PATH) -> li
 
     qwen4exp = api_table.get("qwen4exp")
     if not isinstance(qwen4exp, dict):
-        raise ValueError(f"{api_path}: MODEL_CARD_SAMPLING['qwen4exp'] is missing")
+        raise ValueError(  # noqa: TRY004, RUF100
+            f"{api_path}: MODEL_CARD_SAMPLING['qwen4exp'] is missing"
+        )
     qwen4exp_thinking = qwen4exp.get("thinking")
     if not isinstance(qwen4exp_thinking, dict):
-        raise ValueError(f"{api_path}: MODEL_CARD_SAMPLING['qwen4exp']['thinking'] is missing")
+        raise ValueError(  # noqa: TRY004, RUF100
+            f"{api_path}: MODEL_CARD_SAMPLING['qwen4exp']['thinking'] is missing"
+        )
     _exact(
         qwen4exp_thinking.get("presence_penalty", 0.0),
         standard["serving_policy"]["thinking_presence_penalty"],

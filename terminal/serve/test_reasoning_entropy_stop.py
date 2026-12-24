@@ -11,13 +11,12 @@ import sys
 import threading
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from serve.frontend import ChatTemplate  # noqa: E402
-from serve.server import (  # noqa: E402
+from serve.frontend import ChatTemplate, Event  # noqa: E402, RUF100
+from serve.server import (  # noqa: E402, RUF100
     ENT_STOP_DEFAULTS,
     ENT_STOP_KEY,
     HOLD_KEY,
@@ -26,7 +25,7 @@ from serve.server import (  # noqa: E402
     StrataEngine,
     entropy_stop_settings,
 )
-from serve.server_parts.http_api import CARD_PENALTIES, model_card_sampling  # noqa: E402
+from serve.server_parts.http_api import CARD_PENALTIES, model_card_sampling  # noqa: E402, RUF100
 
 
 class ThinkTokenizer(ByteTokenizer):
@@ -42,6 +41,7 @@ class EntropyEngine:
     can_hold = False
     can_hold_batch = False
     max_context = 65536
+    split_engine = False              # a test turns this on to pin the split-engine key boundary
 
     def __init__(self, tok, thought="Let me think about two plus two. ", answer="The answer is 4.",
                  reason="converged", telemetry=True):
@@ -91,6 +91,13 @@ def REASONING_WRAP_UP():
     return qwen4_dialect.REASONING_WRAP_UP
 
 
+def bare_strata_engine() -> StrataEngine:
+    """A StrataEngine without starting a process, for parsing DONE / BDONE lines in isolation."""
+    engine = object.__new__(StrataEngine)
+    engine.last = {}
+    return engine
+
+
 class EntropyStopCase(unittest.TestCase):
     PROMPT = "<|im_start|>user\n2+2?<|im_end|>\n<|im_start|>assistant\n<think>\n\n"
 
@@ -106,9 +113,9 @@ class EntropyStopCase(unittest.TestCase):
         ids = self.tok.encode(self.PROMPT, parse_special=True)
         content, done = "", None
         for kind, payload in self.svc.run(ids, True, [], max_new, sampling, threading.Event()):
-            if kind == "event" and payload.kind == "content":
+            if kind == "event" and isinstance(payload, Event) and payload.kind == "content":
                 content += payload.text or ""
-            elif kind == "done":
+            elif kind == "done" and isinstance(payload, dict):
                 done = payload
         return content, done
 
@@ -171,7 +178,8 @@ class WireAndHold(EntropyStopCase):
                 self.assertEqual(content, "The answer is 4.")
                 self.assertEqual(done["finish"], "stop")
                 self.assertEqual(len(self.engine.samples), 2)
-                self.assertNotIn(ENT_STOP_KEY, self.engine.samples[1])  # post-</think> answer pass must not re-arm ent_stop
+                # the post-</think> answer pass must not re-arm entropy stop
+                self.assertNotIn(ENT_STOP_KEY, self.engine.samples[1])
                 ent = self.engine.samples[0].get(ENT_STOP_KEY) or {}
                 self.assertEqual(ent.get("close_token_id"),
                                  self.tok.encode("</think>", parse_special=True)[0])
@@ -194,13 +202,13 @@ class WireAndHold(EntropyStopCase):
             pass
         self.assertNotIn(ENT_STOP_KEY, self.engine.samples[0])
         self.engine.samples.clear()
-        self.svc.engine.split_engine = True
+        self.engine.split_engine = True
         for _kind, _ in self.svc.run(ids, True, [], 100, req, threading.Event()):
             pass
         self.assertNotIn(ENT_STOP_KEY, self.engine.samples[0])
 
     def test_engine_done_and_bdone_telemetry_parsing(self):
-        e = SimpleNamespace(last={})
+        e = bare_strata_engine()
         line = ("DONE 10 100 1.0 2.0 hold 1 2 3 4 5 6 7 8.0 9 10 11 12 13 14 15 "
                 "ent_reason=converged ent_tokens=12 ent_mean=0.5 ent_last=0.2 ent_rep=0.1")
         StrataEngine._parse_done(e, line)
@@ -214,7 +222,7 @@ class WireAndHold(EntropyStopCase):
         self.assertEqual(e.last["finish"], "hold")
 
     def test_non_finite_telemetry_is_dropped(self):
-        e = SimpleNamespace(last={})
+        e = bare_strata_engine()
         StrataEngine._parse_done(e, "DONE 10 100 1.0 2.0 hold 1 2 3 4 5 6 7 8.0 9 10 11 "
                                     "12 13 14 15 ent_reason=converged ent_tokens=12 "
                                     "ent_mean=nan ent_last=inf ent_rep=nan")
@@ -230,14 +238,14 @@ class WireAndHold(EntropyStopCase):
         configured = {**ENT_STOP_DEFAULTS, "converge_bits": 0.75, "min_tokens": 30}
         self.svc.reasoning_entropy_stop = dict(configured)
         self.assertEqual(self.svc.entropy_stop_for({"reasoning_entropy_stop": True}), configured)
-        content, done = self.run_request(reasoning_entropy_stop=True)
+        _, done = self.run_request(reasoning_entropy_stop=True)
         self.assertEqual(done["finish"], "stop")
         ent = self.engine.samples[0].get(ENT_STOP_KEY) or {}
         self.assertEqual((ent.get("converge_bits"), ent.get("min_tokens")), (0.75, 30))
 
     def test_metrics_report_entropy_stops(self):
         self.start(reason="wandering")
-        content, done = self.run_request(reasoning_entropy_stop=True)
+        _, done = self.run_request(reasoning_entropy_stop=True)
         self.assertEqual(done["finish"], "stop")
         metrics = self.svc.metrics()
         self.assertEqual(metrics["totals"]["entropy_stops"],
