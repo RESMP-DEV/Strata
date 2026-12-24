@@ -449,11 +449,25 @@ def evaluate_lane(
         failed = number(totals.get("failed"))
         refused = number(totals.get("refused"))
         finish_reasons = totals.get("finish_reasons")
-        count = len(finish_reasons) if isinstance(finish_reasons, (dict, list)) else None
+        non_normal_reasons: dict[str, float] = {}
+        if isinstance(finish_reasons, dict):
+            for reason, raw_val in finish_reasons.items():
+                val = number(raw_val)
+                if (
+                    str(reason) not in {"stop", "tool_calls", "eos"}
+                    and val is not None
+                    and val > 0
+                ):
+                    non_normal_reasons[str(reason)] = val
+        elif isinstance(finish_reasons, list):
+            for item in finish_reasons:
+                if str(item) not in {"stop", "tool_calls", "eos"}:
+                    non_normal_reasons[str(item)] = 1.0
+        count = len(non_normal_reasons) if isinstance(finish_reasons, (dict, list)) else None
         violation = (
             (failed is not None and failed > 0)
             or (refused is not None and refused > 0)
-            or (count is not None and count > 0)
+            or bool(non_normal_reasons)
         )
         if failed is None or refused is None:
             status = "unknown"

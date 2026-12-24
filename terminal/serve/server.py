@@ -55,7 +55,6 @@ import sys
 import tempfile
 import threading
 import time
-import unicodedata
 import urllib.request
 import uuid
 from collections.abc import Iterator

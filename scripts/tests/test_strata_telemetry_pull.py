@@ -344,6 +344,18 @@ class TelemetryPullTestCase(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(("truncations_and_errors", "warn"), finding_checks(summary))
 
+    def test_normal_finish_reasons_do_not_trigger_truncation_warn(self) -> None:
+        payload = base_metrics()
+        payload["totals"]["finish_reasons"] = {"stop": 10, "tool_calls": 2, "length": 0}
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(
+            endpoint,
+            self._tmp_path,
+            ["--strict", "--fail-on-warn"],
+        )
+        self.assertEqual(code, 0)
+        self.assertIn(("truncations_and_errors", "pass"), finding_checks(summary))
+
     def test_full_track1_contract(self) -> None:
         values, errors = telemetry_pull.parse_prometheus(PROMETHEUS)
         self.assertEqual(errors, [])
