@@ -507,7 +507,7 @@ def _tensor_plans(
             )
             yield (
                 f"{out}{output_name}.bias",
-                [shape[0]],
+                [shape[1]],
                 GGML_F32,
                 widen_bf16_to_f32(raw(f"{prefix}{source_name}.bias")),
             )

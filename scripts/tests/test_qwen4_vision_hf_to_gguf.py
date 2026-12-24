@@ -338,10 +338,16 @@ class Qwen4VisionHfToGgufTests(unittest.TestCase):
         self.assertEqual(by_name["v.position_embd.weight"]["ne"], [8, 4])
         self.assertEqual(by_name["v.blk.0.attn_qkv.weight"]["ne"], [8, 24])
         self.assertEqual(by_name["v.blk.0.attn_qkv.weight"]["ggml_type"], 30)
+        self.assertEqual(by_name["v.blk.0.attn_qkv.bias"]["ne"], [24])
+        self.assertEqual(by_name["v.blk.0.attn_out.bias"]["ne"], [8])
         self.assertEqual(by_name["v.blk.0.ffn_up.weight"]["ne"], [8, 16])
+        self.assertEqual(by_name["v.blk.0.ffn_up.bias"]["ne"], [16])
         self.assertEqual(by_name["v.blk.0.ffn_down.weight"]["ne"], [16, 8])
+        self.assertEqual(by_name["v.blk.0.ffn_down.bias"]["ne"], [8])
         self.assertEqual(by_name["mm.0.weight"]["ne"], [32, 32])
+        self.assertEqual(by_name["mm.0.bias"]["ne"], [32])
         self.assertEqual(by_name["mm.2.weight"]["ne"], [32, 12])
+        self.assertEqual(by_name["mm.2.bias"]["ne"], [12])
         hf_source = {
             "v.blk.0.ln1.weight": "model.visual.blocks.0.norm1.weight",
             "v.blk.0.ln2.weight": "model.visual.blocks.0.norm2.weight",
