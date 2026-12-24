@@ -1,0 +1,148 @@
+{
+  "schema": "strata-b550-qwen4-vision-bringup/v1",
+  "status": "verified_live_both_lanes",
+  "extractor_fix_commit": "0dc569cf9",
+  "host": {
+    "ssh_alias": "b550-zt",
+    "hostname": "b550",
+    "python": "3.14.4"
+  },
+  "extractor_sync": {
+    "source": "git show 0dc569cf9:terminal/tools/qwen4_vision_hf_to_gguf.py (/Users/kearm/strata/.worktrees/feat-qwen4-vision)",
+    "dest": "/home/kearm/strata-entropy-stop-v0238/terminal/tools/qwen4_vision_hf_to_gguf.py",
+    "local_sha256": "3f17e09e523049ba4499f1836d6319d7c17020f87b5b169cf7be14a871435783",
+    "remote_sha256": "3f17e09e523049ba4499f1836d6319d7c17020f87b5b169cf7be14a871435783",
+    "sha_match": true
+  },
+  "extraction": {
+    "exit_code": 0,
+    "out": "/mnt/optane/models/Qwen4-35B-A3B/mmproj-Qwen4-35B-A3B-Vision.gguf",
+    "tensor_count": 334,
+    "hf_tensor_count": 333,
+    "bytes_written": 902821984,
+    "sha256": "173c8a94123f999b01040b25e2826265407b40fa36f8b8fff67dd7e8926f6400",
+    "elapsed_real_s": 1.29,
+    "elapsed_user_s": 0.61,
+    "elapsed_sys_s": 0.68,
+    "vision_config": {
+      "deepstack_visual_indexes": [],
+      "depth": 27,
+      "hidden_act": "gelu_pytorch_tanh",
+      "hidden_size": 1152,
+      "in_channels": 3,
+      "initializer_range": 0.02,
+      "intermediate_size": 4304,
+      "model_type": "qwen4_moe_vision",
+      "num_heads": 16,
+      "num_position_embeddings": 2304,
+      "out_hidden_size": 2048,
+      "patch_size": 16,
+      "spatial_merge_size": 2,
+      "temporal_patch_size": 2
+    }
+  },
+  "lane_b": {
+    "service": "strata-qwen4-b.service",
+    "endpoint": "http://127.0.0.1:18082",
+    "gpu": 0,
+    "config": "/home/kearm/strata-reconciled-v0238/server-phonon-18082.json",
+    "backup_path": "/home/kearm/strata-reconciled-v0238/server-phonon-18082.json.bak-pre-vision",
+    "args_added": ["--vision", "--vram-elastic"],
+    "ready_after_s": 14,
+    "experts_loaded": "10240/10240 (11.28 GiB, 11548 of 11548 MiB kept resident)",
+    "vram_elastic_warning": false,
+    "encoder_start_s": 1.3,
+    "encoder_vram_mib": 1326,
+    "vram_before_tests_mib": {"used": 19888, "free": 4228, "total": 24564},
+    "vram_after_tests_mib": {"used": 21273, "free": 2842, "total": 24564},
+    "tests": {
+      "test_a_direct_vision": {
+        "http_status": 200,
+        "elapsed_s": 1.9,
+        "finish_reason": "stop",
+        "content": "Shape: rectangle. Colors: red and blue.",
+        "prompt_tokens": 100,
+        "completion_tokens": 60,
+        "predicted_per_second": 229.2,
+        "draft_accepted": "25/41"
+      },
+      "test_b_vision_tool_calling": {
+        "http_status": 200,
+        "elapsed_s": 0.512,
+        "finish_reason": "tool_calls",
+        "tool_calls": [
+          {
+            "name": "report_visual_observation",
+            "arguments": {"foreground_color": "red", "background_color": "blue", "shape": "rectangle"}
+          }
+        ],
+        "prompt_tokens": 289,
+        "completion_tokens": 67,
+        "predicted_per_second": 259.8,
+        "draft_accepted": "46/66"
+      },
+      "test_c_tool_result_image": {
+        "http_status": 200,
+        "elapsed_s": 0.486,
+        "finish_reason": "stop",
+        "content": "Based on the screenshot, here's what I see:\n\n- **Foreground color:** Green (a bright, vivid green)\n- **Background color:** White\n- **Shape:** A circle\n\nThe image shows a solid green circle centered on a white background.",
+        "prompt_tokens": 138,
+        "completion_tokens": 80,
+        "predicted_per_second": 240.9,
+        "draft_accepted": "51/71"
+      }
+    }
+  },
+  "lane_a": {
+    "service": "strata-qwen4.service",
+    "endpoint": "http://127.0.0.1:18081",
+    "gpu": 1,
+    "config": "/home/kearm/strata-reconciled-v0238/server-phonon-18081.json",
+    "backup_path": "/home/kearm/strata-reconciled-v0238/server-phonon-18081.json.bak-pre-vision",
+    "args_added": ["--vision", "--vram-elastic"],
+    "ready_after_s": 13,
+    "experts_loaded": "10240/10240 (11.28 GiB, 11548 of 11548 MiB kept resident)",
+    "vram_elastic_warning": false,
+    "encoder_start_s": 1.0,
+    "encoder_vram_mib": 1326,
+    "warm_run_1": {"ok": true, "latency_ms": 2222.7, "cached_tokens": 0, "prompt_tokens": 4246},
+    "warm_run_2": {"ok": true, "latency_ms": 37.6, "cached_tokens": 4242, "prompt_tokens": 4246},
+    "vision_smoke": {
+      "http_status": 200,
+      "elapsed_s": 1.519,
+      "finish_reason": "stop",
+      "content": "The foreground is red, the background is blue, and the shape is a rectangle.",
+      "prompt_tokens": 105,
+      "completion_tokens": 47,
+      "predicted_per_second": 255.1,
+      "draft_accepted": "20/26"
+    },
+    "vram_after_smoke_mib": {"used": 22375, "free": 1737, "total": 24564}
+  },
+  "host_memory": {
+    "total_gib": 91,
+    "used_gib": 37,
+    "available_gib": 54,
+    "swap_used_mib": 920
+  },
+  "mac_verification": {
+    "health_18081": {"status": "ok", "images": true, "loaded": true, "max_context": 524288, "family": "qwen4"},
+    "health_18082": {"status": "ok", "images": true, "loaded": true, "max_context": 524288, "family": "qwen4"},
+    "telemetry_pull_exit_code": 0,
+    "telemetry_pull_ok": true,
+    "telemetry_pull_status": "warn",
+    "telemetry_counts": {"fail": 0, "pass": 16, "unknown": 0, "warn": 3},
+    "telemetry_note": "Zero failures or unknowns. The 2 length finish_reasons on Lane A are the 2 expected strata-qwen4-warm.service 1-token probes; latest large prompt on Lane A had reused=0 because the warmup script ran right after restart."
+  },
+  "prior_blocked_attempt": {
+    "extractor_commit": "137b4b48a",
+    "bug": "qwen4_vision_hf_to_gguf.py line 510 emitted [shape[0]] instead of [shape[1]] for block biases (81 tensors).",
+    "gguf_sha256_before_fix": "49d5da4b76067db940302cc913455c5c0bf2d501cf8dad46c12e7e4c6ca143cd",
+    "resolved_by_commit": "0dc569cf9"
+  },
+  "non_claims": [
+    "Only synthetic 256x256 PNGs were tested live; high-resolution multi-image/screenshot OCR workloads and elastic idle unload after 120s were not measured.",
+    "Lane B journal logged one benign prompt-prefix mismatch notice on synthetic Test C ('reasoning not restored: the previous answer (27 chars) matches none of the last 2').",
+    "Did not edit /Users/kearm/strata/.worktrees/feat-qwen4-vision."
+  ]
+}
