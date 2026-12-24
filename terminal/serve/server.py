@@ -58,10 +58,11 @@ import time
 import unicodedata
 import urllib.request
 import uuid
+from collections.abc import Iterator
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Any
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from jinja2 import TemplateSyntaxError
@@ -150,7 +151,9 @@ def dev_mode_setting(env_value, config=None):
     return env_on or (config or {}).get("dev_mode") is True
 # Strix Halo Q4 opt-in (STRATA_HALO_Q4=1): enable BCO joint multi-slot prefill when STRATA_COALESCE_PREFILL is unset.
 if COALESCE_PREFILL == 0 and not os.environ.get("STRATA_COALESCE_PREFILL") and os.environ.get("STRATA_HALO_Q4") not in (None, "", "0", "false", "off", "no"):
-    from strata_control import qwen4_family as _q4f   # the card check of the engine's guard (a Strix Halo 8060S): nothing on any other machine
+    from strata_control import (
+        qwen4_family as _q4f,  # the card check of the engine's guard (a Strix Halo 8060S): nothing on any other machine
+    )
     if _q4f.halo_q4_active():
         COALESCE_PREFILL = 16
 # Apple Silicon Metal opt-in (STRATA_KQP_METAL=1): enable BCO joint multi-slot prefill when STRATA_COALESCE_PREFILL is unset.
@@ -714,6 +717,7 @@ class MockEngine:
         # reply, so a run looks like a model that simply chose differently.
         self.cycle = bool(cycle)
         self.last_prompt: list[int] = []
+        self.info: dict = {}
 
     def generate(self, ids, max_new, sampling, cancel, embeddings=None):
         self.last_prompt = list(ids)
@@ -5615,7 +5619,7 @@ class Service:
         self.request_trace = threading.local()
         self.history = collections.deque(maxlen=500)    # the last finished requests, newest last (GET /metrics)
         # since the server started (the Monitor's totals, issue #35)
-        self.totals = {"since": time.time(), "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
+        self.totals: dict[str, Any] = {"since": time.time(), "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0,
                        "prompt_ms": 0.0, "wrapup_ms": 0.0, "decode_ms": 0.0,
                        # the queue's refusals and the turn's outcomes: what the Prometheus counters read (a
                        # request that reached the turn is one of the two, an error being neither refused nor

@@ -58,7 +58,7 @@ class Args:
 
 
 class Finding:
-    __slots__ = ("check", "status", "message", "details")
+    __slots__ = ("check", "details", "message", "status")
 
     def __init__(
         self,

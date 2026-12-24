@@ -9,19 +9,26 @@ import os
 import re
 import sys
 import threading
+import unittest
 import unittest.mock
 import urllib.error
 import urllib.request
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from serve.frontend import ChatTemplate  # noqa: E402
-from serve.prometheus import Latencies, render  # noqa: E402
-from serve.test_prometheus import parse  # noqa: E402
-from serve.server import ByteTokenizer, MockEngine, Service, contract_finish_reason, dev_mode_setting, serve  # noqa: E402
+from serve.frontend import ChatTemplate
+from serve.prometheus import Latencies, render
+from serve.server import (
+    ByteTokenizer,
+    MockEngine,
+    Service,
+    contract_finish_reason,
+    dev_mode_setting,
+    serve,
+)
+from serve.test_prometheus import parse
 
 
 def start(dev_mode: bool, api_key: str = ""):
@@ -42,7 +49,8 @@ def ask(base: str, path: str, method="GET", body=None, headers=None):
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, dict(r.headers), json.loads(r.read())
     except urllib.error.HTTPError as e:
-        return e.code, dict(e.headers), json.loads(e.read())
+        with e:
+            return e.code, dict(e.headers), json.loads(e.read())
 
 
 class Disabled(unittest.TestCase):
@@ -119,8 +127,8 @@ class Enabled(unittest.TestCase):
                 self.assertEqual(body["error"]["type"], "authentication_error")
 
     def test_foreign_page_cannot_mutate_debug_counters(self):
-        status, _, body = ask(self.base, "/v1/debug/reset-counters", method="POST", body={},
-                              headers={**self.auth, "Origin": "http://evil.example"})
+        status, _, _ = ask(self.base, "/v1/debug/reset-counters", method="POST", body={},
+                           headers={**self.auth, "Origin": "http://evil.example"})
         self.assertEqual(status, 403)
 
     def test_state_and_limit_clamping(self):
@@ -195,12 +203,14 @@ class Metrics(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
         def value(name):
-            m = re.search(rf"^{re.escape(name)} (\S+)$", text, re.M)
+            m = re.search(rf"^{re.escape(name)} (\S+)$", text, re.MULTILINE)
             self.assertIsNotNone(m, name)
+            assert m is not None
             return float(m.group(1))
         def labeled(name, labels):
-            m = re.search(rf"^{re.escape(name)}\{{{re.escape(labels)}}} (\S+)$", text, re.M)
+            m = re.search(rf"^{re.escape(name)}\{{{re.escape(labels)}}} (\S+)$", text, re.MULTILINE)
             self.assertIsNotNone(m, f"{name}{{{labels}}}")
+            assert m is not None
             return float(m.group(1))
         self.assertEqual(labeled("strata:finish_reasons_total", 'reason="stop"'), 1)
         self.assertEqual(labeled("strata:finish_reasons_total", 'reason="length"'), 0)
@@ -242,11 +252,13 @@ class Metrics(unittest.TestCase):
                 # The recording helper maps before it increments; a foreign key never survives a reset either.
                 svc.totals["finish_reasons"].pop(internal, None)
                 svc.totals["finish_reasons"][reason] += 1
-            self.assertEqual(set(svc.metrics()["totals"]["finish_reasons"]), set(
-                ("stop", "length", "error", "cancel", "hold")))
-            def legacy(name, labels):
-                m = re.search(rf"^{re.escape(name)}\{{{re.escape(labels)}}} (\S+)$", svc.prometheus(), re.M)
+            self.assertEqual(set(svc.metrics()["totals"]["finish_reasons"]),
+                             {"stop", "length", "error", "cancel", "hold"})
+            def legacy(name, labels, svc=svc):
+                m = re.search(rf"^{re.escape(name)}\{{{re.escape(labels)}}} (\S+)$", svc.prometheus(),
+                              re.MULTILINE)
                 self.assertIsNotNone(m, f"{name}{{{labels}}}")
+                assert m is not None
                 return float(m.group(1))
             reasons = {labels: legacy("strata:finish_reasons_total", labels) for labels in
                        (f'reason="{r}"' for r in ("stop", "length", "error", "cancel", "hold"))}
@@ -268,8 +280,9 @@ class Metrics(unittest.TestCase):
         svc = self.make_svc()
         text = svc.prometheus()
         def legacy(name, labels):
-            m = re.search(rf"^{re.escape(name)}\{{{re.escape(labels)}}} (\S+)$", text, re.M)
+            m = re.search(rf"^{re.escape(name)}\{{{re.escape(labels)}}} (\S+)$", text, re.MULTILINE)
             self.assertIsNotNone(m, f"{name}{{{labels}}}")
+            assert m is not None
             return float(m.group(1))
         reasons = {labels: legacy("strata:finish_reasons_total", labels) for labels in
                    (f'reason="{r}"' for r in ("stop", "length", "error", "cancel", "hold"))}
@@ -281,8 +294,9 @@ class Metrics(unittest.TestCase):
                                     'outcome="refused"': 3})
         for name, value in (("strata:entropy_stop_last_h_bits", 0.25),
                             ("strata:entropy_stop_last_mean_h_bits", 1.5)):
-            m = re.search(rf"^{re.escape(name)} (\S+)$", text, re.M)
+            m = re.search(rf"^{re.escape(name)} (\S+)$", text, re.MULTILINE)
             self.assertIsNotNone(m, name)
+            assert m is not None
             self.assertEqual(float(m.group(1)), value)
         m = {"engine": svc.engine.info, "live": {}, "config": {"max_context": 4096},
              "totals": dict(svc.totals), "requests": list(svc.history)}

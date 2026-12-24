@@ -11,7 +11,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socket import socket
-from typing import Any
+from typing import Any, ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "strata_telemetry_pull.py"
@@ -136,7 +136,7 @@ def finding_checks(summary: dict[str, Any]) -> set[tuple[str, str]]:
 
 
 class TelemetryPullTestCase(unittest.TestCase):
-    CLI_INVALID_ARGUMENTS = [
+    CLI_INVALID_ARGUMENTS: ClassVar[list[list[str]]] = [
         ["--endpoints", "http://a,,http://b"],
         ["--endpoints", ""],
         ["--endpoints", "ftp://example.invalid"],
@@ -147,7 +147,7 @@ class TelemetryPullTestCase(unittest.TestCase):
         ["--endpoints", "http://127.0.0.1:1", "--min-draft-accept", "-0.1"],
         ["--endpoints", "http://127.0.0.1:1", "--min-draft-accept", "1.5"],
     ]
-    NEGATIVE_CONTROLS = [
+    NEGATIVE_CONTROLS: ClassVar[list[tuple[Any, str, str]]] = [
         (
             lambda payload: payload["engine"].update(expert_slots=5000),
             "expert_residency",
@@ -242,7 +242,7 @@ class TelemetryPullTestCase(unittest.TestCase):
                 del payload["config"]
                 del payload["totals"]["finish_reasons"]
             endpoint = self.lane_factory(payload)
-            code, summary, command = run_tool(endpoint, self._tmp_path, ["--strict"])
+            code, summary, _ = run_tool(endpoint, self._tmp_path, ["--strict"])
             self.assertEqual(code, 0)
             self.assertIs(summary["ok"], True)
             expected_lane_status = "pass" if full_schema else "unknown"
