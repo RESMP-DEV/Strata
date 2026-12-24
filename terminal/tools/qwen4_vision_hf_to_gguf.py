@@ -10,7 +10,7 @@ import struct
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, BinaryIO, Final
+from typing import Any, BinaryIO, Final, TypedDict
 
 GGUF_MAGIC: Final = b"GGUF"
 GGUF_VERSION: Final = 3
@@ -34,6 +34,20 @@ HF_PREFIX: Final = "model.visual."
 
 class ConversionError(Exception):
     """A required HF file, tensor, configuration value, or binary contract is invalid."""
+
+
+class _VisionConfig(TypedDict):
+    depth: int
+    hidden_size: int
+    intermediate_size: int
+    out_hidden_size: int
+    num_heads: int
+    patch_size: int
+    spatial_merge_size: int
+    temporal_patch_size: int
+    num_position_embeddings: int
+    in_channels: int
+    deepstack_visual_indexes: list[bool]
 
 
 class _GgufWriter:
@@ -145,7 +159,7 @@ def _positive_int(config: dict[str, Any], key: str) -> int:
     return value
 
 
-def _validate_vision_config(config: dict[str, Any]) -> dict[str, int | list[bool]]:
+def _validate_vision_config(config: dict[str, Any]) -> _VisionConfig:
     if not isinstance(config, dict):
         raise ConversionError("vision_config must be an object")
     required = (
@@ -197,7 +211,16 @@ def _validate_vision_config(config: dict[str, Any]) -> dict[str, int | list[bool
     if len(set(deepstack)) != len(deepstack):
         raise ConversionError("vision_config.deepstack_visual_indexes must not contain duplicates")
     return {
-        **values,
+        "depth": depth,
+        "hidden_size": hidden,
+        "intermediate_size": values["intermediate_size"],
+        "out_hidden_size": values["out_hidden_size"],
+        "num_heads": heads,
+        "patch_size": values["patch_size"],
+        "spatial_merge_size": values["spatial_merge_size"],
+        "temporal_patch_size": values["temporal_patch_size"],
+        "num_position_embeddings": positions,
+        "in_channels": values["in_channels"],
         "deepstack_visual_indexes": [index in set(deepstack) for index in range(depth)],
     }
 
@@ -300,7 +323,7 @@ def _entry_for(name: str, shard: Path, header: dict[str, Any], header_len: int) 
     }
 
 
-def _validate_shapes(name: str, shape: list[int], vc: dict[str, Any]) -> None:
+def _validate_shapes(name: str, shape: list[int], vc: _VisionConfig) -> None:
     hidden = vc["hidden_size"]
     intermediate = vc["intermediate_size"]
     output = vc["out_hidden_size"]
@@ -343,7 +366,7 @@ def _validate_shapes(name: str, shape: list[int], vc: dict[str, Any]) -> None:
         raise ConversionError(f"tensor {name} has shape {shape}, expected {expected[name]}")
 
 
-def _expected_names(vc: dict[str, Any]) -> set[str]:
+def _expected_names(vc: _VisionConfig) -> set[str]:
     names = {
         f"{HF_PREFIX}patch_embed.proj.weight",
         f"{HF_PREFIX}patch_embed.proj.bias",
@@ -388,7 +411,7 @@ def _read_tensor(shard_path: Path, entry: dict[str, Any]) -> bytes:
     return raw
 
 
-def _metadata(vc: dict[str, int | list[bool]]) -> list[tuple[str, int, Any, int | None]]:
+def _metadata(vc: _VisionConfig) -> list[tuple[str, int, Any, int | None]]:
     image_size = round(math.sqrt(vc["num_position_embeddings"])) * vc["patch_size"]
     return [
         ("general.architecture", GGUF_VALUE_STRING, "clip", None),
@@ -425,7 +448,7 @@ def _metadata(vc: dict[str, int | list[bool]]) -> list[tuple[str, int, Any, int 
 
 
 def _tensor_plans(
-    located: dict[str, tuple[Path, dict[str, Any]]], vc: dict[str, Any]
+    located: dict[str, tuple[Path, dict[str, Any]]], vc: _VisionConfig
 ) -> Iterator[tuple[str, list[int], int, bytes]]:
     def raw(name: str) -> bytes:
         shard_path, _ = located[name]

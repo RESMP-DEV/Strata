@@ -136,6 +136,7 @@ def build_base(root: Path) -> None:
 def run_cli(hf_dir: Path, out: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(TOOL), "--hf-dir", str(hf_dir), "--out", str(out), "--json"],
+        check=False,
         text=True,
         capture_output=True,
     )
@@ -144,7 +145,7 @@ def run_cli(hf_dir: Path, out: Path) -> subprocess.CompletedProcess[str]:
 def read_gguf(path: Path) -> tuple[list[dict[str, Any]], dict[str, Any], int, bytes]:
     raw = path.read_bytes()
     assert raw[:4] == b"GGUF"
-    version, tensor_count, kv_count = struct.unpack_from("<IQQ", raw, 4)
+    _version, tensor_count, kv_count = struct.unpack_from("<IQQ", raw, 4)
     pos = 24
 
     def string() -> str:
@@ -360,7 +361,7 @@ class Qwen4VisionHfToGgufTests(unittest.TestCase):
             expected_raw = bf16_bytes(values_for(source_name, shape))
             expected = (
                 widen_bf16(expected_raw)
-                if output_name.endswith("ln1.weight") or output_name.endswith("ln2.weight")
+                if output_name.endswith(("ln1.weight", "ln2.weight"))
                 else expected_raw
             )
             begin = data_start + by_name[output_name]["offset"]
@@ -400,7 +401,7 @@ class Qwen4VisionHfToGgufTests(unittest.TestCase):
         shard = self.hf / "model-00001.safetensors"
         prefix = shard.read_bytes()[:8]
         header = json.loads(shard.read_bytes()[8 : 8 + struct.unpack("<Q", prefix)[0]])
-        entry, raw = tensor_entry(target, 0, [8])
+        entry, _raw = tensor_entry(target, 0, [8])
         header[target] = entry
         index = json.loads((self.hf / "model.safetensors.index.json").read_text())
         index["weight_map"][target] = shard.name
@@ -461,7 +462,7 @@ class Qwen4VisionHfToGgufTests(unittest.TestCase):
         shard = self.hf / "model-00002.safetensors"
         prefix = shard.read_bytes()[:8]
         header = json.loads(shard.read_bytes()[8 : 8 + struct.unpack("<Q", prefix)[0]])
-        entry, raw = tensor_entry(target, 0, all_tensors()[target])
+        entry, _raw = tensor_entry(target, 0, all_tensors()[target])
         header[target] = entry
         encoded = json.dumps(header, separators=(",", ":")).encode()
         shard.write_bytes(
