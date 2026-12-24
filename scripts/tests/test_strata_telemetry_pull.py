@@ -55,8 +55,8 @@ def base_metrics() -> dict[str, Any]:
     }
 
 
-HEALTH = {"loaded": True}
-STATUS = {"loaded": True}
+HEALTH: dict[str, object] = {"loaded": True}
+STATUS: dict[str, object] = {"loaded": True}
 PROMETHEUS = """# HELP strata:vram_free_mib free VRAM
 # TYPE strata:vram_free_mib gauge
 strata:vram_free_mib 4096

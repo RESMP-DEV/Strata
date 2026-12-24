@@ -158,7 +158,7 @@ def lane_settings(value) -> dict | None:
     if value is None:
         return None
     if not isinstance(value, dict):
-        raise ValueError(f'"lane" must be a JSON object with {", ".join(LANE_FIELDS)}, not {value!r}')
+        raise TypeError(f'"lane" must be a JSON object with {", ".join(LANE_FIELDS)}, not {value!r}')
     unknown = sorted(set(value) - set(LANE_FIELDS))
     missing = [field for field in LANE_FIELDS if field not in value]
     if unknown:
@@ -168,18 +168,18 @@ def lane_settings(value) -> dict | None:
     out = {}
     for field in ("id", "role", "host", "notes"):
         if not isinstance(value[field], str):
-            raise ValueError(f'"lane.{field}" must be a string, not {value[field]!r}')
+            raise TypeError(f'"lane.{field}" must be a string, not {value[field]!r}')
         out[field] = value[field]
     gpu = value["gpu"]
     if isinstance(gpu, bool) or not isinstance(gpu, (int, str)):
-        raise ValueError(f'"lane.gpu" must be a string or integer, not {gpu!r}')
+        raise TypeError(f'"lane.gpu" must be a string or integer, not {gpu!r}')
     out["gpu"] = gpu
     clients = value["intended_clients"]
     if not isinstance(clients, list) or not all(isinstance(client, str) for client in clients):
-        raise ValueError('"lane.intended_clients" must be a list of strings')
+        raise TypeError('"lane.intended_clients" must be a list of strings')
     out["intended_clients"] = list(clients)
     if value["warm_prefix"] is not None and not isinstance(value["warm_prefix"], str):
-        raise ValueError(f'"lane.warm_prefix" must be a string or null, not {value["warm_prefix"]!r}')
+        raise TypeError(f'"lane.warm_prefix" must be a string or null, not {value["warm_prefix"]!r}')
     out["warm_prefix"] = value["warm_prefix"]
     return out
 # Strix Halo Q4 opt-in (STRATA_HALO_Q4=1): enable BCO joint multi-slot prefill when STRATA_COALESCE_PREFILL is unset.
@@ -12330,7 +12330,10 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         svc.requested_slots = per_replica * len(groups) if groups else per_replica
     svc.answer_room = cfg.get("answer_room") is True      # 0.2.?: strictly opt-in: no synthetic reasoning budget unless the config asks for one
     svc.dev_mode = dev_mode_setting(os.environ.get("STRATA_DEV_MODE"), cfg)
-    svc.lane = lane_settings(cfg.get("lane"))
+    try:
+        svc.lane = lane_settings(cfg.get("lane"))
+    except (TypeError, ValueError) as e:
+        raise SystemExit(f"[strata] config {e}")
     if cfg.get("reasoning_entropy_stop") is not None:     # Shannon-entropy early stop: false/None off, true the defaults, an object the validated fields
         try:
             svc.reasoning_entropy_stop = entropy_stop_settings(cfg["reasoning_entropy_stop"])

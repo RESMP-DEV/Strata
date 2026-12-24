@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import unittest
 import unittest.mock
@@ -215,18 +216,32 @@ class LaneMetadata(unittest.TestCase):
         self.assertEqual(text.count("strata:lane_info{"), 1)
 
     def test_lane_validation_refuses_bad_config(self):
-        self.assertEqual(lane_settings({**LANE, "gpu": 0})["gpu"], 0)
+        settings = lane_settings({**LANE, "gpu": 0})
+        self.assertIsNotNone(settings)
+        assert settings is not None
+        self.assertEqual(settings["gpu"], 0)
         for bad_root in ([], "lane-a"):
-            with self.subTest(root=bad_root), self.assertRaises(ValueError):
+            with self.subTest(root=bad_root), self.assertRaises(TypeError):
                 lane_settings(bad_root)
         missing = {k: v for k, v in LANE.items() if k != "warm_prefix"}
         with self.assertRaises(ValueError):
             lane_settings(missing)
-        for field, value in (("id", 3), ("gpu", True), ("gpu", 1.5), ("intended_clients", ["a", 2]),
-                             ("warm_prefix", 1), ("notes", None), ("extra", "no")):
+        for field, value, error in (("id", 3, TypeError), ("gpu", True, TypeError), ("gpu", 1.5, TypeError),
+                                    ("intended_clients", ["a", 2], TypeError), ("warm_prefix", 1, TypeError),
+                                    ("notes", None, TypeError), ("extra", "no", ValueError)):
             bad = {**LANE, field: value}
-            with self.subTest(field=field), self.assertRaises(ValueError):
+            with self.subTest(field=field), self.assertRaises(error):
                 lane_settings(bad)
+
+    def test_invalid_lane_refuses_startup(self):
+        from serve.server import _main
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "cfg.json"
+            path.write_text(json.dumps({"lane": "lane-a"}), encoding="utf-8")
+            with self.assertRaises(SystemExit) as refused:
+                _main(["--engine", "mock", "--port", "0", "--config", str(path)])
+        self.assertIn('"lane" must be a JSON object', str(refused.exception))
 
     def test_prometheus_label_escaping(self):
         text = lane_info({"id": 'a"b', "role": "c\\d", "host": "e\nf", "gpu": "g"})
