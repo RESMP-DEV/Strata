@@ -10274,11 +10274,10 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
     // STRATA_ENTROPY (RESMP-DEV Class B, opt-in): the window's rows' entropy, read from the mapped buffer the
     // device wrote (the window's own sync is behind us) and appended to the trace.  Every window ends here, so
     // plain, batch and pipelined windows are all covered by this one read.
-    if (entropy_device_trace_on() && last_stage()) {
 #if !defined(STRATA_GPU_METAL)
+    if (entropy_device_trace_on() && last_stage()) {
         cudaStreamCaptureStatus cst = cudaStreamCaptureStatusNone;
-        if (cudaStreamIsCapturing(cs_, &cst) == cudaSuccess && cst == cudaStreamCaptureStatusNone)
-#endif
+        if (cudaStreamIsCapturing(cs_, &cst) == cudaSuccess && cst == cudaStreamCaptureStatusNone) {
             if (entropy_bufs(this, device_, false) == nullptr)
                 (void) entropy_bufs(this, device_, true);   // a late GEN ent_stop=1: the mapped rows, outside any capture
             EntropyBufs* scan_buf = entropy_bufs(this, device_, false);
@@ -10291,11 +10290,13 @@ void Verifier::note_nonfinite(int T, const int64_t* pos_b) {
                                                      scan_buf->d[last_batch_ ? 1 : 0], cs_);
                 (void) cudaStreamSynchronize(cs_);
             }
+        }
         g_entropy_last_owner = this;
         g_entropy_last_batch = last_batch_;
         g_entropy_last_rows = T;
         append_entropy_rows(this, last_batch_, T, pos_b, last_pos0_);
     }
+#endif
 #if defined(STRATA_GPU_METAL)
     // the Metal port has no device flags (h_nf_ stays null: its rows are scanned on the host after this, metal_scan_rows);
     // STRATA_NAN_INJECT below still applies, so the #879 path can be tested on a Mac (#3287)

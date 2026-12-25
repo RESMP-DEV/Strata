@@ -360,11 +360,6 @@ void dense_take_back();
 // process opens it, so the trace holds one run.  Off unless STRATA_ENTROPY names a file.
 namespace {
 
-// GEN ent_stop=1[:<id>]: the request's reasoning early stop (reasoning_entropy_stop.hpp), kept where the plain
-// per-token loop below can read it.  Default-constructed (off): with no GEN key the decode's wire lines and its
-// work are byte-identical.
-strata::core::EntropyStopConfig g_plain_ent_cfg;
-
 bool entropy_trace_enabled() {
     static const bool on = [] {
         const char* e = std::getenv("STRATA_ENTROPY");
@@ -27639,13 +27634,9 @@ int main(int argc, char** argv) {
                     // unknown keys are skipped: the ids start at the first token without '='
                 }
             }
-            // GEN ent_stop=1 (reasoning_entropy_stop.hpp): the device scan for the stop's entropy rows follows
-            // this request's config, so a request without the key never pays it and never leaves it on.  A batch
-            // slot that asked for the stop on an earlier request keeps working until another request's parse
-            // turns the scan off: then it stops observing (no stop) rather than scanning rows it does not use.
-            g_plain_ent_cfg = req_ent_cfg;
-            // The scan is leased per live request / slot: another concurrent parse
-            // cannot turn it off under one, and the last lease cannot leak it on.
+            // GEN ent_stop=1 (reasoning_entropy_stop.hpp): the scan is leased per live request / slot
+            // (`req_ent_cfg`, `req_ent`, `BSlot::ent`), so concurrent parses never share global config state,
+            // another request cannot turn it off under one, and the last lease cannot leak it on.
             strata::core::EntropyStopDeviceLease req_ent_lease(req_ent_cfg);
             strata::prefill::Prefill::set_pipe_request(req_pipe);   // every request sets it: none carries over
 #ifdef STRATA_WITH_LOOP
@@ -37167,7 +37158,8 @@ int main(int argc, char** argv) {
         kvg_start(xcache.slots());
         if (!kvg_ensure(n_prompt + o.max_new + 64, [] { cudaDeviceSynchronize(); })) return 1;
     }
-    strata::core::EntropyStopState plain_ent{g_plain_ent_cfg};   // GEN ent_stop=1: the same opt-in stop (off here unless GEN set it)
+    // Non-serve CLI path: no GEN request can reach this loop (--serve returns earlier).
+    strata::core::EntropyStopState plain_ent{strata::core::EntropyStopConfig{}};
     bool plain_ent_hit = false;
     for (int64_t pos = pos_start;; ++pos) {
         // plan v0.3 P6: a native pack's last prompt token is the first verify window (T = 1)
