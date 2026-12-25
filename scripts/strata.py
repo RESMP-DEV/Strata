@@ -197,6 +197,7 @@ def quality() -> int:
                         "terminal/serve/test_lockup_bounds.py",
                         "terminal/serve/test_prometheus.py",
                         "terminal/serve/test_queue_bound.py",
+                        "terminal/serve/test_reasoning_entropy_stop.py",
                         "terminal/serve/test_request_deadline.py",
                         "terminal/serve/test_setup_run_bounded.py",
                         "terminal/serve/test_two_tier_gpu.py",

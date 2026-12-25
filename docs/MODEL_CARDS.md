@@ -20,6 +20,13 @@ quality` runs that gate. `--weights-dir <mirror>` additionally hashes the three
 pinned card/config files in a local Hugging Face mirror. Entropy-stop thresholds
 remain serving policy, not model-card fields.
 
+For thinking mode, the canonical Strata serving policy is the model card's
+sampling with no presence-penalty hack (`presence_penalty: 0.0`,
+`repetition_penalty: 1.0`, `min_p: 0.0`) and Shannon-entropy early stop enabled
+through `reasoning_entropy_stop` rather than a forced reasoning budget.
+Synthetic answer-room budgets are off by default (`answer_room: false`); the
+checker fails loudly if either default drifts.
+
 ## Publication boundary
 
 The target is a private `RESMP-DEV/<descriptive-name>` repository by default.

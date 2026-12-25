@@ -145,8 +145,10 @@ class InklingBudget(BudgetCase):
         self.assertEqual(len(self.engine.passes), 2)
 
     def test_the_answer_room_cuts_a_runaway_thought_that_would_eat_max_tokens(self):
-        # no budget in the request: max_tokens 1400 with a 1800-token thought used to end empty at "length" (#6620 / #6734)
+        # no budget in the request: max_tokens 1400 with a 1800-token thought used to end empty at "length" (#6620 / #6734);
+        # answer_room is opt-in now, so this opt-in behaviour is named here
         self.start()
+        self.svc.answer_room = True
         content, _, done = self.run_request(max_new=1400)
         self.assertEqual(content, "The answer is 4.")
         self.assertEqual(done["finish"], "stop")

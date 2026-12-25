@@ -374,6 +374,11 @@ if(STRATA_BUILD_TESTS)
   target_include_directories(entropy_test PRIVATE include)
   add_test(NAME entropy_test COMMAND entropy_test)
 
+  # the opt-in reasoning early stop (GEN ent_stop=1: the loop, convergence and wandering rules; header-only, no GPU)
+  add_executable(reasoning_entropy_stop_test tests/core/reasoning_entropy_stop_test.cpp)
+  target_include_directories(reasoning_entropy_stop_test PRIVATE include)
+  add_test(NAME reasoning_entropy_stop_test COMMAND reasoning_entropy_stop_test)
+
   # the phase-separated batched-prefill routing trace layout, with true router weights (no GPU).  Its magic
   # is deliberately distinct from the expert-profile "STRP" format.
   add_executable(routing_trace_test tests/routing/routing_trace_test.cpp)

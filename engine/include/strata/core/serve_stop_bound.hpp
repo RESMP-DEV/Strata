@@ -1,7 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <string>
+
+#include "strata/core/reasoning_entropy_stop.hpp"
 
 namespace strata::core {
 // A committed input row must correspond to an output the caller can expose.
@@ -55,6 +59,18 @@ inline void slot_hold_emitted(SlotHold& h, int64_t y) {
 // the slot reached its hold (ID not emitted, max_new not reached): BDONE says "hold"
 inline bool slot_hold_reached(const SlotHold& h, int64_t produced, int64_t max_new) {
     return h.on && produced >= h.n && produced < max_new;
+}
+
+// GEN ent_stop=1: the request's entropy-stop telemetry, appended to DONE /
+// BDONE after the existing fields (the empty string when the request did not
+// enable the stop, so a disabled request's wire lines are byte-identical).
+inline std::string entropy_stop_suffix(const EntropyStopState& s) {
+    if (!s.cfg.enabled) return std::string();
+    char buf[160];   // (three %.6g floats at their widest, the reason and the token count: 108 bytes)
+    std::snprintf(buf, sizeof buf, " ent_reason=%s ent_tokens=%d ent_mean=%.6g ent_last=%.6g ent_rep=%.6g",
+                  to_cstr(s.reason), s.tokens_in_reasoning, (double) s.mean_entropy(),
+                  (double) s.last_h_bits, (double) s.last_repeat_rate);
+    return std::string(buf);
 }
 
 // #4677: the bound is on by default on every backend; STRATA_SERVE_STOP_BOUND=0 (the variable's value, passed in)

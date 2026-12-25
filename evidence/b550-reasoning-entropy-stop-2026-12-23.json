@@ -1,0 +1,403 @@
+{
+  "mode": "b550-reasoning-entropy-stop",
+  "written_at_utc": "2026-12-23T17:22:23.679161Z",
+  "revision": "98c037cb4c14c3437dcb4e7d2fba7c8706eaf6ed",
+  "short_revision": "98c037cb4",
+  "branch": "feat/reasoning-entropy-stop",
+  "change_scope": {
+    "files_changed": [
+      "terminal/serve/server.py"
+    ],
+    "cpp_rebuild": false,
+    "cpp_rebuild_basis": "reuse of existing prebuilt CUDA sm_86 q4_lite binary; no engine file synced and no build command run"
+  },
+  "server_py_sync": {
+    "source_commit": "98c037cb4c14c3437dcb4e7d2fba7c8706eaf6ed",
+    "source_command": "git -C /Users/kearm/strata/.worktrees/feat-entropy-stop show 98c037cb4:terminal/serve/server.py",
+    "destination": "/home/kearm/strata-entropy-stop-v0238/terminal/serve/server.py",
+    "local_sha256": "a7c3d6329cc27332a9bee57be49e81b7abfa5f1261fbc0c3a4cdd9be08a884b4",
+    "remote_sha256": "a7c3d6329cc27332a9bee57be49e81b7abfa5f1261fbc0c3a4cdd9be08a884b4",
+    "match": true
+  },
+  "reused_binary": {
+    "exit_code": 0,
+    "build_seconds": 671,
+    "binary": "/home/kearm/strata-entropy-stop-v0238/build-cuda-q4lite-sm86/strata",
+    "binary_bytes": 114733704,
+    "notes": "warnings only (nvcc #177/#128/#20280, gcc format-truncation/unused), no errors; GCC 15.2.0, CUDA 13.2, ccache+ninja",
+    "rebuilt_this_run": false
+  },
+  "lane_b_18082": {
+    "service": "strata-qwen4-b.service",
+    "gpu": 0,
+    "deployed": true,
+    "loaded": true,
+    "max_context": 524288,
+    "experts_resident": {
+      "expert_slots": 10240,
+      "experts": 10240,
+      "expert_slots_primary": 10240
+    },
+    "config": {
+      "exe": "/home/kearm/strata-entropy-stop-v0238/build-cuda-q4lite-sm86/strata",
+      "cwd": "/home/kearm/strata-entropy-stop-v0238",
+      "answer_room": false,
+      "reasoning_entropy_stop": true,
+      "reasoning_budget_tokens": 0
+    },
+    "sampling": {
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.0
+    },
+    "default_entropy_stop": {
+      "finish_reason": "stop",
+      "completion_tokens": 1092,
+      "content_len": 2554,
+      "content_nonempty": true,
+      "content_start": "## Setup\n\nTotal balls = 3 red + 5 blue + 7 green = **15**. B",
+      "content_end": "(1/25) accounts for all outcomes involving at least one red.",
+      "telemetry": {
+        "ent_reason": "converged",
+        "ent_tokens": 12,
+        "ent_mean": 0.17124,
+        "ent_last": 0.000491707,
+        "ent_repeat": 0.0
+      }
+    },
+    "tighter_entropy_stop": {
+      "request": {
+        "enabled": true,
+        "converge_bits": 1.5,
+        "converge_window": 3,
+        "min_tokens": 12
+      },
+      "finish_reason": "stop",
+      "completion_tokens": 1459,
+      "content_len": 3129,
+      "content_nonempty": true,
+      "content_start": "**Setting up the problem**\n\nTotal balls = 3 + 5 + 7 = 15. Be",
+      "content_end": "pairs, and the matching/differing branches sum exactly to 1.",
+      "telemetry": {
+        "ent_reason": "converged",
+        "ent_tokens": 12,
+        "ent_mean": 0.17124,
+        "ent_last": 0.000491707,
+        "ent_repeat": 0.0
+      }
+    },
+    "status_and_prometheus": {
+      "status_entropy_stop_after_tighter": {
+        "reason": "converged",
+        "tokens": 12,
+        "mean": 0.17124,
+        "last": 0.000491707,
+        "repeat": 0.0
+      },
+      "prometheus_final": {
+        "converged": 6,
+        "loop": 0,
+        "wandering": 0
+      },
+      "delta_note": "final matrix produced 3 additional converged triggers (default, tighter, reasoning_effort low) after the earlier diagnostic 3"
+    },
+    "phonon_enable_thinking_false": {
+      "finish_reason": "stop",
+      "content_nonempty": true,
+      "content_len": 305,
+      "reasoning_tokens": 0,
+      "server_timings": {
+        "prompt_ms": 126.0,
+        "predicted_ms": 188.2
+      },
+      "finish_under_20s": true
+    },
+    "phonon_reasoning_effort_low": {
+      "finish_reason": "stop",
+      "content_nonempty": true,
+      "content_len": 290,
+      "reasoning_tokens": 29,
+      "server_timings": {
+        "prompt_ms": 104.7,
+        "predicted_ms": 246.5,
+        "wrapup_ms": 25.6
+      },
+      "telemetry": {
+        "reason": "converged",
+        "tokens": 13,
+        "mean": 0.831005,
+        "last": 0.0259431
+      },
+      "finish_under_20s": true
+    },
+    "negative_control": {
+      "reasoning_entropy_stop": false,
+      "max_tokens": 2048,
+      "finish_reason": "length",
+      "content_len": 0,
+      "reasoning_len": 4454,
+      "reasoning_tokens": 2048,
+      "status_entropy_stop_after": null,
+      "synthetic_answer_room_budget": false,
+      "interpretation": "request exhausted its explicit max_tokens while reasoning; no answer_room budget or zero-token synthetic budget was created"
+    },
+    "journal": {
+      "scope": "current active process since Wed 2026-12-23 09:18:07 PST",
+      "token_counts_seen": [
+        12,
+        12,
+        18,
+        12,
+        12,
+        13
+      ],
+      "bogus_zero_token_line": "not found",
+      "explicit_check": "grep -F 'thinking budget reached (0 tokens)' returned no match",
+      "note": "two zero-token lines at 09:09 and 09:10 belonged to the prior failed process, outside the scoped journal"
+    }
+  },
+  "lane_a_18081": {
+    "service": "strata-qwen4.service",
+    "gpu": 1,
+    "deployed": true,
+    "loaded": true,
+    "max_context": 524288,
+    "experts_resident": {
+      "expert_slots": 10240,
+      "experts": 10240,
+      "expert_slots_primary": 10240
+    },
+    "config": {
+      "exe": "/home/kearm/strata-entropy-stop-v0238/build-cuda-q4lite-sm86/strata",
+      "cwd": "/home/kearm/strata-entropy-stop-v0238",
+      "answer_room": false,
+      "reasoning_entropy_stop": true,
+      "reasoning_budget_tokens": 0
+    },
+    "backups_created": [
+      "/home/kearm/strata-reconciled-v0238/server-phonon-18081.json.bak-entropy-stop",
+      "~/.config/systemd/user/strata-qwen4.service.d/40-reconciled-v0238.conf.bak-entropy-stop"
+    ],
+    "warm_cache": {
+      "service": "strata-qwen4-warm.service",
+      "first_post_restart_cached_tokens": 0,
+      "second_run_cached_tokens": 4242,
+      "prompt_tokens": 4246,
+      "threshold_required": 4000,
+      "passed": true,
+      "exit_status": 0,
+      "last_exit": "Wed 2026-12-23 09:21:30 PST",
+      "mac_status_cache_n": 4242
+    }
+  },
+  "mac_verification": {
+    "18081_health": {
+      "loaded": true,
+      "status": "ok",
+      "max_context": 524288
+    },
+    "18082_health": {
+      "loaded": true,
+      "status": "ok",
+      "max_context": 524288
+    },
+    "18081_status": {
+      "loaded": true,
+      "engine": "0.1.90",
+      "cache_max_tokens": 524288,
+      "activity_requests": 2,
+      "last_timings_cache_n": 4242
+    },
+    "18082_status": {
+      "loaded": true,
+      "engine": "0.1.90",
+      "cache_max_tokens": 524288,
+      "activity_requests": 10,
+      "entropy_stop": null
+    },
+    "surface": "Mac-origin http://127.0.0.1 through existing localhost forwarding"
+  },
+  "remote_host_final": {
+    "nvidia_smi": {
+      "driver": "595.112.07",
+      "cuda": "13.2",
+      "gpu0": {
+        "name": "RTX 3090 Ti",
+        "mib_used": 21054,
+        "temp_c": 40,
+        "power_w": 16
+      },
+      "gpu1": {
+        "name": "RTX 3090 Ti",
+        "mib_used": 21046,
+        "temp_c": 47,
+        "power_w": 105
+      },
+      "gpu0_process_binary": "/home/kearm/strata-entropy-stop-v0238/build-cuda-q4lite-sm86/strata",
+      "gpu1_process_binary": "/home/kearm/strata-entropy-stop-v0238/build-cuda-q4lite-sm86/strata"
+    },
+    "free_h": {
+      "mem_total": "91Gi",
+      "mem_used": "36Gi",
+      "mem_available": "55Gi",
+      "swap_used": "923Mi"
+    },
+    "services": {
+      "strata-qwen4.service": "active/running",
+      "strata-qwen4-b.service": "active/running",
+      "strata-qwen4-warm.service": "oneshot exited 0"
+    }
+  },
+  "gate": {
+    "passed": true,
+    "scope": "all requested Lane B live checks plus Lane A deploy, residency, warm-cache hit, Mac curls, nvidia-smi, and free -h"
+  },
+  "history_2696035bd_failed_gate": {
+    "mode": "b550-reasoning-entropy-stop",
+    "written_at_utc": "2026-12-23T17:11:53Z",
+    "revision": "2696035bd1dc206babb30ac442888d9c9af9a5cc",
+    "branch": "feat/reasoning-entropy-stop",
+    "host": {
+      "alias": "b550-zt",
+      "hostname": "b550",
+      "gpus": [
+        "RTX 3090 Ti (GPU0)",
+        "RTX 3090 Ti (GPU1)"
+      ]
+    },
+    "commands": {
+      "export": "git -C /Users/kearm/strata/.worktrees/feat-entropy-stop archive 2696035bd | ssh b550-zt 'mkdir -p /home/kearm/strata-entropy-stop-v0238 && tar -xf - -C ...'",
+      "cpu_build": "cmake -S engine -B build-cpu-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_BUILD_TESTS=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+      "cuda_build": "cmake -S engine -B build-cuda-q4lite-sm86 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.2/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=86 -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++ -DSTRATA_ENABLE_CUDA=ON -DSTRATA_GEOMETRY=q4_lite -DSTRATA_BUILD_TESTS=OFF && ninja -C build-cuda-q4lite-sm86 strata"
+    },
+    "build": {
+      "cpu_ctest": {
+        "exit_code": 0,
+        "results": [
+          "entropy_test Passed 0.04s",
+          "reasoning_entropy_stop_test Passed 0.00s",
+          "kv_failure_injection_test Passed 0.00s"
+        ],
+        "summary": "100% tests passed, 0 tests failed out of 3"
+      },
+      "cuda_sm86_q4lite": {
+        "exit_code": 0,
+        "build_seconds": 671,
+        "binary": "/home/kearm/strata-entropy-stop-v0238/build-cuda-q4lite-sm86/strata",
+        "binary_bytes": 114733704,
+        "notes": "warnings only (nvcc #177/#128/#20280, gcc format-truncation/unused), no errors; GCC 15.2.0, CUDA 13.2, ccache+ninja"
+      }
+    },
+    "lane_b_18082": {
+      "service": "strata-qwen4-b.service",
+      "backups": [
+        "/home/kearm/strata-reconciled-v0238/server-phonon-18082.json.bak-entropy-stop",
+        "~/.config/systemd/user/strata-qwen4-b.service.d/40-reconciled-v0238.conf.bak-entropy-stop"
+      ],
+      "load_after_deploy": {
+        "loaded": true,
+        "experts_resident": "10240/10240 (expert_slots 10240, experts 10240, expert_slots_primary 10240, GPU0)"
+      },
+      "default_entropy_stop_trigger": {
+        "finish_reason": "length",
+        "content_preview": "## Setting Up\n\n**Given:**\n- Red balls:",
+        "ent_reason": "converged",
+        "ent_tokens": 12,
+        "ent_mean": 0.936551,
+        "ent_last": 0.00347781,
+        "output_tokens": 40,
+        "engine_generated": 24
+      },
+      "per_request_tighter_trigger": {
+        "finish_reason": "length",
+        "content_preview": "Here's the step-by-step solution.\n\n**Step ",
+        "ent_reason": "converged",
+        "ent_tokens": 12,
+        "ent_mean": 0.692949,
+        "ent_last": 0.000785452,
+        "output_tokens": 49,
+        "engine_generated": 24
+      },
+      "metrics_prometheus": {
+        "strata:entropy_stops_total": {
+          "converged": 2,
+          "loop": 0,
+          "wandering": 0
+        },
+        "note": "counter exists on /metrics/prometheus; /metrics (JSON) carries totals.entropy_stops, not the prometheus counter"
+      },
+      "phonon_no_think": {
+        "finish_reason": "stop",
+        "content_nonempty": true,
+        "http_time_s": 0.412
+      },
+      "phonon_reasoning_effort_low": {
+        "finish_reason": "length",
+        "content_truncated": true,
+        "http_time_s": 0.352
+      },
+      "negative_control_answer_room_false": {
+        "finish_reason": "stop",
+        "content_len": 1740,
+        "reasoning_len": 1482,
+        "reasoning_tokens": 404,
+        "synthetic_answer_room_budget": false
+      }
+    },
+    "gate": {
+      "passed": false,
+      "blocker": "Entropy-stop requests truncate final content: after the engine's converged 'hold', the server's wrap-up pass still carries GEN ent_stop=1, whose fresh EntropyStopState observes the answer tokens (</think> was prompt, not generated, so end_token_id never sets finished_reasoning) and fires again at min_tokens (12) of content; the second 'hold' falls outside the reasoning-only wrap-up branch and the request ends finish_reason='length' with content cut mid-sentence. Reproduced identically with the default config and the tighter per-request {converge_bits:1.5, converge_window:3, min_tokens:12}.",
+      "primary_evidence": [
+        "serve/server.py ent_wire re-added every pass (server.py ~8019)",
+        "engine include/strata/core/reasoning_entropy_stop.hpp observe(): finished_reasoning only when the model generates end_token_id",
+        "journalctl: 'the reasoning's entropy stopped it at 0 tokens' then 'thinking budget reached (0 tokens)'",
+        "engine_generated=24 (12+12) on both trigger requests"
+      ]
+    },
+    "lane_a_18081": {
+      "deployed": false,
+      "reason": "Lane B failed 100% live gate; Lane A left untouched on the previous binary",
+      "state_after": "strata-qwen4.service active; /health from Mac ok; warm service not started"
+    },
+    "final_state": {
+      "lane_b_rolled_back": true,
+      "rollback": "restored server-phonon-18082.json and drop-in from backups, daemon-reload, restart, loaded=true on previous binary",
+      "mac_curl": {
+        "18081_health": "ok (loaded true)",
+        "18082_health": "ok (loaded true)",
+        "note": "ports reachable from Mac via existing localhost forwarding; http://b550-zt:18081 fails DNS (rc=6)"
+      },
+      "nvidia_smi": {
+        "gpu0_mib": 19880,
+        "gpu1_mib": 21052,
+        "util_pct": [
+          0,
+          0
+        ]
+      },
+      "free_h": {
+        "mem_total": "91Gi",
+        "mem_used": "37Gi",
+        "swap_used": "923Mi"
+      }
+    },
+    "non_claims": [
+      "No performance claim: no same-day speed comparison was run",
+      "The CUDA sm_86 q4_lite binary was not benchmarked; its only live serving was Lane B's four entropy/smoke requests before rollback",
+      "Lane A was never restarted and never ran the new binary; no Lane A entropy-stop evidence exists",
+      "strata-qwen4-warm.service was not started; no warm-cache cached_tokens measurement",
+      "The content truncation defect is an observed live repro on B550 at this revision; no fix was authored here (worktree untouched)"
+    ]
+  },
+  "non_claims": [
+    "No performance or speed improvement claim: no same-day control comparison was run",
+    "The prebuilt CUDA binary was not rebuilt or benchmarked in this run",
+    "Phonon checks prove functional smoke behavior and server-reported per-request timings only, not a latency benchmark",
+    "The final convergence counters are cumulative since Lane B start and include diagnostic pre-checks; they are not a per-request attribution",
+    "The first post-restart Lane A warm pass correctly populated the cache and returned cached_tokens=0; only the following warm pass proves the 4242-token hit",
+    "No Lane B entropy-stop request was repeated on Lane A; Lane A evidence is deployment, residency, warm-cache, health, and status only",
+    "The default tighter requests used different sampled continuations, so their completion lengths and entropy means are not determinism evidence"
+  ]
+}
