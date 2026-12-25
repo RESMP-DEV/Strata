@@ -336,6 +336,16 @@ def evaluate_lane(
     health = payloads.get("/health")
     metrics = payloads.get("/metrics")
     prometheus = payloads.get("/metrics/prometheus")
+    lane = next(
+        (
+            payload.get("lane")
+            for payload in payloads.values()
+            if isinstance(payload, dict)
+            and isinstance(payload.get("lane"), dict)
+            and payload["lane"]
+        ),
+        None,
+    )
     if isinstance(prometheus, str):
         prom_values, prom_errors = parse_prometheus(prometheus)
     else:
@@ -656,12 +666,15 @@ def evaluate_lane(
         lane_status = "unknown"
     else:
         lane_status = "pass"
-    return {
+    report = {
         "endpoint": endpoint,
         "status": lane_status,
         "findings": [finding.as_dict() for finding in findings],
         "payloads": payloads,
     }
+    if lane is not None:
+        report["lane"] = lane
+    return report
 
 
 def worst_status(lanes: Sequence[Mapping[str, Any]]) -> str:
@@ -727,6 +740,15 @@ def append_envelopes(
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         for offset, lane in enumerate(lanes):
+            tags = {"service": "strata"}
+            lane_meta = lane.get("lane")
+            if isinstance(lane_meta, dict):
+                lane_id = lane_meta.get("id")
+                lane_role = lane_meta.get("role")
+                if isinstance(lane_id, str):
+                    tags["lane_id"] = lane_id
+                if isinstance(lane_role, str):
+                    tags["lane_role"] = lane_role
             envelope = {
                 "host": host,
                 "kind": "metric",
@@ -740,7 +762,7 @@ def append_envelopes(
                     "status": lane.get("status"),
                     "findings": lane.get("findings", []),
                 },
-                "tags": {"service": "strata"},
+                "tags": tags,
             }
             handle.write(json.dumps(envelope, separators=(",", ":"), sort_keys=True) + "\n")
         handle.flush()

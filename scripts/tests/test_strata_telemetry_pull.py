@@ -55,8 +55,8 @@ def base_metrics() -> dict[str, Any]:
     }
 
 
-HEALTH = {"loaded": True}
-STATUS = {"loaded": True}
+HEALTH: dict[str, object] = {"loaded": True}
+STATUS: dict[str, object] = {"loaded": True}
 PROMETHEUS = """# HELP strata:vram_free_mib free VRAM
 # TYPE strata:vram_free_mib gauge
 strata:vram_free_mib 4096
@@ -355,6 +355,47 @@ class TelemetryPullTestCase(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertIn(("truncations_and_errors", "pass"), finding_checks(summary))
+
+    def test_lane_metadata_is_captured(self) -> None:
+        payload = base_metrics()
+        lane = {
+            "id": "lane-a",
+            "role": "serve",
+            "host": "b550",
+            "gpu": "RTX 3090 Ti",
+            "intended_clients": ["canary"],
+            "warm_prefix": "warm",
+            "notes": "primary lane",
+        }
+        HEALTH["lane"] = lane
+        STATUS["lane"] = lane
+        payload["lane"] = lane
+        try:
+            endpoint = self.lane_factory(payload)
+            code, summary, _ = run_tool(endpoint, self._tmp_path, ["--strict"])
+        finally:
+            del HEALTH["lane"]
+            del STATUS["lane"]
+        self.assertEqual(code, 0)
+        lane_report = summary["lanes"][0]
+        self.assertEqual(lane_report["lane"], lane)
+        state = json.loads((self._tmp_path / "state.json").read_text())
+        self.assertEqual(state["payload"]["lanes"][0]["lane"], lane)
+        envelope = json.loads((self._tmp_path / "wire.jsonl").read_text())
+        self.assertEqual(
+            envelope["tags"], {"service": "strata", "lane_id": "lane-a", "lane_role": "serve"}
+        )
+
+    def test_lane_metadata_is_absent_when_not_configured(self) -> None:
+        payload = base_metrics()
+        endpoint = self.lane_factory(payload)
+        code, summary, _ = run_tool(endpoint, self._tmp_path, ["--strict"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("lane", summary["lanes"][0])
+        state = json.loads((self._tmp_path / "state.json").read_text())
+        self.assertNotIn("lane", state["payload"]["lanes"][0])
+        envelope = json.loads((self._tmp_path / "wire.jsonl").read_text())
+        self.assertEqual(envelope["tags"], {"service": "strata"})
 
     def test_full_track1_contract(self) -> None:
         values, errors = telemetry_pull.parse_prometheus(PROMETHEUS)

@@ -60,6 +60,23 @@ def _num(v, default=0):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
 
+def escape_label(value: str) -> str:
+    """Escape one Prometheus label value (backslash first, then quote, then newline)."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def lane_info(lane: dict | None) -> str:
+    """The self-describing lane's one info sample, or no text when no lane is configured."""
+    if not isinstance(lane, dict):
+        return ""
+    labels = ",".join(f'{name}="{escape_label(lane.get(key, ""))}"'
+                      for name, key in (("lane_id", "id"), ("role", "role"),
+                                        ("host", "host"), ("gpu", "gpu")))
+    return (f"# HELP strata:lane_info The configured lane (1 always)\n"
+            f"# TYPE strata:lane_info gauge\n"
+            f"strata:lane_info{{{labels}}} 1\n")
+
+
 def render(m: dict, lat: dict) -> str:
     """The text for one scrape.  `m` is Service.metrics(), `lat` Latencies.snapshot()."""
     model = str((m.get("engine") or {}).get("model") or "strata").replace("\\", "\\\\").replace('"', '\\"')
@@ -195,3 +212,6 @@ def strata(m: dict, out: list, lab: str):
     metric("cpu", "gauge", "CPU busy, percent (hardware.cpu).", hw.get("cpu"))
     metric("ram_used_bytes", "gauge", "RAM in use (hardware.ram_used).", hw.get("ram_used"))
     metric("ram_total_bytes", "gauge", "RAM (hardware.ram_total).", hw.get("ram_total"))
+    lane = lane_info(m.get("lane"))
+    if lane:
+        out.append(lane.rstrip("\n"))

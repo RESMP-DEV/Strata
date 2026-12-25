@@ -29,6 +29,7 @@ evidence.
 
 | Document | Use it for |
 | --- | --- |
+| [B550 serving lanes](B550_SERVING_LANES.md) | Live B550 dual-lane map, safe per-request vs config changes, and hard foot-guns |
 | [Batching](BATCHING.md) | Parallel requests, slots, fairness and concurrency limits |
 | [MCP server](MCP_SERVER.md) | Agent-safe install, status and control operations |
 | [Test requests](TEST_REQUESTS.md) | Representative API and model smoke requests |

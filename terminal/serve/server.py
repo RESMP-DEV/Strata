@@ -148,6 +148,40 @@ def dev_mode_setting(env_value, config=None):
     """One decision for the opt-in debug surface: STRATA_DEV_MODE or config "dev_mode"; both default off."""
     env_on = (env_value or "").strip().lower() in ("1", "true", "yes", "on")
     return env_on or (config or {}).get("dev_mode") is True
+
+
+LANE_FIELDS = ("id", "role", "host", "gpu", "intended_clients", "warm_prefix", "notes")
+
+
+def lane_settings(value) -> dict | None:
+    """The config's self-describing "lane" metadata, None when unset; a bad value is a start refusal, not a guess."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise TypeError(f'"lane" must be a JSON object with {", ".join(LANE_FIELDS)}, not {value!r}')
+    unknown = sorted(set(value) - set(LANE_FIELDS))
+    missing = [field for field in LANE_FIELDS if field not in value]
+    if unknown:
+        raise ValueError(f'"lane" has unknown fields: {", ".join(unknown)}')
+    if missing:
+        raise ValueError(f'"lane" is missing fields: {", ".join(missing)}')
+    out = {}
+    for field in ("id", "role", "host", "notes"):
+        if not isinstance(value[field], str):
+            raise TypeError(f'"lane.{field}" must be a string, not {value[field]!r}')
+        out[field] = value[field]
+    gpu = value["gpu"]
+    if isinstance(gpu, bool) or not isinstance(gpu, (int, str)):
+        raise TypeError(f'"lane.gpu" must be a string or integer, not {gpu!r}')
+    out["gpu"] = gpu
+    clients = value["intended_clients"]
+    if not isinstance(clients, list) or not all(isinstance(client, str) for client in clients):
+        raise TypeError('"lane.intended_clients" must be a list of strings')
+    out["intended_clients"] = list(clients)
+    if value["warm_prefix"] is not None and not isinstance(value["warm_prefix"], str):
+        raise TypeError(f'"lane.warm_prefix" must be a string or null, not {value["warm_prefix"]!r}')
+    out["warm_prefix"] = value["warm_prefix"]
+    return out
 # Strix Halo Q4 opt-in (STRATA_HALO_Q4=1): enable BCO joint multi-slot prefill when STRATA_COALESCE_PREFILL is unset.
 if COALESCE_PREFILL == 0 and not os.environ.get("STRATA_COALESCE_PREFILL") and os.environ.get("STRATA_HALO_Q4") not in (None, "", "0", "false", "off", "no"):
     from strata_control import (
@@ -5566,6 +5600,7 @@ class Service:
         self.shared_path = None                       # where they are kept between starts (next to the config)
         self.config_effort = None                     # #1641: the config's "reasoning_effort": the level for requests with none
         self.keep_awake = None                        # #1727 (opt-in): serve.keepawake.KeepAwake, the config's "prevent_sleep"
+        self.lane = None                              # the config's self-describing "lane" metadata, None when unset
         self.fifo = threading.Lock()
         self.slot_save_path = None                    # --slot-save-path: /slots/0?action=save|restore (off when None)
         self.embeddings = threading.local()           # the current request's image embeddings file (GENI)
@@ -6820,6 +6855,7 @@ class Service:
         info = getattr(self.engine, "info", {}) or {}
         parked = self.conv_log.poll(getattr(self.engine, "log_path", None), getattr(self.engine, "log_start", None))
         return {"service": self.model, "model": self.model, "engine": dict(getattr(self.engine, "info", {}) or {}),
+                **({"lane": self.lane} if self.lane else {}),
                 "config": {"answer_room": self.answer_room is True,
                            "reasoning_budget_tokens": int(self.reasoning_budget_tokens or 0),
                            "reasoning_entropy_stop": self.reasoning_entropy_stop is not None,
@@ -6938,6 +6974,7 @@ class Service:
         parked = self.conv_log.poll(getattr(self.engine, "log_path", None), getattr(self.engine, "log_start", None))
         return {"engine": engine, "live": live, "requests": hist[::-1][:None if all_requests else 12],
                 "conversation_cache": conversation_cache_view(engine, hist, totals, parked),
+                **({"lane": self.lane} if self.lane else {}),
                 "config": {
                     "max_context": self.reported_ctx(), "answer_room": self.answer_room is True,
                     "reasoning_budget_tokens": int(self.reasoning_budget_tokens or 0),
@@ -7034,6 +7071,8 @@ class Service:
                  "# HELP strata:config_entropy_stop_enabled 1 when reasoning_entropy_stop is on\n"
                  "# TYPE strata:config_entropy_stop_enabled gauge\n"
                  f"strata:config_entropy_stop_enabled {int(self.reasoning_entropy_stop is not None)}\n")
+        from serve.prometheus import lane_info
+        text += lane_info(self.lane)
         if isinstance(stop, dict):
             for name, value, help_ in (("strata:entropy_stop_last_h_bits", stop.get("last"),
                                         "The last request's final entropy, bits"),
@@ -7084,6 +7123,7 @@ class Service:
                          "last_request_at": int(last_at) if last_at else None},
             "last_timings": last_t,
             "entropy_stop": (last_t or {}).get("entropy_stop"),
+            **({"lane": self.lane} if self.lane else {}),
             **({"ling32": ling32_kind.stats_view(getattr(self.engine, "info", None), getattr(self.engine, "last", None), getattr(self.engine, "stat", None), self.totals, args=(getattr(self.engine, "spawn", None) or (None, []))[1])}
                if getattr(self.engine, "ling32_engine", False) is True else {}),
             **({"nemochonk": nemochonk_kind.stats_view(getattr(self.engine, "info", None), getattr(self.engine, "last", None), getattr(self.engine, "stat", None), self.totals)}
@@ -10036,7 +10076,8 @@ def make_handler(svc: Service):
                                  "family": svc.family,
                                  "images": svc.has_vision(), "api_key": bool(svc.api_key),
                                  "image_generation": svc.images is not None,
-                                 "loaded": svc.loaded(), "service": "strata"})
+                                 "loaded": svc.loaded(), "service": "strata",
+                                 **({"lane": svc.lane} if svc.lane else {})})
             elif path.startswith("/v1/images/files/"):
                 # response_format url: the name (32 random hex digits) is the access, as an OpenAI image URL is
                 f = svc.images.file(path[len("/v1/images/files/"):]) if svc.images is not None else None
@@ -12289,6 +12330,10 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         svc.requested_slots = per_replica * len(groups) if groups else per_replica
     svc.answer_room = cfg.get("answer_room") is True      # 0.2.?: strictly opt-in: no synthetic reasoning budget unless the config asks for one
     svc.dev_mode = dev_mode_setting(os.environ.get("STRATA_DEV_MODE"), cfg)
+    try:
+        svc.lane = lane_settings(cfg.get("lane"))
+    except (TypeError, ValueError) as e:
+        raise SystemExit(f"[strata] config {e}")
     if cfg.get("reasoning_entropy_stop") is not None:     # Shannon-entropy early stop: false/None off, true the defaults, an object the validated fields
         try:
             svc.reasoning_entropy_stop = entropy_stop_settings(cfg["reasoning_entropy_stop"])
