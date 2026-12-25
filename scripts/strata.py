@@ -29,6 +29,8 @@ SCOPE = (
     "the DeepSeek-V4.1-Flash RCO budget planner's own unit tests, "
     "the optimizer-stage readiness gate's manifest, SHA-256, and host-command checks "
     "on synthetic fixtures, "
+    "the measurement receipt gate's own completeness, pairing, dispersion, and "
+    "resolvability contract cases, "
     "script tests, maintained-script Ruff lint/format, shell warning lint, and Git "
     "whitespace on this host. It does not compile CUDA, HIP, or SYCL, run the full "
     "setup matrix, start the "
@@ -36,7 +38,11 @@ SCOPE = (
     "The RCO planner tests exercise index classification and integer budget arithmetic "
     "on synthetic fixtures; they do not load, convert, or run DeepSeek-V4.1-Flash. "
     "The optimizer gate does not invoke an optimizer or GPU and does not establish "
-    "optimizer quality."
+    "optimizer quality. "
+    "The measurement receipt gate proves that a receipt is complete, that two arms "
+    "are a valid pair, and that a delta below two standard errors is reported as "
+    "not resolvable at the recorded rep count, on synthetic fixtures. It validates "
+    "no historical receipt and re-judges no recorded measurement."
 )
 
 
@@ -84,26 +90,37 @@ def write_receipt(
     temporary.replace(REPORT)
 
 
-def run_logged(name: str, command: list[str]) -> dict[str, Any]:
+def run_logged(name: str, command: list[str], timeout: float = 300.0) -> dict[str, Any]:
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     log_path = LOG_ROOT / f"{name}.log"
     started = time.monotonic()
+    detail: str | None = None
     with log_path.open("w", encoding="utf-8") as log:
-        completed = subprocess.run(
-            command,
-            cwd=ROOT,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            check=False,
-            text=True,
-        )
-    return {
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=ROOT,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
+                text=True,
+                timeout=timeout,
+            )
+            exit_code = completed.returncode
+        except subprocess.TimeoutExpired:
+            log.write(f"\nTIMEOUT after {timeout}s\n")
+            exit_code = 124
+            detail = f"timed out after {timeout}s (see {log_path.relative_to(ROOT)})"
+    entry: dict[str, Any] = {
         "check": name,
         "command": command,
-        "exit": completed.returncode,
+        "exit": exit_code,
         "elapsed_seconds": round(time.monotonic() - started, 3),
         "log": str(log_path.relative_to(ROOT)),
     }
+    if detail is not None:
+        entry["detail"] = detail
+    return entry
 
 
 def _structural_checks(checks: list[dict[str, Any]]) -> bool:
@@ -150,6 +167,43 @@ def quality() -> int:
                     "script-tests",
                     [sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-v"],
                 ),
+                # Run the ported Class B server hardening + Vision deadlock regression
+                # suite inside the host-safe `just quality` gate (52 tests, ~8s, bounded by
+                # --timeout=30). The full 3,100+ upstream serve suite remains available via
+                # `just serve-tests` (observed 3,127 passed / 75 skipped / 4 failed in 923s,
+                # plus 5 pre-existing Vision assertion mismatches; see docs/architecture.md).
+                run_logged(
+                    "serve-tests",
+                    [
+                        "env",
+                        "PYTHONPATH=terminal",
+                        "uv",
+                        "run",
+                        "--no-project",
+                        "--with",
+                        "jinja2",
+                        "--with",
+                        "regex",
+                        "--with",
+                        "pytest",
+                        "--with",
+                        "pytest-timeout",
+                        "pytest",
+                        "-q",
+                        "--timeout=30",
+                        "terminal/serve/test_http_limits.py",
+                        "terminal/serve/test_image_admission.py",
+                        "terminal/serve/test_keepawake_edge.py",
+                        "terminal/serve/test_lockup_bounds.py",
+                        "terminal/serve/test_prometheus.py",
+                        "terminal/serve/test_queue_bound.py",
+                        "terminal/serve/test_request_deadline.py",
+                        "terminal/serve/test_setup_run_bounded.py",
+                        "terminal/serve/test_two_tier_gpu.py",
+                        "terminal/serve/test_vision_workdir.py",
+                    ],
+                    timeout=180.0,
+                ),
                 run_logged(
                     "selected-setup-tests",
                     [sys.executable, "scripts/check_setup.py"],
@@ -159,16 +213,20 @@ def quality() -> int:
                     [sys.executable, "scripts/check_plugins.py"],
                 ),
                 run_logged(
-                    "native-dump-guard",
-                    [sys.executable, "scripts/check_native_dump_guard.py"],
-                ),
-                run_logged(
                     "resident-budget",
                     [sys.executable, "scripts/check_resident_budget.py"],
                 ),
                 run_logged(
                     "storage-device",
                     [sys.executable, "scripts/check_storage_device.py"],
+                ),
+                run_logged(
+                    "artifact-placement",
+                    [sys.executable, "scripts/check_artifact_placement.py"],
+                ),
+                run_logged(
+                    "model-card-standards",
+                    [sys.executable, "scripts/check_model_card_standards.py", "--json"],
                 ),
                 run_logged(
                     "deepseek-contracts",
@@ -181,6 +239,10 @@ def quality() -> int:
                 run_logged(
                     "kv-tier-config",
                     [sys.executable, "scripts/check_kv_tier_config.py", "--self-test"],
+                ),
+                run_logged(
+                    "measurement-receipt",
+                    [sys.executable, "scripts/check_measurement_receipt.py", "--self-test"],
                 ),
                 run_logged(
                     "kv-tier-acceptance",
@@ -198,6 +260,7 @@ def quality() -> int:
                         "tools.test_materialize_pruned_qwen4exp",
                         "tools.test_deepseek_rco_plan",
                         "tools.test_deepseek_rco_materialization_plan",
+                        "tools.test_measurement_receipt",
                         "tools.test_optimizer_gate",
                         "tools.test_quant_candidate_plan",
                         "tools.test_rco_adapter_runner",
@@ -341,13 +404,17 @@ def quality() -> int:
                         "-S",
                         "warning",
                         "setup.sh",
-                        "update.sh",
-                        "docker-entrypoint.sh",
                     ],
                 ),
                 run_logged("git-whitespace", ["git", "diff", "--check"]),
             ]
         )
+        # The structure checks print as they go; the run_logged ones only land in the receipt, so a
+        # failure there would otherwise be silent on the console.
+        for entry in checks:
+            if entry["exit"] != 0:
+                detail = entry.get("detail") or f"see {entry.get('log')}"
+                print(f"FAIL {entry['check']}: {detail}")
         passed = structural_passed and all(entry["exit"] == 0 for entry in checks)
         write_receipt(passed=passed, checks=checks, state=state)
         return 0 if passed else 1

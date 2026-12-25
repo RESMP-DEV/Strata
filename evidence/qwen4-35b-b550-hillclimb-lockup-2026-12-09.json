@@ -1,0 +1,205 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "New B550 baseline for Qwen4-35B-A3B serving, a flag hill-climb, and bounded request-path waits so a wedge fails the request instead of hanging it",
+  "recorded_at": "2026-12-09T07:40:00Z",
+  "scope": "Live measurement on the B550 host plus a source change to the engine's request-path waits. No model was downloaded, no quantization was run, and lane B was not reconfigured.",
+  "source_revision": "7798dc65370958f9775d7d1c8865f9d3315d3788",
+  "source_dirty": "M docs/architecture.md",
+  "hardware": {
+    "host": "b550-zt, machine-id 27e232eefb5743a48455b58e0fb997a0, 32 cores, 91 GiB RAM, 0 swap",
+    "gpus": "2x RTX 3090 Ti, driver 595.58.03, CUDA 13.2 runtime, nvcc 12.4 build toolchain",
+    "lanes": {
+      "A": "port 18081, GPU0, unit strata-qwen4.service",
+      "B": "port 18082, GPU1, unit strata-qwen4-b.service"
+    },
+    "model": "/mnt/optane/models/Qwen4-35B-A3B UD-Q4_K_M, two GGUF shards on /dev/nvme0n1p2 (Optane, ROTA=0)"
+  },
+  "control": {
+    "workload": "500 prompt tokens, 256 completion tokens, temperature 0, streamed",
+    "lane_A_harness": {
+      "ms_per_token_decode_median": 8.796,
+      "tok_s_total_median": 110.9,
+      "ttft_ms_median": 57.26,
+      "reps": 3
+    },
+    "lane_B_worker": {
+      "ms_per_token_decode_median": 8.45,
+      "tok_s_total_median": 118.42,
+      "reps": 3,
+      "note": "measured by a read-only worker over ssh with the same fixed prompt body"
+    },
+    "lane_A_temp_path_control_F0": {
+      "ms_per_token_decode_median": 8.821,
+      "ttft_ms_median": 58.79,
+      "reps": 5,
+      "warmup": 3
+    },
+    "control_validity": "the temporary-server path reproduced the production number within 0.3 percent, so the arm deltas are the flags and not the restart"
+  },
+  "sweep": {
+    "method": "one engine flag per arm, fresh engine on 127.0.0.1:18085 carrying the production args plus one delta, 3 reps after 1 warm-up, tools/b550_hillclimb.py",
+    "arms": [
+      {
+        "arm": "E1-spec8",
+        "delta": [
+          "--spec",
+          "8"
+        ],
+        "ms_per_token_decode_median": 9.034,
+        "tok_s_total_median": 108.0,
+        "against_control": "2.4 percent slower"
+      },
+      {
+        "arm": "E2-suffix6",
+        "delta": [
+          "--suffix-draft",
+          "6"
+        ],
+        "ms_per_token_decode_median": 9.016,
+        "tok_s_total_median": 108.2,
+        "against_control": "2.2 percent slower"
+      },
+      {
+        "arm": "E4-ple-ram",
+        "delta": [
+          "--ple-io",
+          "ram"
+        ],
+        "ms_per_token_decode_median": 9.041,
+        "tok_s_total_median": 107.9,
+        "against_control": "2.5 percent slower"
+      },
+      {
+        "arm": "E5-prefill16k",
+        "delta": [
+          "--prefill",
+          "auto:16384"
+        ],
+        "ms_per_token_decode_median": 9.082,
+        "tok_s_total_median": 107.4,
+        "against_control": "3.0 percent slower"
+      },
+      {
+        "arm": "E6-batch2",
+        "delta": [
+          "--batch",
+          "2"
+        ],
+        "ms_per_token_decode_median": 12.361,
+        "tok_s_total_median": 78.6,
+        "against_control": "40 percent slower single-stream"
+      },
+      {
+        "arm": "E3-ecl64",
+        "delta": [
+          "--expert-cache-per-layer",
+          "64"
+        ],
+        "result": "did not become ready, exit 1"
+      }
+    ],
+    "verdict": "every single-flag move regresses, so the incumbent configuration is a local optimum for this decode workload",
+    "prefill_caveat": "a 14,467-token prompt measured 71.8 ms TTFT against 70.3 ms for auto:16384, but the warm-up rep already populated the prompt cache, so this does not measure cold prefill"
+  },
+  "pcie": {
+    "gpu0_path": "0000:00:01.2 -> 0000:02:00.2 -> 0000:03:00.0 -> 0000:04:00.0",
+    "gpu0_upstream_cap": "02:00.2 LnkCap Speed 8GT/s Width x4, LnkSta 8GT/s x4",
+    "gpu1_path": "0000:08:00.0, LnkCap Speed 16GT/s Width x16",
+    "engine_probe_lane_A": "2.9 GB/s host->device, pcie_frac 0.08, on five recorded startups",
+    "engine_probe_lane_B": "26.2 GB/s host->device, pcie_frac 0.55",
+    "conclusion": "GPU0 sits behind a PCH root port capped at Gen3 x4; no kernel or driver setting can widen 02:00.2"
+  },
+  "lockup_fixes": {
+    "engine": [
+      "JobThread::wait (generate.cpp:1755) yield-spin replaced by a condition-variable wait with a deadline",
+      "four cudaEventSynchronize sites replaced by a bounded cudaEventQuery poll, three of them previously unchecked",
+      "StageThreads::run (generate.cpp:1935) gained a deadline and a throwing stage is caught and reported",
+      "direct_file.cpp:359 unbounded branch removed; ple_reader.cpp:322,398,506 pass a bounded timeout",
+      "kv_coordinator.cpp:747 wait gained a predicate and a deadline"
+    ],
+    "knobs": {
+      "STRATA_LOCKUP_TIMEOUT_MS": "180000",
+      "STRATA_IO_TIMEOUT_MS": "180000",
+      "basis": "the repository's own 180-second direct-read chunk deadline"
+    },
+    "server_and_installer": [
+      "response write idle bound STRATA_WRITE_IDLE_S 120 s, fires only when the client stops reading",
+      "engine turn deadline STRATA_FIFO_WAIT_S 900 s, control-line deadline STRATA_CONTROL_WAIT_S 900 s",
+      "engine queues bounded with backpressure STRATA_ENGINE_QUEUE_MAX 4096, STRATA_QUEUE_BACKPRESSURE_S 60 s",
+      "installer build timeout STRATA_BUILD_TIMEOUT_S 3600 s plus a still-building heartbeat",
+      "Windows launchers gained progress output and bounded steps, not executable on this host"
+    ]
+  },
+  "build_break": {
+    "found": "src/program/generate.cpp did not compile under STRATA_ENABLE_CUDA: native_dump_guard::collides and ::accepted_rows were called unqualified but declared in strata::program",
+    "preexisting": "the same two errors reproduce at 3d7b80a34 before the bounded-wait merge",
+    "why_invisible": "just quality never compiles the engine, so a CUDA-only break cannot fail the gate",
+    "fixed_by": "qualifying the two call sites"
+  },
+  "verification": [
+    {
+      "command": "cmake -G Ninja with nvcc 12.4, g++-13, STRATA_ENABLE_CUDA=ON, STRATA_BUILD_TESTS=ON, -DSTRATA_GEOMETRY_QWEN4_35B, sm_86",
+      "exit": 0
+    },
+    {
+      "command": "cmake --build build --target strata lockup_bounds_test kv_coordinator_wait_test direct_file_timeout_test",
+      "exit": 0
+    },
+    {
+      "command": "./direct_file_timeout_test",
+      "exit": 0,
+      "result": "unbounded wait returned after 400 ms with 0 completions; completion path delivers in 1 ms"
+    },
+    {
+      "command": "./kv_coordinator_wait_test",
+      "exit": 0,
+      "result": "silent store ended the wait after 400 ms; answering store in 0 ms"
+    },
+    {
+      "command": "./lockup_bounds_test",
+      "exit": 0,
+      "result": "wedged job, stage, and CUDA event each returned in 300 ms"
+    },
+    {
+      "command": "python -m unittest serve.test_lockup_bounds",
+      "exit": 0,
+      "result": "17 tests OK"
+    },
+    {
+      "command": "tools/b550_hillclimb.py --selftest",
+      "exit": 0,
+      "result": "30 assertions, 0 failures"
+    },
+    {
+      "command": "just quality on the final tree (7798dc653 plus the docs and evidence commit)",
+      "exit": 0,
+      "result": "26 of 26 checks pass, aggregate_passed true; the earlier serve-tests failure was an order-dependent test_monitor flake that also fails at the pre-merge commit in module scope"
+    }
+  ],
+  "deploy": {
+    "lane_A_binary": "/home/kearm/strata-build-lockup/build/strata",
+    "config_backup": "/home/kearm/strata-scratch/qwen4-35b/server.json.pre-lockup-20261208",
+    "measured_after_deploy": {
+      "ms_per_token_decode_median": 8.794,
+      "tok_s_total_median": 110.9,
+      "reps": 5
+    },
+    "cost_on_success_path": "none measurable: 8.794 against 8.796 ms/token before the change",
+    "lane_B": "left on the old binary and the old serve code as the untouched control"
+  },
+  "qwen4_gap_ranking": [
+    "FP8 KV cache (kv_stream.hpp:48 offers F16, Int8, Q4, Hybrid only)",
+    "expert disk-offload tier below the host-resident tier",
+    "MTP drafter derived for the 256x8 geometry rather than Flash-Next 512x10",
+    "native multimodal ViT (the --vision path takes pre-computed embeddings only)",
+    "FP8 trunk weights"
+  ],
+  "non_claims": [
+    "No claim that the lockup fixes eliminate wedges caused by hardware: an uninterruptible pread in the kernel is outside the engine's control, and the GPU0 x4 link is a wiring limit.",
+    "The Windows launcher edits were not executed on any Windows host.",
+    "The long-prompt prefill result does not measure cold prefill because the prompt cache was already warm.",
+    "The expert-cache-per-layer arm did not start, so no claim is made about that lever.",
+    "Lane B's throughput was measured by a read-only worker, not re-measured by the parent.",
+    "just quality exits 1 on the merged tree because of one order-dependent serve test that also fails at the pre-merge commit in module scope."
+  ]
+}

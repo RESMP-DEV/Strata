@@ -67,6 +67,10 @@ class TestRules(unittest.TestCase):
         self.assertEqual(_rules(found), {"R2"})
         self.assertIn("512", found[0].message)
 
+    def test_r2_cites_the_live_reserve_logic(self):
+        found = kvtc.check_args(_args({"--vram-reserve-mib": None}), "config.json")
+        self.assertIn("src/program/generate.cpp:6237-6254", found[0].message)
+
     def test_r3_needs_an_absolute_path(self):
         found = kvtc.check_args(_args({"--kv-tier": "kv-tier"}), "config.json")
         self.assertEqual(_rules(found), {"R3"})
@@ -96,6 +100,12 @@ class TestRules(unittest.TestCase):
     def test_r5_refuses_a_layer_split(self):
         found = kvtc.check_args(_args(extra=["--layer-split", "24,36"]), "config.json")
         self.assertEqual(_rules(found), {"R5"})
+
+    def test_r5_cites_the_live_tier_refusal(self):
+        batched = kvtc.check_args(_args(extra=["--batch", "4"]), "config.json")
+        self.assertIn("src/program/generate.cpp:3132-3137", batched[0].message)
+        split = kvtc.check_args(_args(extra=["--layer-split", "24,36"]), "config.json")
+        self.assertIn("src/program/generate.cpp:3132-3137", split[0].message)
 
     def test_r6_refuses_a_duplicated_flag(self):
         found = kvtc.check_args(_args(extra=["--max-context", "65536"]), "config.json")

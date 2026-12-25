@@ -1,0 +1,101 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Measure per-expert residency with load balancing against layer split for Qwen4-35B-A3B on the B550 pair",
+  "recorded_at": "2026-12-10T00:10:00Z",
+  "scope": "Head-to-head on the same binary, model and nonce-unique workload with both lanes stopped and restored; per-token cross-tier traffic derived from source constants and measured link speeds.",
+  "source_revision": "84518ae6fb172b039802dbf9c5ea67b8c13d11d0",
+  "measured": {
+    "peer_residency_fast_primary": {
+      "gpu": [
+        1,
+        0
+      ],
+      "short": {
+        "ttft_ms": 532.267,
+        "decode_ms_tok": 8.9931,
+        "tok_s_total": 90.282,
+        "engine_tok_s": 110.8
+      },
+      "long_14467": {
+        "ttft_ms": 2829.164,
+        "decode_ms_tok": 9.2467,
+        "tok_s_total": 49.266,
+        "engine_tok_s": 107.7
+      },
+      "residency": "primary 6321 slots 11.54 GiB + peer 3919 slots 7.22 GiB = 10240 of 10240",
+      "decode_hit_rate_percent": 100.0
+    },
+    "peer_residency_slow_primary": {
+      "gpu": [
+        0,
+        1
+      ],
+      "STRATA_GPU_TIER_SORT": "0",
+      "short": {
+        "ttft_ms": 2527.666,
+        "decode_ms_tok": 8.9824,
+        "tok_s_total": 53.048,
+        "engine_tok_s": 110.9
+      },
+      "long_14467": {
+        "ttft_ms": 9238.757,
+        "decode_ms_tok": 9.1972,
+        "tok_s_total": 22.082,
+        "engine_tok_s": 108.3
+      },
+      "residency": "10240 of 10240 experts resident",
+      "decode_hit_rate_percent": 100.0
+    },
+    "layer_split": {
+      "gpu": [
+        0,
+        1
+      ],
+      "short": {
+        "ttft_ms": 403.961,
+        "decode_ms_tok": 7.6185,
+        "tok_s_total": 108.034,
+        "engine_tok_s": 130.7
+      },
+      "long_14467": {
+        "ttft_ms": 2176.334,
+        "decode_ms_tok": 7.8576,
+        "tok_s_total": 61.129,
+        "engine_tok_s": 126.8
+      }
+    },
+    "single_gpu_controls": {
+      "gpu1": {
+        "tok_s_total": 98.4,
+        "ttft_ms": 421.79,
+        "decode_ms_tok": 8.511,
+        "engine_tok_s": 117.0
+      },
+      "gpu0": {
+        "tok_s_total": 76.5,
+        "ttft_ms": 1078.94,
+        "decode_ms_tok": 8.857,
+        "engine_tok_s": 112.5
+      }
+    }
+  },
+  "traffic_arithmetic": {
+    "constants": "H=2048, K=8, L=40, hc=4, T=8 rows per window, row 8192 B, HB=hc*H+H+hc=10244 floats",
+    "layer_split": "8*10244*4 = 327808 B per window = 40976 B per token, expert bytes 0",
+    "peer_residency_stripe_at_0_45": "per layer 65536 + 2*29*2048*4 = 540672 B; per window 21626880 B; per token 2703360 B (2.58 MiB), 66x the split",
+    "peer_residency_layer_placement": "per token 2785280 B, 68x the split, and the primary loses all expert compute for the peer's layers",
+    "peer_with_per_token_reduce": "655360 B per token, still 16x the split"
+  },
+  "code_findings": {
+    "helper_cache_K10_lockout": "src/core/remote_experts.cpp:261 rejects k != 10; src/core/remote_expert_opt.cu:14 hardcodes K = 10, so --expert-cache-device1..3 and --remote-expert-opt are Flash-Next only",
+    "peer_tier_accepts_K8": "PeerExperts::launch takes k at runtime, src/core/peer_experts.cpp:269-270",
+    "peer_has_no_placement_policy": "PeerExperts::open takes none, src/core/peer_experts.cpp:140-231; adaptive swaps only take victims from its own residency at :370",
+    "hip_gate_stale": "sycl/src/program/generate.cpp:1962,2357,3295,4915,9055 still use peer_device >= 1 while CUDA uses peer_device != primary_device"
+  },
+  "non_claims": [
+    "The per-token traffic figures for residency are arithmetic over measured link speeds and source constants, not a byte counter read from the engine.",
+    "Each arm used 3 reps after 1 warm-up on one prompt length pair, so the comparison is a same-day control rather than a long-run average.",
+    "No claim that residency is worse in general: over NVLink or a symmetric x16/x16 pair the per-token peer round trip is cheap and the ranking could invert.",
+    "Both live lanes were stopped for the measurement and restarted afterwards; lane A returned at 1916 ms cold TTFT and 11.02 ms/token on its first request, consistent with a cold cache."
+  ]
+}

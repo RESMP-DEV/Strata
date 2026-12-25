@@ -1,0 +1,339 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the Chinese serving cue map, the mFlashKV idea extraction, the queue taxonomy answer, the CSA2 and MLA hard backstop, and two documentation corrections in docs/architecture.md, docs/KV_DISAGGREGATION.md and evidence/serving-cues-mflashkv-queue-csa2-2026-12-10.json",
+  "recorded_at": "2026-12-10T08:12:00Z",
+  "agent": "CCR evidence worker",
+  "scope": "One dated architecture work-log entry appended after the six-workstream entry, two documentation corrections, and this receipt. No code, no production configuration and no service were changed.",
+  "source_revision": "53d5b6fabf0557a02f5acb2f94744640d6086290",
+  "source_dirty": true,
+  "source_dirty_note": "docs/architecture.md, docs/KV_DISAGGREGATION.md and evidence/serving-cues-mflashkv-queue-csa2-2026-12-10.json are this session's own changes. The shipped serve/, src/ and include/ trees are at 53d5b6fab with no local modification.",
+  "epistemic_status_of_this_receipt": {
+    "queue_taxonomy": "reported: the DeepSeek serving queues, the ten portable queue ideas and the five not-portable ideas were read from upstream documentation named in the brief. This session had no network and no upstream checkout, so nothing in that set was read from source here and no figure was measured.",
+    "mflashkv": "reported: the identity, the mechanisms and the measured benefit of arXiv 2612.09588 were quoted from the brief, and the repository's shape (wave-split block I/O over bounded-depth queue pairs, no planner) was quoted too. Neither is a code read and neither was re-read here.",
+    "qwen4_35b_a3b_attention": "verified from primary sources read in this session: the model's own config at /Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json and the Strata headers named in the entry.",
+    "fp8_kv_correction": "verified from the shipped source read in this session: include/strata/kernels/kv_stream.hpp:48-51.",
+    "checks": "verified in this session: the commands and their exit codes are in the checks list."
+  },
+  "platform": {
+    "host": "main machine, macOS on Apple Silicon",
+    "b550": {
+      "role": "two NVIDIA GeForce RTX 3090 Ti cards, compute capability 8.6 (SM86), bounded CUDA execution only, no authoritative project state",
+      "reachability_from_this_session": "not probed: no lane measurement was needed and no lane figure was re-measured in this session"
+    },
+    "network": "blocked: urllib to https://arxiv.org/abs/2612.09588 and to https://export.arxiv.org/api/query?id_list=2612.09588 both failed with [Errno 8] nodename nor servname provided, or not known"
+  },
+  "queue_taxonomy": {
+    "question": "Are the DeepSeek serving queues a user-facing queue template that a single-host server copies to get its request queue right?",
+    "answer": "No. The DeepSeek serving queues are cluster-scale placement and dispatch mechanisms, not a user-facing queue template. At Strata's scale they collapse to one FIFO with a bound plus optional batch slots.",
+    "collapse_target": {
+      "fifo": "the server's existing first-in first-out request line",
+      "bound": "STRATA_MAX_QUEUE_DEPTH (serve/server.py:272)",
+      "batch_slots": "PARALLEL_MAX = 8, the engine's batch window (serve/server.py:2794)",
+      "why": "the cluster-scale mechanisms need more than one machine to divide the work across, so they have no single-host form to collapse into"
+    },
+    "local_measurement_anchor": {
+      "artifact": "evidence/b550-throughput-vs-concurrency-2026-12-10.json",
+      "figure": "output tok/s is flat across C for both arms and both prompt lengths: 74.7 to 77.2 tok/s on short prompts and 22.3 to 22.4 tok/s on long prompts from C=1 to C=8",
+      "high_concurrency_artifact": "evidence/b550-high-concurrency-2026-12-10.json, the C=24, C=48 and C=96 run that accepted the requests and fell in throughput",
+      "note": "Strata's own recorded lane figures, quoted here; this session did not re-run them"
+    },
+    "portable": [
+      {
+        "idea": "mechanism and policy are separate decisions",
+        "source": "AIBrix",
+        "strata_meaning": "the engine exposes a mechanism and a separate policy chooses when to use it, so the batch window and the queue bound become policy knobs rather than hardcoded behaviour",
+        "workstream": 6
+      },
+      {
+        "idea": "prefill admission is separate from ordering",
+        "source": "SGLang",
+        "strata_meaning": "admission asks which requests may start and ordering asks which runs next; this is the split between workstream 2's admission and workstream 6's ordering",
+        "workstream": "2 and 6"
+      },
+      {
+        "idea": "aging keeps a request from being starved",
+        "source": "SGLang HRRN",
+        "strata_meaning": "the aging rule that workstream 6 names as a gap has a named upstream counterpart",
+        "workstream": 6
+      },
+      {
+        "idea": "prefix-aware admission over complete blocks",
+        "source": "SGLang LPM with the MindIE block rule",
+        "strata_meaning": "admission accounts for the shared prefix and admits a block only when it is complete, the shape a Strata shared prefix cache needs",
+        "workstream": 3
+      },
+      {
+        "idea": "delay instead of refusal",
+        "source": "SGLang PrefillDelayer",
+        "strata_meaning": "a request that cannot start immediately waits instead of being refused, the difference workstream 2's deadline and the current depth bound draw",
+        "workstream": 2
+      },
+      {
+        "idea": "reorder inside prefill instead of dropping",
+        "source": "LMDeploy",
+        "strata_meaning": "the prefill path reorders rather than discards, so a full queue costs latency instead of a refusal",
+        "workstream": 2
+      },
+      {
+        "idea": "periodic expert rebalancing",
+        "source": "DeepSeek",
+        "strata_meaning": "expert placement is rebalanced on a period rather than per request, which bounds the control-plane cost of the placement policy",
+        "workstream": 5
+      },
+      {
+        "idea": "locality-aware activation",
+        "source": "ServerlessLLM",
+        "strata_meaning": "activation follows data locality, which on a single host reduces to activating the lane that already holds the bytes",
+        "workstream": "3 and 5"
+      },
+      {
+        "idea": "CPU and device work overlap",
+        "source": "xLLM",
+        "strata_meaning": "the host-side work for a step overlaps the device step, the shape the PLE and expert streaming paths already have to respect",
+        "workstream": 5
+      },
+      {
+        "idea": "an owner-agnostic Mooncake KV ABI",
+        "source": "Mooncake, against Strata's existing boundary",
+        "strata_meaning": "the KV store interface does not care who owns the bytes; Strata already has this shape as the KvBlockStore ABI in docs/KV_DISAGGREGATION.md and in the Mooncake boundary entry in docs/architecture.md",
+        "workstream": 3
+      }
+    ],
+    "not_portable": [
+      {
+        "idea": "continuous batching beyond the measured result",
+        "source": "SGLang and the general batching literature",
+        "why_not": "the local flat-throughput measurement bounds it on one host with one engine"
+      },
+      {
+        "idea": "DeepSeek expert parallelism and data-parallel attention",
+        "source": "DeepSeek",
+        "why_not": "cluster scale; it needs more than one machine to divide the attention heads across"
+      },
+      {
+        "idea": "AIBrix distributed KV",
+        "source": "AIBrix",
+        "why_not": "cluster scale"
+      },
+      {
+        "idea": "MindIE SplitFuse and data parallelism",
+        "source": "MindIE",
+        "why_not": "cluster scale"
+      },
+      {
+        "idea": "ByteDance live migration",
+        "source": "ByteDance",
+        "why_not": "cluster scale; a live request migration has no single-host form"
+      }
+    ],
+    "absences": [
+      "Qwen, GLM, Kimi and MiniMax publish no proprietary scheduler in the sources opened, so there is no fourth-party scheduling design to copy from them.",
+      "SGLang and MindIE are not checked out in this session, so their rows are read from upstream documentation and not from their source."
+    ]
+  },
+  "mflashkv": {
+    "identity": "MiniMax, arXiv 2612.09588, dated 2026-12-06",
+    "shape": "a 3T-parameter MiniMax-M4 co-design between HBM and SSD",
+    "repository": "the GitHub repository is only the I/O link: CUDA SM90+ with DOCA GPUNetIO, and Ascend 950 with AIV. It is not the serving system, and the serving system is not in the repository.",
+    "mechanisms": [
+      "a trained two-layer lookahead that predicts the blocks a request will need",
+      "Softmax Pool FP4 index compression",
+      "a 16-token block equal to one 4 KiB page",
+      "a global exact-LRU pool",
+      "prefill-tail warming",
+      "GPU-driven RDMA NVMe"
+    ],
+    "reported_measured_benefit": {
+      "janus_throughput": "1.5 to 1.8x",
+      "tpot_reduction": "48 to 52 percent",
+      "status": "reported by the paper. MiniMax-M4 single-model results, unrefereed, and the paper is three days old. Not a target for this project, not re-read here and not measured here."
+    }
+  },
+  "ideas": [
+    {
+      "rank": 1,
+      "idea": "Softmax Pool for the QSA indexer",
+      "cost": "low",
+      "training_free_to_evaluate": true,
+      "why": "Strata already pools one key per idx_block cells into an F32 buffer and scores blocks with a top-k, so an FP4-compressed pooled key changes the pooled representation rather than adding a mechanism",
+      "strata_anchors": [
+        "include/strata/kernels/qsa.hpp:103 (idx_block = 4: the indexer pools one key per 4 cells)",
+        "include/strata/core/geometry.hpp:45 (idx_block = 4)",
+        "include/strata/kernels/native_qsa_indexer.hpp:12-18 (F16 raw-key cache, F32 pooling, one pooled key per four cells, the spare slot)",
+        "include/strata/kernels/qsa_select.hpp:8-12 (qsa_block_scores, qsa_block_topk)"
+      ],
+      "acceptance_shape": "pool, compress to FP4, score, and report the selection-flip rate against the F32 baseline",
+      "verdict": "port"
+    },
+    {
+      "rank": 2,
+      "idea": "global exact-LRU pool across layers and requests",
+      "cost": "medium",
+      "training_free_to_evaluate": false,
+      "why": "one LRU over KV groups rather than one per layer; the paper's contribution is that the pool is global",
+      "strata_anchors": [
+        "docs/KV_DISAGGREGATION.md:670-681 (Gap 2, the exact LRU over groups)"
+      ],
+      "acceptance_shape": "the existing Gap 2 acceptance: replay a fixed 200-session trace twice against a store capped below the working set and report the hit-rate curve",
+      "verdict": "port"
+    },
+    {
+      "rank": 3,
+      "idea": "warm decode cache from the prefill tail selections",
+      "cost": "medium",
+      "training_free_to_evaluate": false,
+      "why": "the selections the prefill already made become the decode cache's warm entries, so the first decode steps do not re-rank what the prefill just ranked",
+      "acceptance_shape": "measure first-token latency and decode rate with and without the warmed entries on the same prompt set, the same model and pinned clocks",
+      "verdict": "port"
+    },
+    {
+      "rank": 4,
+      "idea": "page-aligned KV blocks",
+      "cost": "low to medium",
+      "training_free_to_evaluate": true,
+      "why": "a 16-token block equal to one 4 KiB page; Strata's page is already one indexer block of 4 cells, so this is a page-size alignment question against the storage page rather than a new mechanism",
+      "strata_anchors": [
+        "include/strata/kernels/qsa.hpp:117-119 (one page = one indexer block, 4 cells)"
+      ],
+      "acceptance_shape": "compare candidate block sizes for identical output and identical selection sets",
+      "verdict": "port"
+    },
+    {
+      "rank": 5,
+      "idea": "Janus-style selection prefetch",
+      "cost": "medium, bounded",
+      "training_free_to_evaluate": false,
+      "why": "prefetch what the selection step names, bounded by a stated depth and a byte budget",
+      "strata_anchors": [
+        "docs/KV_DISAGGREGATION.md:687-700 (Gap 3, the read-ahead N and byte budget)"
+      ],
+      "acceptance_shape": "at a fixed hit rate, compare resumed time to first token with read-ahead off and on, and report the distribution rather than the median alone",
+      "verdict": "port"
+    },
+    {
+      "rank": 6,
+      "idea": "KV representation co-design",
+      "cost": "high, model-gated",
+      "training_free_to_evaluate": false,
+      "why": "the paper's largest gains come from a KV representation the model was trained for",
+      "acceptance_shape": "gated on a model trained for the representation; it is a model decision and not a serving change",
+      "verdict": "model-gated"
+    },
+    {
+      "rank": 7,
+      "idea": "the GPU-driven NVMe library",
+      "cost": "not applicable",
+      "training_free_to_evaluate": false,
+      "why": "it requires SM90+ or Ascend 950. The B550's 3090 Ti is SM86, so the library does not run on the host that would have to carry it",
+      "acceptance_shape": "none: the hardware floor is not met on the target host",
+      "verdict": "do not port"
+    }
+  ],
+  "backstop": {
+    "kind": "hard backstops: decision records, not implementation claims and not current work",
+    "csa2": {
+      "name": "CSA2 cross-layer KV and index reuse",
+      "reported_figure": "890 B/token of global KV, about one quarter of V4-Flash and about one eighth of the persistent form",
+      "requirement": "requires a model trained for it: the reuse is a property of the trained weights and not of the serving code",
+      "gate": "a second model family, or a Qwen4 fine-tune carrying CSA2 weights",
+      "status": "not testable on the served model today; the item in workstream 3's gap list stays a recorded decision"
+    },
+    "mla": {
+      "name": "MLA low-rank latent KV",
+      "reported_figure": "93.3 percent KV reduction and 5.76x throughput, both from DeepSeek-V2",
+      "served_model_is_not_mla": "Qwen4-35B-A3B is grouped-query attention with 16 query heads over 2 KV heads, read from /Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json: text_config.num_attention_heads 16 and num_key_value_heads 2",
+      "gate": "a model trained with MLA",
+      "status": "not testable on the served model today"
+    }
+  },
+  "corrections": [
+    {
+      "id": 1,
+      "file": "docs/KV_DISAGGREGATION.md",
+      "line_before": 678,
+      "withdrawn": "This is the same shape as the MFlashKV planner, applied to Strata's existing group rather than a new subsystem.",
+      "reason": "the MFlashKV repository ships wave-split block I/O over bounded-depth queue pairs and no planner, so there is no planner shape to copy",
+      "replacement": "This policy is Strata's own design, informed by the MFlashKV paper's global exact-LRU concept but not by that repository's code: the MFlashKV repository ships wave-split block I/O over bounded-depth queue pairs and no planner, so there is no planner shape to copy.",
+      "scope": "documentation only; the Gap 2 policy, the owned paths and the acceptance are unchanged"
+    },
+    {
+      "id": 2,
+      "file": "docs/architecture.md",
+      "line_before": 4780,
+      "withdrawn": "FP8 KV cache (include/strata/kernels/kv_stream.hpp:48 offers only F16, Int8, Q4, and Hybrid),",
+      "reason": "kKvFp8 is 4 and the software-emulated FP8 E4M3fn path exists at include/strata/kernels/kv_stream.hpp:48-51",
+      "replacement": "FP8 KV cache is not in that list: kKvFp8 is 4 and the software-emulated FP8 E4M3fn path exists (include/strata/kernels/kv_stream.hpp:48-51).",
+      "kept_in_the_list": [
+        "an expert disk-offload tier below the host-resident one",
+        "an MTP drafter derived for the 256x8 geometry rather than Flash-Next's 512x10",
+        "a native multimodal ViT",
+        "FP8 trunk weights"
+      ],
+      "scope": "documentation only; no code was changed"
+    }
+  ],
+  "qwen4_35b_a3b_attention": {
+    "correction": "Qwen4-35B-A3B is already block-sparse with a learned pooled-key indexer, so the mFlashKV systems ideas apply to it and it is not full attention.",
+    "primary_source": "/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json, read locally in this session",
+    "config_values": {
+      "text_config.num_attention_heads": 16,
+      "text_config.num_key_value_heads": 2,
+      "text_config.head_dim": 256,
+      "text_config.partial_rotary_factor": 0.25,
+      "rotated_dimensions": 64,
+      "text_config.indexer_n_heads": 4,
+      "text_config.indexer_kv_heads": 1,
+      "text_config.indexer_head_dim": 128,
+      "text_config.indexer_budget": 2048,
+      "text_config.indexer_compress_ratio": 4,
+      "selection_budget_blocks": 512,
+      "text_config.full_attention_interval": 4,
+      "text_config.num_hidden_layers": 40,
+      "layer_types": {
+        "linear_attention": 30,
+        "full_attention": 10
+      }
+    },
+    "strata_code": [
+      "include/strata/kernels/qsa.hpp:94-95 records idx_n_head 4, idx_dim 128, idx_block 4, idx_top_k 2048",
+      "include/strata/kernels/qsa.hpp:111-119 sets the Qwen4-35B shapes and makes the page one indexer block",
+      "include/strata/core/geometry.hpp:45 carries idx_block = 4 and include/strata/core/geometry.hpp:80 carries n_layers = 40",
+      "include/strata/kernels/native_qsa_indexer.hpp:12-18 pins the F16 raw-key cache, the F32 pooling, one pooled key per four cells and the spare slot",
+      "include/strata/kernels/qsa_select.hpp:8-12 names qsa_block_scores (FP32, relu per indexer head, summed) and qsa_block_topk (a four-pass radix select)"
+    ],
+    "layer_mix_note": "the 36 linear plus 12 full layer mix cited in the preceding entry belongs to the 48-layer artifact that scripts/check_compression.py:122-132 checks; this model's own config gives 30 and 10"
+  },
+  "checks": [
+    {
+      "name": "docs_checker",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "result": "4 checks PASS: readme-reference-split, docs-authorities, docs-index-coverage, docs-links"
+    },
+    {
+      "name": "evidence_json",
+      "command": "python3 -m json.tool evidence/serving-cues-mflashkv-queue-csa2-2026-12-10.json",
+      "exit_code": 0,
+      "result": "valid JSON; the tool printed the parsed document"
+    },
+    {
+      "name": "whitespace",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "result": "no whitespace errors reported"
+    }
+  ],
+  "non_claims": [
+    "No Strata code was changed. The change set is docs/architecture.md, docs/KV_DISAGGREGATION.md and this receipt.",
+    "No mFlashKV code was run and no mFlashKV artifact was built.",
+    "The mFlashKV figures are MiniMax-M4 single-model results, they are unrefereed, and the paper is three days old.",
+    "The queue figures are quoted, not measured.",
+    "Qwen, GLM, Kimi and MiniMax publish no proprietary scheduler in the sources opened.",
+    "SGLang and MindIE are not checked out in this session.",
+    "CSA2 and MLA are hard backstops with gates, not implemented features and not current work.",
+    "The QSA correction rests on primary sources, the model's own config, and Strata code, both read locally in this session.",
+    "No B550 lane was contacted and no lane figure was re-measured in this session.",
+    "The workstreams the entry refers to remain a plan; this entry adds no implementation claim.",
+    "The layer-mix note about 30 linear and 10 full layers is an observation from the model's config, not a third correction; only the two named corrections were applied."
+  ]
+}

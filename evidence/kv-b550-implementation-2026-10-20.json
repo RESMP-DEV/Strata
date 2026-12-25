@@ -64,8 +64,22 @@
     "The B550 hardware gate did not run: the CUDA sm86 build, the identity gate, the matched NLL control, the forced cold reads, the 600K and 800K scale gates, and any cold-tier benefit measurement are all unrun.",
     "The shared pool is a reference implementation over the narrow transport interface, not a deployed Mooncake client. No Mooncake binary, library, or service was installed, started, or contacted.",
     "The Mooncake semantics were read from the upstream design documentation over the network, not from a vendored source tree, and no upstream repository was cloned, modified, or pushed.",
-    "The device's name was wrong in this receipt: it is an HPE P4800X 750 GB NVMe Gen3 write-intensive TLC SSD (model ET000750KWJTF, serial PHKS826300DP750BGN), not an Optane and not 3D XPoint. The corrected identity, with the live SMART state, is in [the device identity receipt](b550-p4800x-device-identity-2026-10-20.json).",
+    "The device's name was wrong in this receipt: it is an HPE P4800X 750 GB NVMe Gen3 Intel Optane DC (3D XPoint) SSD (model ET000750KWJTF, serial PHKS826300DP750BGN), which a live probe on 2026-12-08 confirmed at PCI 8086:2701 with a 13.22 us QD1 4 KiB random-read mean. The corrected identity, with the live SMART state, is in [the device identity receipt](b550-p4800x-device-identity-2026-10-20.json). [AMENDED 2026-12-08: the original 'TLC, not 3D XPoint' wording is retracted]",
     "The layer-split and batch modes of the cold tier are refused, not supported. The coordinator's stage and slot scoping is not implemented.",
     "The harness's Optane mount, GPU occupancy, and build steps have never executed against the real host, so only their unit-tested parsing and control flow are proven."
-  ]
+  ],
+  "retraction": {
+    "retracted_by": "evidence/b550-p4800x-optane-live-verification-2026-12-08.json",
+    "retraction_reason": "The media class was taken from a third-party reseller listing, not from a probe. A live probe on B550 shows PCI id 8086:2701 (Intel Corporation NVMe Datacenter SSD [Optane]) and a QD1 4 KiB O_DIRECT random-read mean of 13.22 us, which is the 3D XPoint range (10-15 us) and not the NAND range (40-100+ us); the same host's CT4000P3PSSD8 3D NAND NVMe (TLC vs QLC not empirically split) measured 56.85 us on the identical probe. This device IS an Intel Optane DC. The claim below is retained verbatim as the record of what was originally asserted, and is retracted.",
+    "correct_media": "3D XPoint (Intel Optane DC)",
+    "correct_right_name": "Intel Optane DC NVMe Datacenter SSD (HPE OEM ET000750KWJTF, PCI 8086:2701)"
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
+    "role": "live 3D XPoint versus NAND media-class discriminator on B550"
+  }
 }

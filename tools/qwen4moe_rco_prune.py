@@ -821,7 +821,7 @@ def _load_model(model_path, dtype="bfloat16", device_map="balanced",
         _force_cpu_main_device()
         if STREAM_LAYERS:
             _stream_disk_modules_to_gpu()
-            offload_folder = offload_folder or "/mnt/resmp-24tb/rco-offload"
+            offload_folder = offload_folder or "/home/kearm/strata-scratch/rco-offload"
     model = Qwen4MoeForConditionalGeneration.from_pretrained(
         root,
         config=config,

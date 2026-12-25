@@ -1,0 +1,227 @@
+{
+ "schema": "strata/evidence/v1",
+ "task": "Diagnose why the ZeroTier overlay between the M4 and the B550 passes no traffic in either direction while the LAN path works, and whether the WAN's flapping is what breaks it",
+ "recorded_at": "2026-12-12T01:38:01Z",
+ "agent": "Codex parent session; every probe below was run by the parent on both machines, read-only",
+ "scope": "Read-only probes of both ZeroTier agents, both kernels' neighbor and route state, packet captures on the B550's overlay and LAN interfaces, a fifteen-minute monitor of this Mac's paths, the WAN witness's existing log, and reachability of every configured lane. Nothing was restarted or reconfigured on either machine, and no ZeroTier setting, controller assignment or network file was changed.",
+ "source_revision": "058d03eaf9b1dffec4a2463cb058823c458262a9",
+ "source_dirty": true,
+ "source_dirty_note": "The monitor's raw record and the captures live under the ignored build/reports/zerotier-20261211/; this receipt carries their measured values. The monitor and its analysis were added to the repository as tools/zt_overlay_monitor.py in the same pass.",
+ "epistemic_status_of_this_receipt": {
+  "observed": "everything under observed_facts: produced by a command run in this pass, with the command or file named beside it",
+  "established": "statements that follow from observed facts without a further assumption",
+  "inferred": "statements that need a mechanism that was not directly measured",
+  "unknown": "named below with what would settle each"
+ },
+ "answer": "Not through the B550's own membership as things stand. The overlay to the B550 fails whenever this Mac's ZeroTier agent selects one of the B550's non-primary-port paths, and it stays on that path for minutes whatever the WAN is doing. In the fifteen minutes recorded the WAN witness reported OK beside 114 of the 119 failing samples under the record's join and beside 116 when none is left out, so the WAN is at most a trigger here, not the cause. ZeroTier still gives a dependable route to the B550 today through strix (the b550-jump lane), and the LAN address works whenever the Wi-Fi link and the router's name resolution hold.",
+ "topology_observed": {
+  "this_mac": {
+   "zerotier_node": "eb39fd31b2",
+   "overlay": "10.243.223.170/16 on feth1759",
+   "lan": "192.168.1.190 on en0, which is the Wi-Fi hardware port and the default route",
+   "zerotier_status": "ONLINE"
+  },
+  "b550": {
+   "zerotier_node": "11695746d7",
+   "overlay": "10.243.130.224/16 on ztyjkdkgoy",
+   "lan": "192.168.1.171/24 on enp7s0, default via 192.168.1.1",
+   "second_lan_address": "192.168.1.250/24 on mv0, a macvlan in bridge mode over enp7s0 with an unmanaged random MAC",
+   "zerotier_status": "TUNNELED at the first read, later ONLINE with relayed root contact"
+  },
+  "network": "45b6e887e2dd9e3a, controller node 45b6e887e2 at 35.208.205.102, planet 778cde7190 at 103.195.103.66, both reached over the WAN",
+  "lan_alias": "the B550 ssh alias resolves b550.lan through the router's DNS on every connection (the comment in ~/.ssh/config says the LAN IPv4 is not identity)",
+  "site_public_address": "76.169.166.156 (the WAN witness's client address)"
+ },
+ "observed_facts": [
+  {
+   "id": "F1",
+   "fact": "At the start of the pass the overlay passed 5 of 5 probes at a mean 6.8 ms and the LAN 5 of 5 at 5.5 ms; by 00:55:13Z the overlay failed 2 of 2 while the LAN passed 2 of 2, and both lanes answered again at 01:10Z",
+   "how": "zt-resmp doctor --config ~/.config/resmp/zt-resmp.json --probe-peers --probe-underlay; the monitor's first samples; ssh of each lane"
+  },
+  {
+   "id": "F2",
+   "fact": "In the failing state this Mac's kernel route for 10.243.130.224 carries REJECT, and every ping then fails with sendto: Host is down or No route to host; the flag cleared and returned on a 20 to 25 second cycle in a 22-sample series at 00:56Z, and no sample succeeded",
+   "how": "route -n get 10.243.130.224 and ping -c 1, 22 times"
+  },
+  {
+   "id": "F3",
+   "fact": "This Mac's ARP entry for 10.243.130.224 read (incomplete) in all 119 failing samples and resolved to 3a:8f:b4:b5:c1:3f in all 456 passing samples",
+   "how": "arp -an, sampled by the monitor"
+  },
+  {
+   "id": "F4",
+   "fact": "On the B550's overlay interface a 12-second capture saw only the B550's own ARP requests for this Mac's overlay address, one per second, with no reply, no ICMP and no other frame",
+   "how": "sudo tcpdump -ni ztyjkdkgoy icmp or arp on the B550"
+  },
+  {
+   "id": "F5",
+   "fact": "The B550's kernel neighbor entry for 10.243.223.170 was FAILED while another member's entry was STALE with a MAC",
+   "how": "ip neigh show dev ztyjkdkgoy on the B550"
+  },
+  {
+   "id": "F6",
+   "fact": "The two ZeroTier agents kept exchanging 46-byte frames on the LAN in both directions during the failure (192.168.1.190:9993 and 192.168.1.171:61682), and each reported the other as DIRECT",
+   "how": "sudo tcpdump -ni any udp port 9993 on the B550; zerotier-cli peers on both"
+  },
+  {
+   "id": "F7",
+   "fact": "Over 575 samples from 2026-12-12T01:00:55Z to 2026-12-12T01:15:55Z the overlay was up in 456 and down in the rest",
+   "how": "tools/zt_overlay_monitor.py analyze on the monitor's log"
+  },
+  {
+   "id": "F8",
+   "fact": "The overlay result follows the path this Mac's agent had selected toward the B550: down for 105 samples on 192.168.1.171/61682 and 12 on 192.168.1.171/55892, up for 456 samples on 192.168.1.250/9993; the selected path changed at 01:06:25Z and 01:07:26Z and the overlay recovered at 01:07:32Z",
+   "how": "the monitor's zt.peer.path against its overlay ping"
+  },
+  {
+   "id": "F9",
+   "fact": "Contact with the network's controller and with the planet does not separate the two states: controller last receive 7.7 s (median) while down and 9.6 s while up; planet 94.3 s and 147.1 s",
+   "how": "the monitor's zt.controller and zt.planet contact ages"
+  },
+  {
+   "id": "F10",
+   "fact": "Joined to the monitor by nearest timestamp within 31 seconds, the WAN witness reported OK beside 114 failing monitor samples and partial beside 3, with 2 failing samples too far from any witness sample to join, and OK beside 448 passing samples with 8 unjoined; with no distance limit 116 of the 119 failing samples are beside an OK verdict and 3 beside a partial one; of its own 21 samples in the window 20 were OK and 1 partial (that one at 01:00:31Z, its reference failing after 2638.8 ms), and the reference probe took 147.5 to 2638.8 ms even when it passed",
+   "how": "the WAN witness's log at ~/.local/share/wan-witness/probe.jsonl joined to the monitor by nearest timestamp within 31 seconds, samples farther from every witness sample counted as unjoined; its reference is https://www.cloudflare.com/cdn-cgi/trace"
+  },
+  {
+   "id": "F11",
+   "fact": "The LAN itself dropped for 61 seconds during the record: 13 consecutive LAN ping failures from 01:06:20Z to 01:07:21Z, on en0",
+   "how": "the monitor's LAN ping"
+  },
+  {
+   "id": "F12",
+   "fact": "This Mac's overlay worked to other members while the B550 was silent: 1 of 2 probes to 10.243.218.228 answered at 195.7 ms, and strix (192.168.1.182) was DIRECT with both contact ages under two seconds",
+   "how": "ping and zerotier-cli peers on this Mac"
+  },
+  {
+   "id": "F13",
+   "fact": "This Mac's agent runs with defaultBondingPolicy active-backup and a home-bond policy (failoverInterval 2000, linkSelectMethod optimize, upDelay 5000) bound to one other peer; it listens on 192.168.1.190 ports 9993, 59765 and 37045",
+   "how": "zerotier-cli -j info on this Mac"
+  },
+  {
+   "id": "F14",
+   "fact": "The B550's agent listens on 192.168.1.171 and 192.168.1.250 ports 9993, 41467 and 56487 and on its Docker and libvirt bridges, has portMappingEnabled and allowTcpFallbackRelay on, reported tcpFallbackActive true, and has no local.conf; its surface addresses include 149.28.242.65/16415, which is not the site's public address",
+   "how": "sudo zerotier-cli -j info and ls /var/lib/zerotier-one on the B550"
+  },
+  {
+   "id": "F15",
+   "fact": "The B550 has no tunnel of its own (no WireGuard or tun interface) and routes both 149.28.242.65 and 76.169.166.156 through 192.168.1.1 on enp7s0",
+   "how": "ip -brief link, ip route get, ip rule on the B550"
+  },
+  {
+   "id": "F16",
+   "fact": "In 12 seconds on the B550's wired interface the agent sent root hellos from source ports 9993, 55892 and 61682 to 172.237.80.173 and 37-byte packets to the site's public address on three ports, and received one frame (the controller's 751-byte announcement); no direct root reply was seen",
+   "how": "sudo tcpdump -ni enp7s0 udp port 9993 and not host 192.168.1.190 on the B550"
+  },
+  {
+   "id": "F17",
+   "fact": "The B550's kernel journal shows no link event on enp7s0 or mv0 in twelve hours, and the ZeroTier service logged nothing in twelve hours",
+   "how": "journalctl -k and journalctl -u zerotier-one on the B550"
+  },
+  {
+   "id": "F18",
+   "fact": "The router witness holds no samples at all",
+   "how": "router-witness --summary --json"
+  },
+  {
+   "id": "F19",
+   "fact": "Every other lane answered when tested: the LAN alias B550, the raw LAN address with HostKeyAlias B550, b550-jump (ZeroTier to strix, then strix's LAN), and strix-zt",
+   "how": "ssh of each with BatchMode"
+  },
+  {
+   "id": "F21",
+   "fact": "Run again, the generator reads the same 21 witness samples in its window (20 OK and 1 partial) and the same join as the first version of this receipt, which was generated at 01:20:26Z",
+   "how": "make_evidence.py run at 01:20:26Z and again at 2026-12-12T01:38:01Z on ~/.local/share/wan-witness/probe.jsonl; the witness appends one line per sample and rotates the file to probe.jsonl.1 at 5 MiB"
+  },
+  {
+   "id": "F20",
+   "fact": "The WAN witness recorded a partial incident of 323.1 seconds starting 23:22:30Z on 2026-12-11, the minute the previous measurement pass found the overlay down; its summary over all rotated logs counts 11,012 samples and 143 incidents since 2026-12-04",
+   "how": "wan-witness --summary --json"
+  }
+ ],
+ "established": [
+  "The failure is not the LAN path and not this Mac's ZeroTier as a whole: the LAN ping passed in 562 of 575 samples, other members answered, and strix stayed DIRECT.",
+  "The failure is not loss of controller or planet contact: both contact ages look the same in the failing and the working states (F9).",
+  "The two agents keep a direct underlay path during the failure while no frame of the virtual network crosses it in either direction; both kernels fail to resolve the other's overlay address (F4, F5, F6).",
+  "In this record the overlay carried traffic on exactly one selected path, the B550's primary port on its macvlan address, and on none of the paths through its secondary or tertiary ports (F8).",
+  "This Mac's kernel reacts to the unanswered resolution by flagging the route REJECT, which turns every send into Host is down (F2, F3).",
+  "The B550's LAN alias depends on the Wi-Fi link and on the router's DNS, and the Wi-Fi link dropped for a minute during the record (F11)."
+ ],
+ "inferred": [
+  "This Mac's active-backup selection treats the non-primary-port paths as alive because the agents' keepalives succeed on them, so it does not fail over, and the overlay stays down until something forces a new selection (the 61-second LAN drop preceded the switch that fixed it here).",
+  "A WAN or LAN disturbance is what starts a re-selection; the WAN's partial incidents overlap the start of two outages but the outage persisted for minutes while the WAN witness reported OK, so the WAN is a trigger and not the cause."
+ ],
+ "unknown": [
+  {
+   "question": "Why do the network's frames stop on the B550's non-primary-port paths while its keepalives pass?",
+   "settled_by": "the agents' debug logs, or a capture on the B550 split by interface (enp7s0 against mv0) and by port during a failing episode"
+  },
+  {
+   "question": "Is it the port or the address that makes a path dead? Both changed together in this record (61682 and 55892 on 192.168.1.171 against 9993 on 192.168.1.250).",
+   "settled_by": "an episode in which the selected path is 192.168.1.171/9993 or 192.168.1.250/61682"
+  },
+  {
+   "question": "What starts the re-selection that lands on a dead path?",
+   "settled_by": "a longer monitor run that catches the transition with the WAN witness beside it"
+  },
+  {
+   "question": "What is the B550's surface address 149.28.242.65, given that the host has no tunnel?",
+   "settled_by": "the router's own state: whether it sends the B550's traffic out through another address"
+  },
+  {
+   "question": "Does the B550's relayed root contact matter?",
+   "settled_by": "the same monitor after its root contact is direct"
+  }
+ ],
+ "next_step": [
+  {
+   "order": 1,
+   "step": "Confirm the path rule on more episodes",
+   "command": "python3 tools/zt_overlay_monitor.py monitor --seconds 3600 --out build/reports/zerotier-20261211/monitor-next.jsonl --overlay 10.243.130.224 --lan 192.168.1.171 --peer 11695746d7, then the same tool's analyze verb",
+   "expect": "every DOWN episode sits on a non-primary-port path and every recovery on the primary-port path"
+  },
+  {
+   "order": 2,
+   "step": "Separate the port from the address",
+   "command": "during a failing episode, capture on the B550 on enp7s0 and on mv0 separately for the selected port, and read the B550 agent's own path to this Mac with sudo zerotier-cli peers",
+   "expect": "whether its replies leave from the socket the request arrived on"
+  },
+  {
+   "order": 3,
+   "step": "Take the choice away on the B550 (candidate fix, not applied)",
+   "command": "after checking this version's supported keys, a local.conf that binds the agent to its primary port on enp7s0 and the macvlan, or that disables the secondary and tertiary ports; a zerotier-one restart on the B550 drops its overlay briefly",
+   "expect": "this Mac has only the working path to select"
+  },
+  {
+   "order": 4,
+   "step": "Or take the choice away on this Mac (candidate fix, not applied)",
+   "command": "a peer-specific bond for the B550 pinned to the working path, or no default bonding policy",
+   "expect": "the agent keeps the working path when a disturbance starts a re-selection"
+  },
+  {
+   "order": 5,
+   "step": "Access meanwhile",
+   "command": "ssh -o HostKeyAlias=B550 kearm@192.168.1.171, or ssh b550-jump; keep b550-zt for when its selected path is the primary-port one",
+   "expect": "both lanes answered at 01:10Z"
+  },
+  {
+   "order": 6,
+   "step": "The WAN itself",
+   "command": "router-witness has no samples; start it if the Cloudflare-trace timeouts are to be attributed between the router and the ISP",
+   "expect": "timestamped router-side incidents to set beside the WAN witness"
+  }
+ ],
+ "what_this_pass_changed": [
+  "Created /Users/kearm/.config/resmp/zt-resmp.json so the cataloged zt-resmp doctor and peers commands can run (network id, this node's address and route, the B550's overlay and LAN addresses; no secret in it).",
+  "Added tools/zt_overlay_monitor.py and tools/test_zt_overlay_monitor.py to the repository.",
+  "Changed nothing on either ZeroTier agent, on either kernel, on the router, or in any SSH configuration."
+ ],
+ "non_claims": [
+  "The path rule was observed in one pair of episodes over fifteen minutes; it has not been shown to hold for every outage.",
+  "The monitor ran on this Mac only: it records this Mac's agent's view of the selected path, not the B550 agent's.",
+  "Nothing here identifies why frames stop on those paths; the two candidate fixes are untested.",
+  "The WAN witness's verdict comes from its own four probes; a partial verdict means its Cloudflare reference failed while gateway, modem, DNS and two API endpoints passed.",
+  "The raw monitor log and the captures are not in the repository; this receipt carries their measured values and the commands that produced them.",
+  "No packet was sent by this pass other than ICMP echoes, the WAN witness's own probes, and the monitor's zerotier-cli queries."
+ ]
+}

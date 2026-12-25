@@ -1,0 +1,54 @@
+{
+  "schema": "strata-b550-arm-result-v1",
+  "label": "b550-fixture-c4",
+  "port": 18081,
+  "lane": "qwen4-35b-a3b",
+  "concurrency": 4,
+  "prompt_repeat": 12,
+  "warmup": 2,
+  "max_tokens": 256,
+  "nonce": "fixture01",
+  "samples": 4,
+  "ttft_ms": [
+    112.4,
+    118.2,
+    115.0,
+    121.6
+  ],
+  "decode_ms_tok": [
+    9.12,
+    9.25,
+    9.08,
+    9.31
+  ],
+  "total_ms": [
+    2438.0,
+    2477.0,
+    2430.4,
+    2495.7
+  ],
+  "requests": {
+    "ok": 4,
+    "refused_429": 0,
+    "other_status": {},
+    "transport_error": 0,
+    "timed": 4,
+    "warmup": 2
+  },
+  "refused_429_ms": [],
+  "retry_after_s": [],
+  "cell_seconds": 2.65,
+  "output_tok_s": 386.4,
+  "itl_p99_ms": 11.4,
+  "metrics_before": {
+    "available": true
+  },
+  "metrics_after": {
+    "available": true
+  },
+  "metrics_delta": {
+    "available": true
+  },
+  "prompt_tokens_mean": 512.0,
+  "completion_tokens_mean": 256.0
+}

@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_compression
+import check_compression  # noqa: E402
 
 
 def text_config() -> dict[str, object]:

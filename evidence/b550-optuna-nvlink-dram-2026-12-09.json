@@ -1,0 +1,140 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Optuna sweep of the load-balancing knobs, NVLink feasibility, and DRAM headroom on B550",
+  "recorded_at": "2026-12-10T01:20:00Z",
+  "scope": "Twelve-trial Optuna sweep on GPU0 with lane B serving, a five-rep confirmation of the best trial, vendor-source NVLink research with a live driver probe, and a read-only DRAM accounting audit.",
+  "source_revision": "13f3c2bef7656a638d83ae1a077e549af6f15b05",
+  "optuna_sweep": {
+    "driver": "tools/b550_optuna_sweep.py",
+    "knobs": [
+      "expert_cache",
+      "vram_reserve_mib",
+      "spec",
+      "spec_min_p",
+      "suffix_draft",
+      "ple_io",
+      "prefill",
+      "pcie_frac",
+      "kv_resident"
+    ],
+    "trials": 12,
+    "sampler": "TPESampler(seed=7, multivariate=True)",
+    "pruner": "MedianPruner",
+    "storage": "/home/kearm/strata-scratch/qwen4-35b/optuna-strata.sqlite3",
+    "per_trial_values_ms_per_tok": [
+      [
+        8.0504,
+        0
+      ],
+      [
+        8.2635,
+        6
+      ],
+      [
+        8.497,
+        10
+      ],
+      [
+        8.5566,
+        11
+      ],
+      [
+        8.995,
+        8
+      ],
+      [
+        8.9962,
+        9
+      ],
+      [
+        9.0419,
+        5
+      ],
+      [
+        9.2955,
+        7
+      ],
+      [
+        9.3523,
+        4
+      ],
+      [
+        9.3741,
+        2
+      ],
+      [
+        9.3976,
+        1
+      ],
+      [
+        9.6314,
+        3
+      ]
+    ],
+    "best_trial": {
+      "number": 0,
+      "value_ms_per_tok": 8.0504,
+      "params": {
+        "expert_cache": "7168",
+        "vram_reserve_mib": 832,
+        "spec": 4,
+        "spec_min_p": 0.3288,
+        "suffix_draft": 3,
+        "ple_io": "ram",
+        "prefill": "auto",
+        "pcie_frac": 0.2298,
+        "kv_resident": 59
+      }
+    },
+    "confirmation_5_reps": {
+      "ms_per_token_decode": 8.912,
+      "engine_tok_s": 111.8,
+      "tok_s_total": 74.2,
+      "ttft_ms": 1166.49
+    },
+    "production_baseline_gpu0": {
+      "ms_per_token_decode": 8.857,
+      "engine_tok_s": 112.5
+    },
+    "verdict": "the apparent 9% win was a single-rep artifact: the same configuration measures 8.912 ms/token over 5 reps, the baseline within 0.6%, so the sweep found noise and the production configuration is already at the local optimum for this knob set"
+  },
+  "nvlink": {
+    "capability": "RTX 3090 Ti and RTX 3090 both list NVIDIA NVLink (SLI-Ready) = Yes on NVIDIA's 30-series spec table; the same row is '-' for 3080 and 3080 Ti",
+    "bandwidth": "112.5 GB/s third-generation NVLink per launch reviews",
+    "live_probe": "nvidia-smi nvlink -s on the 3090 Ti reports 'all links are inactive'; an Ada laptop GPU reports 'Device does not have or support Nvlink'",
+    "sources": [
+      "https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3090-3090ti/",
+      "https://www.tweaktown.com/reviews/10074/msi-geforce-rtx-3090-ti-suprim/index.html"
+    ],
+    "blockers": "no bridge installed; the ASUS TUF card is 3.2 slots wide against the two occupied x16 slots, so bridge fit is unverified; GeForce peer access over PCIe is disabled by policy, which is why cudaMemcpyPeer silently no-ops",
+    "ranking_arithmetic": "residency pays 2 x 2.58 MiB per token over the staged link = 1.87 ms/token at 2.9 GB/s, against 0.014 ms/token for the split; at 56.25-112.5 GB/s per direction that falls to 0.05-0.10 ms/token, removing the measured 1.4 ms/token gap"
+  },
+  "dram": {
+    "memtotal_kb": 96404180,
+    "mem_available_gib": 45.08,
+    "swap": "/swap.img 8 GiB, 44 KiB used",
+    "anon_total_gib": 41.95,
+    "two_duplicate_expert_arenas_gib": 40.88,
+    "arena_gib_each": 18.77,
+    "arena_backing": "THP anonymous, not mlock'd (VmPin 0, VmLck 0, Unevictable 8 MiB)",
+    "vram_used_mib": [
+      23630,
+      23592
+    ],
+    "vram_total_mib": 24564,
+    "reconciliation": "nr_free_pages 937309 + anon 10996778 + file 9574568 + reclaimable slab 1833682 + unreclaimable 240324 + 2073536 = 96404180 kB exact",
+    "levers": {
+      "decode": "only --kv-tier/--kv-tier-l1/--kv-resident, and only by freeing VRAM for expert-cache slots",
+      "prefill_cold_start": "warm page cache for shard1 (a restart pays a 22 GiB Optane read) and --prompt-cache with --conversation-cache-mib",
+      "dram_only": "--shared-expert-arena FILE frees 18.77 GiB by sharing one arena across lanes, but buys DRAM not VRAM",
+      "no_effect": "--ple-io ram caps at the 0.08% PLE already costs; --memory-limit-mib and --session-min-free-mib only cap the guard"
+    },
+    "restart_split": "every Strata knob is parsed once at startup and applied at init, so each needs that lane's engine restarted; the no-restart actions are page-cache state and the per-admission memory guard"
+  },
+  "non_claims": [
+    "The 12-trial sweep used one rep per trial, which is why its ranking is unreliable; the five-rep confirmation is the number to trust.",
+    "No NVLink bridge was purchased or installed, and bridge fit on this board is unverified physically.",
+    "The 112.5 GB/s figure is a launch-review number for the 3090 Ti, not a measurement on these cards.",
+    "The DRAM audit was read-only; no engine was restarted for it, and the lanes were restored after the sweep."
+  ]
+}

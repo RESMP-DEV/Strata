@@ -137,9 +137,9 @@
     "guards": "python3 scripts/check_resident_budget.py exit 0 and python3 scripts/check_storage_device.py exit 0"
   },
   "non_claims": [
-    "No live probe of B550 storage was taken in this turn; the worker's sandbox denied every socket, so the device table is assembled from recorded captures dated 2026-10-18, 2026-10-20 and 2026-11-20.",
-    "The P4800X's present presence is unverified, because the 2026-11-20 partial capture does not list it.",
-    "The --ple-gguf pointer value for the Qwen4-35B serving run is not recorded anywhere, so which file that run actually streamed is inferred from the staging line, not proved.",
+    "[SUPERSEDED 2026-12-08: a live B550 probe was later taken and contradicts this.] No live probe of B550 storage was taken in this turn; the worker's sandbox denied every socket, so the device table is assembled from recorded captures dated 2026-10-18, 2026-10-20 and 2026-11-20.",
+    "[SUPERSEDED 2026-12-08: the P4800X's presence is now live-verified.] The P4800X's present presence is unverified, because the 2026-11-20 partial capture does not list it.",
+    "[SUPERSEDED 2026-12-08: the engine start line now names the --ple-gguf file.] The --ple-gguf pointer value for the Qwen4-35B serving run is not recorded anywhere, so which file that run actually streamed is inferred from the staging line, not proved.",
     "The detector's residual false-positive rate is 2 files in 130, measured, not zero.",
     "A claim stating a metric without naming any medium still passes.",
     "Head-to-head B's device attribution is an inference from the staging receipt plus the mount table; no receipt names a serial."
