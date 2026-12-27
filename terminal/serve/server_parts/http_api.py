@@ -449,10 +449,15 @@ def clean_shared_defaults(d, hy4: bool = False, qwen4: bool = False, ling32: boo
                 )
         elif key == "top_p":
             if not number or not 0 < value <= 1:
-                raise ValueError("top_p: 0 < top_p <= 1")
+                raise ValueError(
+                    f"top_p: got {value!r}; must satisfy 0 < top_p <= 1 "
+                    "(top_p <= 0 collapses the nucleus to greedy/empty sampling; omit top_p for the model-card default)"
+                )
         elif key == "top_k":
             if not number or value != int(value) or not 1 <= value <= 64:
-                raise ValueError("top_k: an integer 1..64")
+                raise ValueError(
+                    f"top_k: got {value!r}; must be an integer in 1..64 (omit top_k for the model-card default)"
+                )
             value = int(value)
         elif key in ("seed", "max_tokens"):
             if not number or value != int(value) or value <= 0:
@@ -700,16 +705,56 @@ def check_request_sampling(req) -> None:
         if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)):
             raise ValueError(f"{key}: {'an integer' if integer else 'a number'}")
         if not integer and not math.isfinite(float(value)):
-            raise ValueError(f"{key}: a finite number")
-        if key == "temperature" and float(value) <= 0.0:
+            raise ValueError(f"{key}: got {value!r}; expected a finite number")
+        if key == "temperature":
+            fval = float(value)
+            if fval <= 0.0:
+                raise ValueError(
+                    f"temperature: got {value!r}; must be > 0 (temperature=0 greedy decoding is rejected because "
+                    "these models are not trained for zero temperature and degenerate under greedy "
+                    "sampling; omit temperature for the model-card default or pass temperature > 0 "
+                    "with seed for reproducibility)"
+                )
+            if fval > 2.0:
+                raise ValueError(
+                    f"temperature: got {value!r}; must be <= 2.0 (values above 2.0 flatten logits into noise; "
+                    "omit temperature for the model-card default)"
+                )
+        elif key == "top_p":
+            fval = float(value)
+            if fval <= 0.0 or fval > 1.0:
+                raise ValueError(
+                    f"top_p: got {value!r}; must satisfy 0 < top_p <= 1 "
+                    "(top_p <= 0 collapses nucleus sampling to greedy/empty; omit top_p for the model-card default)"
+                )
+        elif key == "min_p":
+            fval = float(value)
+            if fval < 0.0 or fval >= 1.0:
+                raise ValueError(
+                    f"min_p: got {value!r}; must satisfy 0 <= min_p < 1 "
+                    "(min_p >= 1.0 collapses sampling to argmax/greedy; use 0 to disable)"
+                )
+        elif key == "top_k" and value < 0:
             raise ValueError(
-                "temperature: must be > 0 (temperature=0 greedy decoding is rejected because "
-                "these models are not trained for zero temperature and degenerate under greedy "
-                "sampling; omit temperature for the model-card default or pass temperature > 0 "
-                "with seed for reproducibility)"
+                f"top_k: got {value!r}; must be an integer >= 0 (0 disables top_k filtering)"
             )
-        if key == "loop_passes" and value < 1:
-            raise ValueError("loop_passes: an integer >= 1")
+        elif key in ("presence_penalty", "frequency_penalty"):
+            fval = float(value)
+            if fval < -2.0 or fval > 2.0:
+                raise ValueError(
+                    f"{key}: got {value!r}; must lie in [-2.0, 2.0] "
+                    "(extreme penalties distort logits and degrade coherence)"
+                )
+        elif key == "repetition_penalty" and float(value) <= 0.0:
+            raise ValueError(
+                f"repetition_penalty: got {value!r}; must be > 0 (1.0 is neutral; non-positive values invert logits)"
+            )
+        elif key == "penalty_last_n" and value < -1:
+            raise ValueError(
+                f"penalty_last_n: got {value!r}; must be >= -1 (-1 = full context, 0 = off)"
+            )
+        elif key == "loop_passes" and value < 1:
+            raise ValueError(f"loop_passes: got {value!r}; must be an integer >= 1")
     lct = (req or {}).get("loop_cd_thinking")
     if lct is not None and not isinstance(lct, bool):
         raise ValueError("loop_cd_thinking: true or false")

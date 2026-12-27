@@ -67,6 +67,8 @@ def anthropic_collect(events) -> dict:
                 msg["strata_rejected_tool_calls"] = e["strata_rejected_tool_calls"]
             if e.get("strata_unread_tool_markup"):
                 msg["strata_unread_tool_markup"] = e["strata_unread_tool_markup"]
+            if msg is not None and e.get("strata_reasoning_exhausted"):
+                msg["strata_reasoning_exhausted"] = e["strata_reasoning_exhausted"]
     flush_open()
     for i in range(len(blocks) - 1):    # a turn with no </think>: the text is the answer; it is not also a thinking block
         a, b = blocks[i], blocks[i + 1]

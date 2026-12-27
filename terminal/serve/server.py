@@ -8690,9 +8690,9 @@ class Service:
                                   f"({finish}, cancel={cancel.is_set()}{why_msg}){hit_msg} "
                                   f"[request {request_id}, {time.strftime('%Y-%m-%d %H:%M:%S')}]", flush=True)
                             if finish == "length" and parser.state in ("reasoning", "rcall") and not (looped or repeated):  # #530
-                                print("[strata] the reply reached max tokens while still thinking, so it has no "
-                                      "answer: a thinking budget (reasoning_budget_tokens, in the request or in "
-                                      "strata-<model>.json for every request) leaves room to answer", flush=True)
+                                print(f"[strata] the reply reached max_tokens ({max_new}) while still inside reasoning "
+                                      f"({thinking_n} reasoning tokens), so no answer was emitted: increase max_tokens "
+                                      "or enable mathematical logit intervention via reasoning_entropy_stop", flush=True)
                             if os.environ.get("STRATA_DEBUG") and raw_ids:
                                 print(f"[strata] raw: {self.tok.decode(raw_ids)!r}", flush=True)
                                 print(f"[strata] raw ids: {list(raw_ids)}", flush=True)
@@ -8821,6 +8821,18 @@ class Service:
                 # hears that the call was cut (chars 0: it is not in the text); the server's own retry (finish "stop", no call started)
                 # never ran for it, and a cut by max tokens would only meet the same cap again.
                 done["unread_tool_markup"] = {"reason": "cut_off", "chars": 0}
+        if finish == "length" and parser.state in ("reasoning", "rcall") and not (looped or repeated):
+            done["reasoning_exhausted"] = {
+                "reason": "max_tokens_in_reasoning",
+                "reasoning_tokens": thinking_n,
+                "completion_tokens": n,
+                "max_tokens": max_new,
+                "message": (
+                    f"max_tokens ({max_new}) was exhausted while still inside reasoning "
+                    f"({thinking_n} reasoning tokens) before emitting an answer; increase max_tokens "
+                    "or enable mathematical logit intervention via reasoning_entropy_stop"
+                ),
+            }
         yield "done", done
 
 
@@ -9065,6 +9077,8 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
                 last["strata_rejected_tool_calls"] = x["rejected_tool_calls"]     # #3796: only when a call was refused as undeclared
             if x.get("unread_tool_markup"):
                 last["strata_unread_tool_markup"] = x["unread_tool_markup"]
+            if isinstance(x, dict) and x.get("reasoning_exhausted"):
+                last["strata_reasoning_exhausted"] = x["reasoning_exhausted"]
             yield last
     if not answered_done and not cancel.is_set():
         # Every admitted request ends with a "done" event that carries its finish reason. A run that simply stopped (a 200 with one chunk and no
@@ -9217,6 +9231,8 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
                 delta_event["strata_rejected_tool_calls"] = x["rejected_tool_calls"]     # #3796
             if x.get("unread_tool_markup"):
                 delta_event["strata_unread_tool_markup"] = x["unread_tool_markup"]
+            if isinstance(x, dict) and x.get("reasoning_exhausted"):
+                delta_event["strata_reasoning_exhausted"] = x["reasoning_exhausted"]
             yield "message_delta", delta_event
             yield "message_stop", {"type": "message_stop"}
 

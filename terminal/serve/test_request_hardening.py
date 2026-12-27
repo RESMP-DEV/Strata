@@ -149,6 +149,33 @@ class Hardening(unittest.TestCase):
         )
         self.assertEqual(code, 200, out)
 
+    def test_degenerate_sampling_ranges_return_descriptive_400(self):
+        from serve.server import check_request_sampling
+        cases = (
+            ({"temperature": 2.5}, "temperature", "<= 2.0"),
+            ({"top_p": 0}, "top_p", "0 < top_p <= 1"),
+            ({"top_p": 1.1}, "top_p", "0 < top_p <= 1"),
+            ({"min_p": -0.05}, "min_p", "0 <= min_p < 1"),
+            ({"min_p": 1.0}, "min_p", "0 <= min_p < 1"),
+            ({"top_k": -1}, "top_k", ">= 0"),
+            ({"presence_penalty": 2.5}, "presence_penalty", "[-2.0, 2.0]"),
+            ({"frequency_penalty": -2.5}, "frequency_penalty", "[-2.0, 2.0]"),
+            ({"repetition_penalty": 0}, "repetition_penalty", "> 0"),
+            ({"penalty_last_n": -2}, "penalty_last_n", ">= -1"),
+        )
+        for payload, field, hint in cases:
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError) as cm:
+                    check_request_sampling(dict(payload))
+                self.assertIn(field, str(cm.exception))
+                self.assertIn(hint, str(cm.exception))
+                code, out = self.post(
+                    "/v1/chat/completions",
+                    {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, **payload},
+                )
+                self.assertEqual(code, 400, (payload, out))
+                self.assertIn(hint, json.dumps(out))
+
     def test_llama_cpp_names_for_the_repetition_penalty(self):
         """#1819: repeat_penalty / repeat_last_n are repetition_penalty / penalty_last_n; the OpenAI-style name wins."""
         from serve.server import SAMPLING_ALIASES, check_request_sampling, sampling_defaults_from_config
