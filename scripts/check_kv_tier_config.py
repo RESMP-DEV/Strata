@@ -10,7 +10,7 @@ contract cases.
 
 Why R2 exists: the engine only keeps the VRAM reserve it was given. With
 `--vram-reserve-mib` absent, the auto-sizing path shrinks the reserve to fit
-`--expert-cache auto` (down to 300 MiB, src/program/generate.cpp:6083-6093), so the
+`--expert-cache auto` (down to 300 MiB, src/program/generate.cpp:6237-6254), so the
 expert cache absorbed the VRAM the resident window freed and a 24 GB card ended a
 run with 401 MiB free. An explicit reserve pins that headroom, so the number the
 operator chose is the number the engine keeps. A tier config with no explicit
@@ -244,7 +244,7 @@ def rule_r2(pairs: list[tuple[str, str | None]], label: str) -> list[Violation]:
                 "R2",
                 f"--kv-tier needs an explicit --vram-reserve-mib of at least "
                 f"{MIN_VRAM_RESERVE_MIB} MiB: without the flag the engine shrinks its "
-                "reserve to fit --expert-cache auto (src/program/generate.cpp:6083-6093)",
+                "reserve to fit --expert-cache auto (src/program/generate.cpp:6237-6254)",
             )
         ]
     if number is None:
@@ -300,14 +300,14 @@ def rule_r5(pairs: list[tuple[str, str | None]], label: str) -> list[Violation]:
     if present and number is not None and number > 0:
         problems.append(
             f"--kv-tier refuses --batch {number}: the tier's stage and slot-scoped "
-            "coordinators are not wired for the batched path (src/program/generate.cpp:3010)"
+            "coordinators are not wired for the batched path (src/program/generate.cpp:3132-3137)"
         )
     split = _values(pairs, "--layer-split")
     if split and split[-1]:
         problems.append(
             f"--kv-tier refuses a layer split (--layer-split {split[-1]}): the tier's "
             "stage and slot-scoped coordinators are not wired for the split path "
-            "(src/program/generate.cpp:3010)"
+            "(src/program/generate.cpp:3132-3137)"
         )
     return [Violation(label, "R5", problem) for problem in problems]
 
@@ -364,6 +364,25 @@ def _args(changes: dict[str, str | None] | None = None) -> list[str]:
     return args
 
 
+#: The engine lines each message cites. A cite that drifts points the operator at code that is
+#: not there anymore, so the built-in cases check the cites as well as the rules.
+CITE_CASES: tuple[tuple[str, list[str], str, str], ...] = (
+    (
+        "R2-reserve-cite",
+        _args({"--vram-reserve-mib": None}),
+        "R2",
+        "src/program/generate.cpp:6237-6254",
+    ),
+    ("R5-batch-cite", [*_args(), "--batch", "4"], "R5", "src/program/generate.cpp:3132-3137"),
+    (
+        "R5-layer-split-cite",
+        [*_args(), "--layer-split", "24,36"],
+        "R5",
+        "src/program/generate.cpp:3132-3137",
+    ),
+)
+
+
 def _self_test_cases() -> list[tuple[str, list[str], set[str], set[str] | None]]:
     """(name, engine args, expected rules, mount roots) for the built-in contract cases."""
     return [
@@ -392,6 +411,17 @@ def self_test() -> list[tuple[str, bool, str]]:
         detail = (
             f"expected {sorted(expected) if expected else 'no violation'}, "
             f"found {sorted(found) if found else 'no violation'}"
+        )
+        results.append((name, passed, detail))
+    for name, args, rule, cite in CITE_CASES:
+        messages = [
+            violation.message for violation in check_args(args, name) if violation.rule == rule
+        ]
+        passed = bool(messages) and all(cite in message for message in messages)
+        detail = (
+            f"the {rule} message cites {cite}"
+            if passed
+            else f"the {rule} message does not cite {cite}"
         )
         results.append((name, passed, detail))
     return results

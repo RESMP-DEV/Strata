@@ -1,0 +1,62 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Explain why the two identical RTX 3090 Ti cards on the B550 host behave differently",
+  "recorded_at": "2026-12-09T08:40:00Z",
+  "scope": "Read-only PCIe topology, card identity, and board slot probes on b550-zt plus the vendor slot map. Nothing was written, restarted, retrained, or moved.",
+  "source_revision": "9ef6ae05a4281522f005dcf2013781f24f7762af",
+  "board": {
+    "model": "ASUS TUF GAMING B550-PLUS WIFI II",
+    "bios": "3636 (2026-01-04)",
+    "cpu": "AMD Ryzen 9 5900XT",
+    "dmi_command": "cat /sys/class/dmi/id/{board_vendor,board_name,bios_version}"
+  },
+  "answer": "The cards are identical hardware in non-identical slots: GPU0 is in the chipset-fed PCIEX16_2, which the firmware declares as electrically x4 Gen3, and GPU1 is in the CPU-fed PCIEX16_1 at x16 Gen4.",
+  "slots": [
+    {
+      "designation": "PCIEX16_1",
+      "bus": "0000:00:03.1",
+      "data_bus_width": "16x or x16",
+      "occupant": "GPU1 at 0000:08:00.0",
+      "link": "16GT/s x16"
+    },
+    {
+      "designation": "PCIEX16_2",
+      "bus": "0000:03:00.0",
+      "data_bus_width": "4x or x4",
+      "occupant": "GPU0 at 0000:04:00.0",
+      "link": "8GT/s x4"
+    }
+  ],
+  "paths": {
+    "gpu0": "0000:00:01.2 (Matisse GPP Bridge) -> 0000:02:00.2 (AMD 500 Series Chipset Switch Upstream, LnkCap 8GT/s x4) -> 0000:03:00.0 (Chipset Switch Downstream, LnkCap 8GT/s x4) -> 0000:04:00.0",
+    "gpu1": "0000:00:03.1 (CPU root port, LnkCap 16GT/s x16) -> 0000:08:00.0",
+    "cpu_to_chipset_uplink": "0000:00:01.2 LnkCap 16GT/s x8, LnkSta 8GT/s x4"
+  },
+  "card_identity": {
+    "both": "NVIDIA GeForce RTX 3090 Ti, device id 0x220310DE, VBIOS 94.02.A0.00.01, board part 900-1G136-2505-RF2, GPU part 2203-350-A1",
+    "lnkcap_register": "0x0000293f on both, read with setpci",
+    "sysfs_max_link": "16.0 GT/s x16 on both",
+    "differences": "serial and system Board ID only (0x400 vs 0x800)",
+    "lnkcap2_note": "lspci's differing printed speed for 04:00.0 comes from LNKCAP2 at offset 0xa8 (0x001e0003 vs 0x001f0004), the list of supported speeds, not from the card's own capability"
+  },
+  "health": {
+    "kernel": "no AER, retrain, badTLP, or Xid entries; LnkCtl shows ASPM disabled on every bridge and both endpoints",
+    "nvidia_counters": "Replays Since Reset 0 and Replay Number Rollovers 0 on both GPUs",
+    "idle_state": "both cards at P8 and 210 MHz, which is why both read 2.5 GT/s while idle",
+    "dmesg_window": "the ring buffer covers only the last ~1.8 hours of uptime"
+  },
+  "measured_effect": {
+    "lane_A_gpu0": "2.9 GB/s host->device, pcie_frac 0.08",
+    "lane_B_gpu1": "26.2 GB/s host->device, pcie_frac 0.55"
+  },
+  "vendor_sources": [
+    "https://www.asus.com/motherboards-components/motherboards/tuf-gaming/tuf-gaming-b550-plus-wifi-ii/techspec/",
+    "https://dlcdnets.asus.com/pub/ASUS/mb/SocketAM4/TUF_GAMING_B550-PLUS_WIFI_II/E22526_TUF_GAMING_B550-PLUS_WI-FI_II_V2_WEB.pdf"
+  ],
+  "non_claims": [
+    "No software change was attempted: the lane count is board wiring and switch-port capability, so a retrain, an ASPM policy change, or a driver option cannot widen the link.",
+    "No physical swap was performed or instructed.",
+    "No transfer bandwidth was measured on this host beyond the engine's own startup PCIe probe.",
+    "The dmesg window covers only the last ~1.8 hours, so older link errors would not appear."
+  ]
+}

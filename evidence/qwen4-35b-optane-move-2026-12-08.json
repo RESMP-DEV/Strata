@@ -1,0 +1,202 @@
+{
+  "schema": "strata-evidence-v1",
+  "recorded_at": "2026-12-08T01:05:00Z",
+  "title": "Qwen4-35B moved off the rotational USB HDD onto the Intel Optane DC, with the media class established by live probe",
+  "question": "Did we actually test it or no? Because I am looking at it and it's an optane drive. We should move the 35B because I don't know why we ever thought we wanted to put that onto an HDD.",
+  "direct_answer": "We had not tested it. The earlier 'no true Optane on this host' claim came from a reseller listing, not from a probe, and it was wrong: /dev/nvme0 on B550 is an Intel Optane DC (PCI 8086:2701, lspci prints '[Optane]'), with a QD1 4 KiB direct random-read mean of 13.27 us against 57.73 us for the root NAND and 3676.72 us for the HDD. Qwen4-35B has now been moved off the HDD: both serving shards (23,664,328,800 B trunk and 11,520,258,240 B PLE table) were copied to /mnt/optane, verified byte-identical by sha256, the two serving lanes were repointed and restarted, and both answer real completions from the Optane path.",
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --name=r4k --ioengine=libaio --direct=1 --bs=4k --rw=randread --iodepth=1 --numjobs=1 --size=2G --runtime=15 --time_based",
+    "role": "live 3D XPoint versus NAND versus HDD media-class discriminator on B550"
+  },
+  "live_probe_2026_12_08": {
+    "host": "b550-zt",
+    "machine_id": "27e232eefb5743a48455b58e0fb997a0",
+    "lsblk": [
+      {
+        "name": "sda",
+        "size": "21.8T",
+        "rota": 1,
+        "tran": "usb",
+        "model": "Sabrent Disk Dev",
+        "serial": "0000V2993TP6",
+        "mount": "/mnt/resmp-24tb",
+        "free": "14T"
+      },
+      {
+        "name": "nvme0n1",
+        "size": "698.6G",
+        "rota": 0,
+        "tran": "nvme",
+        "model": "ET000750KWJTF",
+        "serial": "PHKS826300DP750BGN",
+        "rev": "4ICSHPK3",
+        "mount": "/mnt/optane",
+        "free": "686G",
+        "fs": "xfs"
+      },
+      {
+        "name": "nvme1n1",
+        "size": "3.6T",
+        "rota": 0,
+        "tran": "nvme",
+        "model": "CT4000P3PSSD8",
+        "serial": "2429E8BBB72E",
+        "rev": "P9CR40D",
+        "mount": "/",
+        "free": "574G",
+        "fs": "ext4"
+      }
+    ],
+    "lspci": "05:00.0 Non-Volatile memory controller [0108]: Intel Corporation NVMe Datacenter SSD [Optane] [8086:2701]",
+    "sysfs_vendor_device": {
+      "nvme0": "0x8086:0x2701",
+      "nvme1": "0x0c0a9:0x5421"
+    },
+    "smartctl_nvme0": {
+      "model_number": "ET000750KWJTF",
+      "serial_number": "PHKS826300DP750BGN",
+      "pci_vendor_id": "0x8086",
+      "pci_vendor_subsystem_id": "0x1590",
+      "ieee_oui": "0x5cd2e4 (Intel Corporate)",
+      "nvme_version": "<1.2",
+      "namespace_size": 750156374016,
+      "supported_power_states": "single state, St 0, 18.00 W, no APST",
+      "smart_health": "PASSED, Critical Warning 0x00, Available Spare 100%"
+    },
+    "fio_qd1_4k_randread": [
+      {
+        "device": "Optane ET000750KWJTF (8086:2701) /mnt/optane",
+        "iops": 59094.0,
+        "mean_us": 13.27,
+        "p50_us": 12.99,
+        "p99_us": 18.82,
+        "max_us": 69.61,
+        "bw_MiB_s": 230.8
+      },
+      {
+        "device": "NAND CT4000P3PSSD8 (c0a9:5421) root NVMe",
+        "iops": 16204.0,
+        "mean_us": 57.73,
+        "p50_us": 57.6,
+        "p99_us": 60.16,
+        "max_us": 4480.74,
+        "bw_MiB_s": 63.3
+      },
+      {
+        "device": "HDD ST24000DM001-3Y7103 (usb) /mnt/resmp-24tb",
+        "iops": 271.0,
+        "mean_us": 3676.72,
+        "p50_us": 3260.42,
+        "p99_us": 9371.65,
+        "max_us": 58546.16,
+        "bw_MiB_s": 1.1
+      }
+    ],
+    "discriminator_verdict": "13.27 us mean is the 3D XPoint range (10-15 us); the same host's 3D NAND (TLC vs QLC not empirically split) measured 57.73 us and the HDD 3676.72 us. 4.35x faster p50 than NAND, 241x faster p50 than the HDD.",
+    "independent_second_probe": "A concurrent agent's live probe on the same host measured 59,363 IOPS / 13.22 us mean / 12.99 us p50 for ET000750KWJTF and 16,463 IOPS / 56.85 us mean for CT4000P3PSSD8, in evidence/b550-p4800x-optane-live-verification-2026-12-08.json. Two probes agree."
+  },
+  "false_claim_provenance": {
+    "source_record": "evidence/b550-p4800x-device-identity-2026-10-20.json",
+    "mechanism": "line 27 recorded the media as coming from 'two independent reseller listings for the same SKU give TLC, 10 DWPD, 575K/580K IOPS'; the agent never ran lspci -nn or a latency probe. The listing auto-filled TLC and the record asserted 'not 3D XPoint'.",
+    "second_laundering": "On 2026-12-08 an agent without B550 socket access read that stale JSON, promoted it to a verified receipt claim, and codified 'Optane' and '3D XPoint' into retired_names in scripts/storage_device_manifest.json, which is what made the wrong answer load-bearing.",
+    "amendments_made": [
+      "evidence/b550-p4800x-device-identity-2026-10-20.json: correction.status RETRACTED, media corrected to 3D XPoint, retraction block and strata_storage_measurement declaration added",
+      "evidence/b550-optane-cold-kv-2026-10-20.json: the 'not an Optane and not 3D XPoint' note amended in place, retraction block and declaration added",
+      "evidence/kv-b550-implementation-2026-10-20.json: the same note amended in place, retraction block and declaration added"
+    ],
+    "guard_now_refuses_it": "scripts/storage_device.py rule D6 rejects a specific solid-state media_class, or a retired Optane/3D XPoint name, unless media_identity.status is 'measured' with a primary_id, evidence and a numeric QD1 4 KiB discriminator; and it rejects an Intel Optane PCI id labelled as non-3d-xpoint."
+  },
+  "migration": {
+    "from": "/mnt/resmp-24tb (rotational USB HDD, /dev/sda1)",
+    "to": "/mnt/optane (Intel Optane DC 3D XPoint, /dev/nvme0n1p2, xfs)",
+    "serving_shards": [
+      {
+        "file": "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "role": "--native trunk",
+        "bytes": 23664328800,
+        "sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76",
+        "verified": "sha256 of source equals sha256 of destination"
+      },
+      {
+        "file": "Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "role": "--ple-gguf PLE n-gram table",
+        "bytes": 11520258240,
+        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+        "verified": "sha256 of source equals sha256 of destination"
+      }
+    ],
+    "repointed_configs": [
+      "/home/kearm/strata-scratch/qwen4-35b/server.json",
+      "/home/kearm/strata-scratch/qwen4-35b/server-b.json"
+    ],
+    "config_backups": "server.json.pre-optane-move and server-b.json.pre-optane-move beside the originals",
+    "restart": "systemctl --user restart strata-qwen4.service strata-qwen4-b.service, both active with NRestarts=0 and ExecMainStatus=0",
+    "engine_started_line_proves_path": "[strata] 2026-12-08 00:55:02 engine started: ... --native /mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf --ple-gguf /mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf ...",
+    "health_after_move": "port 18081 /health -> 200 status ok, loaded true, max_context 1048576; port 18082 /health -> 200 same",
+    "real_completions_after_move": [
+      {
+        "lane": "18081",
+        "content": "PONG",
+        "prompt_tok_s": 199.1,
+        "decode_tok_s": 78.2
+      },
+      {
+        "lane": "18082",
+        "content": "reasoning emitted, 24 tokens",
+        "prompt_tok_s": 146.7,
+        "decode_tok_s": 82.1
+      },
+      {
+        "lane": "18081 after HDD blob deletion",
+        "content": "PONG",
+        "prompt_tok_s": 61.3,
+        "decode_tok_s": 81.1
+      }
+    ],
+    "hdd_source_removed": "the two serving blobs (23,664,328,800 B and 11,520,258,240 B) were deleted from the HDD cache after the Optane copies were verified and the lanes were answering from them",
+    "offline_artifacts": {
+      "bf16_source": "/mnt/resmp-24tb/hf-weights/Qwen_Qwen4-35B-A3B, 106 GB, copy to /mnt/optane/hf-weights started at 00:57:19 and was still running at record time",
+      "mxfp4_build": "/mnt/resmp-24tb/qwen4-35b-a3b-mxfp4, 76 GB, copy to /mnt/optane/builds queued in the same script",
+      "scratch": "/home/kearm/strata-scratch/qwen4-35b, 2.3 GB (pack-iq 2.2 GB, tokenizer, server configs, logs, calibration .pt), copy to /mnt/optane/strata-scratch queued in the same script"
+    }
+  },
+  "verification": {
+    "sha256_copy_equality": "both serving shards, source sha256 equals destination sha256",
+    "unit_state": "systemctl --user is-active returned active for both lanes; NRestarts=0",
+    "health": "HTTP 200 on 18081 and 18082 with loaded true",
+    "completion": "real chat completion returned content PONG after the move and again after the HDD blobs were deleted",
+    "storage_device_guard": "python3 scripts/check_storage_device.py exit 0 after the amendments"
+  },
+  "non_claims": [
+    "No end-to-end throughput comparison against the HDD placement was run; the decode and prefill rates above are single samples on the Optane placement, not a controlled A/B against the previous HDD placement.",
+    "The offline BF16, MXFP4 and scratch copies were still running when this record was written and are not yet verified by sha256 or removed from the HDD.",
+    "The 24 TB disk behind /mnt/resmp-24tb is a rotational USB-attached drive reporting the bridge identity 'Sabrent Disk Dev'; the backing drive identity ST24000DM001-3Y7103 / ZXA0LXNV comes from a prior inventory record, not from a live SMART read in this turn, because smartctl on /dev/sda was denied without root on the first attempt.",
+    "This turn did not change the --ple-io ram setting; whether direct reads from the Optane beat locking the table into host RAM is a separate measurement that has not been taken.",
+    "The two live probes were run by different agents but are not fully independent in tooling: both used fio with the same flags on the same host."
+  ],
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {
+        "name": "non-expert tensors (788 of the 911 in shard 1)",
+        "bytes": 2964966912
+      },
+      {
+        "name": "expert pool blk.0-40 after the 25 percent prune",
+        "bytes": 9468624896
+      }
+    ],
+    "streamed_terms": [
+      {
+        "name": "per_layer_token_embd.weight",
+        "bytes": 11520258240
+      }
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953850048
+  }
+}

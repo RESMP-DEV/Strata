@@ -120,5 +120,30 @@
     "The dymoo band-sensitivity study measures quantization bit sensitivity, not pruning sensitivity, so it does not validate or invalidate our pruning mask.",
     "No payload was downloaded and no quantization was run; every size and quality number here is transcribed from the cited publisher or community source.",
     "Our own Strata pack quality was measured on only 36 prompts and 5,760 tokens, which is too small to rank against the community ladder."
+  ],
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {"name": "UD-Q4_K_M trunk weights, 23.66 GB, transcribed from this file's own stated GB figure for that one deployment and not re-measured here; the other variants in this landscape are not declared here", "bytes": 23660000000}
+    ],
+    "streamed_terms": [
+      {"name": "per_layer_token_embd.weight (engram n-gram table), 11.52 GB, transcribed from this file's own stated GB figure for that one deployment and not re-measured here; the other variants in this landscape are not declared here", "bytes": 11520000000}
+    ],
+    "resident_total_bytes": 23660000000,
+    "total_bytes": 35180000000,
+    "basis": "This file's own note under unsloth.measured_ladder states that our current UD-Q4_K_M deployment is 35.18 GB total, which is 23.66 trunk plus 11.52 engram. The resident term is the trunk and the streamed term is the engram n-gram table, which is read from its GGUF by row and is never a device-resident weight. Bytes are converted from the stated GB figures at 1 GB = 1,000,000,000 bytes, so resident_total_bytes plus the streamed term equals total_bytes. These values are transcribed from this file's stated GB figures for that one deployment and are not re-measured here; the other variants in this landscape are not declared here."
+  },
+  "corrections": [
+    {
+      "id": "P0-KV-BUDGET-FIELD",
+      "subject": "the 7.14 MiB per 1K context KV figure is a stale budget field",
+      "original_claim": "kv_mib_per_1k_ctx: 7.14",
+      "corrected_claim": "5.625 MiB per 1024 cells, from 576 B per cell per layer across the 10 QSA layers of the served Qwen4-35B-A3B geometry. The 7.14 figure leaves only 4.43 GiB against 6.19 GiB of dense BF16 weights, which does not reconcile with the card accounting.",
+      "why": "a budget estimate was carried as if it were a measurement of the served geometry",
+      "still_open": "none; the canonical value is recorded in evidence/b550-optuna-and-kv-correction-2026-12-10.json",
+      "probe": "none",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    }
   ]
 }

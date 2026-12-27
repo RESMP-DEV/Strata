@@ -12,7 +12,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_deepseek_contracts
+import check_deepseek_contracts  # noqa: E402
 
 
 class CheckDeepSeekContractsTest(unittest.TestCase):
@@ -29,7 +29,8 @@ class CheckDeepSeekContractsTest(unittest.TestCase):
         self.assertIn("data/deepseek_v41_manifest.json", " ".join(planned[0]))
         configure = " ".join(planned[1])
         self.assertIn("--fresh", configure)
-        self.assertIn("src/deepseek", configure)
+        self.assertIn("engine", configure)
+        self.assertIn("-DSTRATA_BUILD_TESTS=ON", configure)
         build = " ".join(planned[2])
         self.assertIn("deepseek_geometry_test", build)
         self.assertIn("deepseek_candidate_select_test", build)

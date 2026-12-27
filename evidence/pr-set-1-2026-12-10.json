@@ -1,0 +1,561 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record PR set 1 (b4fb46022..e4718c0a7): six host-side items and five repair commits across docs reference scanning, measurement receipts, KV file store locking/opt-in direct I/O, queue admission ordering, opt-in whole-request deadline, and opt-in bounded SIGTERM drain in docs/architecture.md and evidence/pr-set-1-2026-12-10.json.",
+  "recorded_at": "2026-12-11T01:02:00Z",
+  "agent": "Gemini 4 Hydrogen documentation worker",
+  "scope": "Documentation and durable evidence only in this pass. Records the thirteen commits landed on main from b4fb46022 to e4718c0a7 across scripts/, tools/, serve/, src/core/, and include/strata/core/, together with their host-side macOS verification at e4718c0a7 (build/reports/quality/receipt.json) and the six post-edit documentation checks run by this worker. No Strata C++ or Python source was modified in this pass, no GPU/CUDA/HIP/SYCL build or B550 run was performed, no Linux O_DIRECT path was executed, and no B550 service unit was modified or restarted.",
+  "source_revision": "b4fb46022d618a70ba48027f8e60bba1e00f0248",
+  "final_revision": "e4718c0a70efda03b5bbb2f908ce30b6c3131207",
+  "source_dirty": false,
+  "source_dirty_note": "At e4718c0a7 before this documentation pass, the tree was clean (build/reports/quality/receipt.json: source_dirty=false). This pass edits only docs/architecture.md and creates evidence/pr-set-1-2026-12-10.json, left uncommitted in /Users/kearm/Strata for the parent to commit because the shared .git directory is read-only in this sandbox.",
+  "epistemic_status_of_this_receipt": {
+    "commits": "verified, read directly from git log b4fb46022..e4718c0a7 on /Users/kearm/Strata.",
+    "final_gate_verification": "verified, read directly from build/reports/quality/receipt.json and build/reports/quality/logs/*.log at e4718c0a7 (source_dirty=false), plus live unittest test-case counts on the main checkout.",
+    "earlier_unit_verification": "verified by parent session in the unit context and build/reports/pr-set-1-2026-12-10/docs-review-section.txt; the pre-repair logs (902 serve tests after 633a6c992, 926 inside the gate at 4e7624994, 15 of 16 runs of the targeted admission/image set, 8 consecutive runs after e4718c0a7) are cited to those parent records because build/reports/quality/receipt.json holds the final e4718c0a7 gate run.",
+    "documentation_checks": "verified live in this pass by running the six step-4 commands after writing both owned files.",
+    "worker_reports_and_review": "observed, untrusted inputs under build/reports/pr-set-1-2026-12-10/ used for worker run IDs, outcomes, and implementation detail; the parent session replayed verification commands before committing each step."
+  },
+  "inputs": {
+    "quality_receipt": "build/reports/quality/receipt.json",
+    "quality_logs": [
+      "build/reports/quality/logs/serve-tests.log",
+      "build/reports/quality/logs/script-tests.log",
+      "build/reports/quality/logs/kv-coordinator.log",
+      "build/reports/quality/logs/docs-index.log",
+      "build/reports/quality/logs/measurement-receipt.log",
+      "build/reports/quality/logs/compression-tools.log"
+    ],
+    "brief": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt",
+    "review_summary": "build/reports/pr-set-1-2026-12-10/docs-review-section.txt",
+    "review_report": "build/reports/pr-set-1-2026-12-10/neon-review.txt",
+    "review_status": "build/reports/pr-set-1-2026-12-10/neon-review-status.json",
+    "worker_reports": [
+      "build/reports/pr-set-1-2026-12-10/wa.txt",
+      "build/reports/pr-set-1-2026-12-10/wb3.txt",
+      "build/reports/pr-set-1-2026-12-10/wb4a.txt",
+      "build/reports/pr-set-1-2026-12-10/wc2.txt",
+      "build/reports/pr-set-1-2026-12-10/wd.txt",
+      "build/reports/pr-set-1-2026-12-10/wra.txt",
+      "build/reports/pr-set-1-2026-12-10/wrb.txt",
+      "build/reports/pr-set-1-2026-12-10/wrr.txt",
+      "build/reports/pr-set-1-2026-12-10/wrs.txt",
+      "build/reports/pr-set-1-2026-12-10/wrs2.txt"
+    ],
+    "worker_status_files": [
+      "build/reports/pr-set-1-2026-12-10/wa.txt.status.json",
+      "build/reports/pr-set-1-2026-12-10/wb.txt.status.json",
+      "build/reports/pr-set-1-2026-12-10/wb1.txt.status.json",
+      "build/reports/pr-set-1-2026-12-10/wb2.txt.status.json",
+      "build/reports/pr-set-1-2026-12-10/wc.txt.status.json",
+      "build/reports/pr-set-1-2026-12-10/wc2.txt.status.json",
+      "build/reports/pr-set-1-2026-12-10/wd.txt.status.json"
+    ]
+  },
+  "commits": [
+    {
+      "hash": "33f34ccc6bc9675aebb04f2b2b28d36f25f0474c",
+      "short_hash": "33f34ccc6",
+      "subject": "feat(docs): fail on dangling documentation references",
+      "item": "T1-16a docs reference scanner",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "scripts/check_docs.py",
+        "scripts/tests/test_check_docs.py"
+      ],
+      "test_files": [
+        "scripts/tests/test_check_docs.py"
+      ],
+      "test_count_at_commit": 14,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt; build/reports/pr-set-1-2026-12-10/wd.txt",
+      "summary": "Added docs-references check to scripts/check_docs.py scanning source trees for docs/<path>.md citations, initially allowlisting 11 absent cited documents (4 known plus 7 found by sweep) and failing on unallowlisted missing docs, allowlisted docs that now exist, or allowlisted docs with zero citations."
+    },
+    {
+      "hash": "f74b22090a5e38c53f3320a387839316b029e3a4",
+      "short_hash": "f74b22090",
+      "subject": "feat: add the measurement receipt schema, validator, pair checker and verdict",
+      "item": "P1/P2/P3 measurement receipt tooling",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "tools/measurement_receipt.py",
+        "tools/test_measurement_receipt.py"
+      ],
+      "test_files": [
+        "tools/test_measurement_receipt.py"
+      ],
+      "test_count_at_commit": 24,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt; build/reports/pr-set-1-2026-12-10/wa.txt",
+      "summary": "Added strata-measurement-receipt-v1 schema with validate (naming every missing or ill-typed field), verify-pair (refusing engine/model digest, resolved flag, host, clock, or thermal mismatches), and verdict (two-SE rule, refusing full range as noise band, sd_from_range supporting d2(3)=1.693 and d2(5)=2.326 only)."
+    },
+    {
+      "hash": "6862e5cffef71d0b7d4ab036e2cc672b711d49d9",
+      "short_hash": "6862e5cff",
+      "subject": "feat: refuse an incomplete measurement receipt at the repository gate",
+      "item": "P1/P2/P3 measurement receipt gate",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "scripts/check_measurement_receipt.py",
+        "scripts/strata.py",
+        "scripts/tests/test_check_measurement_receipt.py"
+      ],
+      "test_files": [
+        "scripts/tests/test_check_measurement_receipt.py"
+      ],
+      "test_count_at_commit": 7,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt; build/reports/pr-set-1-2026-12-10/wa.txt",
+      "summary": "Added scripts/check_measurement_receipt.py to refuse incomplete v1 receipts, run built-in contract self-tests, and sweep evidence/ for strata-measurement-receipt-v1 receipts without judging legacy receipts; wired self-test and tools.test_measurement_receipt into scripts/strata.py (just quality)."
+    },
+    {
+      "hash": "28a26cddcfc306e93727c20b3b556037ea0d4058",
+      "short_hash": "28a26cddc",
+      "subject": "fix: point the KV tier config messages at the live engine lines",
+      "item": "T1-06 KV tier config line-cite hygiene",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "scripts/check_kv_tier_config.py",
+        "scripts/tests/test_check_kv_tier_config.py"
+      ],
+      "test_files": [
+        "scripts/tests/test_check_kv_tier_config.py"
+      ],
+      "test_count_at_head": 24,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/wc2.txt; live unittest discovery on scripts/tests/test_check_kv_tier_config.py",
+      "summary": "Updated three stale line cites in scripts/check_kv_tier_config.py to src/program/generate.cpp:6237-6254 and :3132-3137 and added cite assertions to its self-test and unit tests."
+    },
+    {
+      "hash": "45ff3d9bcbfef8aac1cf253052e5659665c2fb7a",
+      "short_hash": "45ff3d9bc",
+      "subject": "fix: lock the KV file store to one writer and add opt-in direct I/O",
+      "item": "T1-06 KV file store writer lock and opt-in direct I/O",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "include/strata/core/kv_file_store.hpp",
+        "scripts/check_kv_coordinator.py",
+        "src/core/kv_file_store.cpp",
+        "src/core/kv_file_store_test.cpp"
+      ],
+      "test_files": [
+        "src/core/kv_file_store_test.cpp"
+      ],
+      "test_count_source": "build/reports/quality/logs/kv-coordinator.log (10 ctest tests including kv_file_store_test and kv_coordinator_wait_test)",
+      "summary": "Added default-on non-blocking exclusive flock at open (refusing second writer with path, closing in destructor, non-copyable), opt-in STRATA_KV_STORE_DIRECT (off by default; second O_DIRECT descriptor for group payload only with 4096-aligned buffer and fallback reason in mode_note()), and added kv_coordinator_wait_test to scripts/check_kv_coordinator.py."
+    },
+    {
+      "hash": "633a6c992d279e42661582a1f232b44ed5868fca",
+      "short_hash": "633a6c992",
+      "subject": "fix: take one queue slot per request before any work, on text and image routes",
+      "item": "T1-01 and T1-02 queue admission before prepare and image admission",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "serve/images.py",
+        "serve/server.py",
+        "serve/test_admit_before_prepare.py",
+        "serve/test_image_admission.py"
+      ],
+      "test_files": [
+        "serve/test_admit_before_prepare.py",
+        "serve/test_image_admission.py"
+      ],
+      "test_count_source": "serve/test_admit_before_prepare.py (10 tests at e4718c0a7) and serve/test_image_admission.py (8 tests at e4718c0a7) via live unittest load",
+      "summary": "Moved queue slot admission before svc.load() and svc.prepare() across OpenAI chat, /v1/responses, and Anthropic handlers with one queue_state released once in finally; updated Service.load(queue_state) not to double-admit; routed image jobs through the same admit/release with 429 and Retry-After on full queue."
+    },
+    {
+      "hash": "11848bba04b66a3a2b597634786b8c73fdaaaade",
+      "short_hash": "11848bba0",
+      "subject": "feat: add an opt-in whole-request deadline",
+      "item": "T1-05 opt-in whole-request deadline",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "serve/server.py",
+        "serve/test_request_deadline.py"
+      ],
+      "test_files": [
+        "serve/test_request_deadline.py"
+      ],
+      "test_count_at_commit": 7,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt; build/reports/pr-set-1-2026-12-10/wb4a.txt",
+      "summary": "Added STRATA_REQUEST_DEADLINE_S (default 0, off) enforced inside the existing client-watcher thread without adding threads or timers; when off, the watcher and wait loops take the same branches as before."
+    },
+    {
+      "hash": "4e76249941dd74542f9882b8170a39fd1933d55e",
+      "short_hash": "4e7624994",
+      "subject": "feat: add an opt-in bounded drain on SIGTERM",
+      "item": "T1-04 opt-in bounded SIGTERM drain",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "serve/server.py",
+        "serve/test_sigterm_drain.py"
+      ],
+      "test_files": [
+        "serve/test_sigterm_drain.py"
+      ],
+      "test_count_at_commit": 7,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt",
+      "summary": "Added STRATA_DRAIN_S (default 0, off); when off, SIGTERM takes the previous path with the closer sequence moved verbatim into run_closers(); when on, new inference requests are refused with 503, in-flight requests are waited for up to the bound, closers run, and a second signal exits at once."
+    },
+    {
+      "hash": "aa2b9f9320aa15876d0c7afba0804bb5659c43dc",
+      "short_hash": "aa2b9f932",
+      "subject": "fix: refuse ill-formed receipts, unmatched pairs and mis-scaled dispersion",
+      "item": "P1/P2/P3 repair round",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "scripts/check_measurement_receipt.py",
+        "scripts/tests/test_check_measurement_receipt.py",
+        "tools/measurement_receipt.py",
+        "tools/test_measurement_receipt.py"
+      ],
+      "test_files": [
+        "tools/test_measurement_receipt.py",
+        "scripts/tests/test_check_measurement_receipt.py"
+      ],
+      "test_count_at_head": {
+        "tools.test_measurement_receipt": 38,
+        "test_check_measurement_receipt": 10
+      },
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/docs-review-section.txt; build/reports/pr-set-1-2026-12-10/wrr.txt; live unittest count",
+      "summary": "Refused non-finite numbers and non-positive dispersion, required range dispersion_sd to match sd_from_range, tightened verify-pair workload/rig/self-pair/arm_order checks, rescaled SE dispersion to comparison reps, used Welch formula for unequal-SD unpaired bars, refused unknown methods, and swept real temporary fixtures in test_check_measurement_receipt.py."
+    },
+    {
+      "hash": "db851713b95f5c4107816dd68068b5755d975a2d",
+      "short_hash": "db851713b",
+      "subject": "fix: guard the aligned buffer per platform and stop reading a stale errno",
+      "item": "T1-06 repair round",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "include/strata/core/kv_file_store.hpp",
+        "src/core/kv_file_store.cpp",
+        "src/core/kv_file_store_test.cpp"
+      ],
+      "test_files": [
+        "src/core/kv_file_store_test.cpp"
+      ],
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/wrs.txt; build/reports/quality/logs/kv-coordinator.log",
+      "summary": "Guarded AlignedBuffer per platform (POSIX aligned_alloc, Windows _aligned_malloc), checked negative returns before errno with EINTR retries and explicit short read/write on zero-length transfers, and added 4096-byte geometry tests asserting live fcntl descriptor flags where O_DIRECT exists."
+    },
+    {
+      "hash": "b559c28fab8520eee8dd62770681034e8442fc61",
+      "short_hash": "b559c28fa",
+      "subject": "fix: close the blind spots of the documentation reference scanner",
+      "item": "T1-16a repair round",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "scripts/check_docs.py",
+        "scripts/tests/test_check_docs.py"
+      ],
+      "test_files": [
+        "scripts/tests/test_check_docs.py"
+      ],
+      "test_count_at_head": 24,
+      "test_count_source": "build/reports/pr-set-1-2026-12-10/wrs2.txt; live unittest discovery on scripts/tests/test_check_docs.py",
+      "summary": "Expanded scanner to docs/ and root/source markdown, matched boundary-delimited references case-insensitively on extension, resolved names case-sensitively against directory entries, normalized dot segments, rejected '..', checked heading-slug anchors, wired into check_all(), and allowlisted 12th absent cited document docs/dspark.md (75 citing-file entries)."
+    },
+    {
+      "hash": "51f69fe0c677a726ba7120e92a4cb11afb919607",
+      "short_hash": "51f69fe0c",
+      "subject": "fix: make the SIGTERM drain safe for in-flight work and for every signal sequence",
+      "item": "T1-04 repair round",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "serve/server.py",
+        "serve/test_image_admission.py",
+        "serve/test_sigterm_drain.py"
+      ],
+      "test_files": [
+        "serve/test_sigterm_drain.py",
+        "serve/test_image_admission.py"
+      ],
+      "test_count_at_head": {
+        "serve.test_sigterm_drain": 17,
+        "serve.test_image_admission": 8
+      },
+      "test_count_source": "live unittest load at e4718c0a7",
+      "summary": "Routed signals arriving after shutdown starts through the immediate kill path with 5 s wait after kill(), prevented second HTTP status lines on started SSE streams, tracked image/slot/load work in drain in-flight count, refused new /load and /v1/load during drain, and restored /v1/responses 503 without extra Retry-After."
+    },
+    {
+      "hash": "e4718c0a70efda03b5bbb2f908ce30b6c3131207",
+      "short_hash": "e4718c0a7",
+      "subject": "fix: bound every request by the deadline and scope the drain's re-queue to the drain",
+      "item": "T1-05 and T1-01/T1-02/T1-04 repair round",
+      "status": "implemented and exercised by host tests; not measured on real hardware",
+      "files": [
+        "serve/images.py",
+        "serve/server.py",
+        "serve/test_admit_before_prepare.py",
+        "serve/test_image_admission.py",
+        "serve/test_request_deadline.py"
+      ],
+      "test_files": [
+        "serve/test_request_deadline.py",
+        "serve/test_admit_before_prepare.py",
+        "serve/test_image_admission.py"
+      ],
+      "test_count_at_head": {
+        "serve.test_request_deadline": 12,
+        "serve.test_admit_before_prepare": 10,
+        "serve.test_image_admission": 8
+      },
+      "test_count_source": "live unittest load at e4718c0a7",
+      "summary": "Extended STRATA_REQUEST_DEADLINE_S to image jobs and engine load wait, returned 503 bound-error shape on pre-byte deadline expiry with outcome='deadline', confined MCP round-2 admission bypass to active drain, fixed Service subclass QueueFull lookup in serve/images.py, and removed two test races in serve/test_admit_before_prepare.py."
+    }
+  ],
+  "verification": {
+    "final_quality_gate": {
+      "command": "just quality",
+      "revision": "e4718c0a70efda03b5bbb2f908ce30b6c3131207",
+      "exit_code": 0,
+      "aggregate_passed": true,
+      "check_count": 27,
+      "source_dirty": false,
+      "source": "build/reports/quality/receipt.json",
+      "groups": [
+        {
+          "check": "serve-tests",
+          "exit_code": 0,
+          "ran": 945,
+          "skipped": 11,
+          "elapsed_seconds": 343.233,
+          "result": "OK",
+          "source": "build/reports/quality/logs/serve-tests.log"
+        },
+        {
+          "check": "script-tests",
+          "exit_code": 0,
+          "ran": 243,
+          "elapsed_seconds": 4.207,
+          "result": "OK",
+          "source": "build/reports/quality/logs/script-tests.log"
+        },
+        {
+          "check": "kv-coordinator",
+          "exit_code": 0,
+          "ctest_ran": 10,
+          "ctest_passed": 10,
+          "elapsed_seconds": 0.45,
+          "includes": [
+            "kv_file_store_test",
+            "kv_coordinator_wait_test"
+          ],
+          "source": "build/reports/quality/logs/kv-coordinator.log"
+        },
+        {
+          "check": "measurement-receipt",
+          "exit_code": 0,
+          "result": "PASS measurement-receipt: the built-in contract cases pass",
+          "source": "build/reports/quality/logs/measurement-receipt.log"
+        },
+        {
+          "check": "docs-index",
+          "exit_code": 0,
+          "allowed_absent_docs": 12,
+          "citing_file_entries": 75,
+          "result": "PASS (5 sub-checks including docs-references)",
+          "source": "build/reports/quality/logs/docs-index.log"
+        },
+        {
+          "check": "compression-tools",
+          "exit_code": 0,
+          "ran": 199,
+          "skipped": 3,
+          "elapsed_seconds": 12.745,
+          "includes": [
+            "tools.test_measurement_receipt (38 tests)"
+          ],
+          "source": "build/reports/quality/logs/compression-tools.log"
+        },
+        {
+          "check": "resident-budget",
+          "exit_code": 0,
+          "source": "build/reports/quality/receipt.json"
+        },
+        {
+          "check": "storage-device",
+          "exit_code": 0,
+          "source": "build/reports/quality/receipt.json"
+        }
+      ]
+    },
+    "earlier_unit_runs": [
+      {
+        "stage": "after queue admission (633a6c992)",
+        "command": "serve test suite",
+        "exit_code": 0,
+        "ran": 902,
+        "source": "parent session context; build/reports/pr-set-1-2026-12-10/brief-docs-full.txt"
+      },
+      {
+        "stage": "at SIGTERM drain (4e7624994)",
+        "command": "just quality (serve-tests group)",
+        "exit_code": 0,
+        "ran": 926,
+        "source": "parent session context; build/reports/pr-set-1-2026-12-10/brief-docs-full.txt"
+      },
+      {
+        "stage": "pre-repair targeted admission and image runs",
+        "command": "targeted admission and image test sets (16 runs)",
+        "passed_runs": 15,
+        "total_runs": 16,
+        "note": "1 unreproduced failure later traced by reviewer to a test race removed in e4718c0a7; targeted set then passed 8 consecutive runs",
+        "source": "build/reports/pr-set-1-2026-12-10/brief-docs-full.txt; build/reports/pr-set-1-2026-12-10/docs-review-section.txt"
+      }
+    ],
+    "documentation_step_checks": [
+      {
+        "command": "python3 scripts/check_docs.py",
+        "exit_code": 0,
+        "result": "PASS across all 5 checks; docs-references lists 12 allowed absent docs"
+      },
+      {
+        "command": "python3 scripts/check_resident_budget.py",
+        "exit_code": 0,
+        "result": "PASS resident-budget: no residency budget counts the streamed table"
+      },
+      {
+        "command": "python3 scripts/check_storage_device.py",
+        "exit_code": 0,
+        "result": "PASS"
+      },
+      {
+        "command": "python3 scripts/check_structure.py",
+        "exit_code": 0,
+        "result": "PASS across all 7 structure checks"
+      },
+      {
+        "command": "python3 -m json.tool evidence/pr-set-1-2026-12-10.json",
+        "exit_code": 0,
+        "result": "valid JSON"
+      },
+      {
+        "command": "git diff --check .",
+        "exit_code": 0,
+        "result": "no whitespace errors"
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "topic": "KV file store writer lock default",
+      "decision": "Enable the non-blocking exclusive flock at open by default (src/core/kv_file_store.cpp).",
+      "rationale": "For a single writer it changes nothing on open flags, offsets, or data paths, while refusing a second concurrent writer with the path in the error message."
+    },
+    {
+      "topic": "Opt-in flags for new runtime behavior",
+      "decision": "Keep direct I/O (STRATA_KV_STORE_DIRECT), whole-request deadline (STRATA_REQUEST_DEADLINE_S), and SIGTERM drain (STRATA_DRAIN_S) opt-in and off by default.",
+      "rationale": "Preserves byte-identical default runtime paths per repository rules until live B550 or Linux verification justifies enabling them."
+    },
+    {
+      "topic": "Deliberate default-path edge/error adjustments",
+      "decision": "Accept queue-slot admission before load()/prepare() (633a6c992) and four error-path/edge fixes from the repair round (db851713b, 51f69fe0c, e4718c0a7).",
+      "rationale": "Taking the queue slot before load()/prepare() fixes depth enforcement across all text/image routes (making status['queued'] count a request during load/prepare); buffered transfer loops retry EINTR and report zero-length transfers as short read/write instead of reading stale errno; started SSE streams refuse late second HTTP status lines; a client disconnecting during load wait releases its wait instead of loading the engine."
+    },
+    {
+      "topic": "/v1/responses full-queue refusal body",
+      "decision": "Keep error.type='server_error' with code='queue_full' on /v1/responses full-queue refusals (serve/server.py).",
+      "rationale": "Preserves the exact refusal body that /v1/responses already returned before this unit."
+    },
+    {
+      "topic": "Design-gated items left untouched",
+      "decision": "Do not touch /health readiness status (T1-03), the optimizer gate stage name (P4), the corrections schema (P5), or the single --layer-split deployment default (T1-18b).",
+      "rationale": "All four remain blocked behind design or B550 re-measurement gates."
+    }
+  ],
+  "not_exercised": [
+    "The Linux O_DIRECT path in src/core/kv_file_store.cpp (this macOS host has no O_DIRECT, so the Linux direct branch was compiled only as inactive code and runtime fallback/direct-descriptor paths on Linux ext4/xfs/tmpfs were not run).",
+    "The KV file store flock between two separate OS processes (tested between two open descriptors inside one process in src/core/kv_file_store_test.cpp only).",
+    "Any real Strata engine binary, GPU, CUDA, HIP, SYCL, or B550 execution.",
+    "STRATA_REQUEST_DEADLINE_S and STRATA_DRAIN_S enabled on a live production lane (nothing on the B550 lanes was changed or restarted)."
+  ],
+  "open_items": [
+    "Batch-slot release ordering (T1-19) remains unprobed.",
+    "Enabling STRATA_DRAIN_S or STRATA_REQUEST_DEADLINE_S on the B550 lane units is a live service change that was not made, so both remain off in production until an operator sets them.",
+    "StrataEngine.close() can still take up to its three existing 20 s stages after the STRATA_DRAIN_S bound has passed.",
+    "A slot save sent after a SIGTERM drain began is refused like any other new work, so a session held only in engine RAM and not saved earlier is not saved.",
+    "The anchor check in scripts/check_docs.py follows the common heading-slug rule and may need adjusting for an exotic heading.",
+    "The second MCP round of a multi-round request is refused at a full queue when no drain is running, as it was before this unit."
+  ],
+  "worker_runs": {
+    "process_notes": [
+      "The first worker lane (minimax) corrupted its output three times on the serving step with raw provider tool-call markers and no edit applied (wb, wb1, wb2), so the serving steps were moved to the Google AI Ultra worker lane, where each completed with a full report.",
+      "Sandboxed workers cannot write the shared .git directory, so every commit in this unit was created by the parent in the worker's worktree and cherry-picked onto main."
+    ],
+    "runs": [
+      {
+        "run_id": "20261210-141702-6qrz66dl",
+        "report": "build/reports/pr-set-1-2026-12-10/wa.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wa.txt.status.json",
+        "item": "measurement receipt (P1/P2/P3)",
+        "outcome": "missing_result (exit 65; worker staged commits in alternate git dir /private/tmp/mr-git and produced wa.txt)"
+      },
+      {
+        "run_id": "20261210-141705-01yzxlix",
+        "report": "build/reports/pr-set-1-2026-12-10/wb.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wb.txt.status.json",
+        "item": "serving edge attempt 1",
+        "outcome": "missing_result (exit 65; no edit applied)"
+      },
+      {
+        "run_id": "20261210-143546-rhoi_wzb",
+        "report": "build/reports/pr-set-1-2026-12-10/wb1.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wb1.txt.status.json",
+        "item": "serving edge attempt 2",
+        "outcome": "missing_result (exit 65; raw tool-call markers in output, no edit applied)"
+      },
+      {
+        "run_id": "20261210-144821-uyj2wila",
+        "report": "build/reports/pr-set-1-2026-12-10/wb2.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wb2.txt.status.json",
+        "item": "serving edge attempt 3",
+        "outcome": "missing_result (exit 65; partial edits left in worktree)"
+      },
+      {
+        "run_id": "20261210-141711-iu2vuyzw",
+        "report": "build/reports/pr-set-1-2026-12-10/wc.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wc.txt.status.json",
+        "item": "KV file store attempt 1",
+        "outcome": "missing_result (exit 65; no edit applied)"
+      },
+      {
+        "run_id": "20261210-143551-le47hhw9",
+        "report": "build/reports/pr-set-1-2026-12-10/wc2.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wc2.txt.status.json",
+        "item": "KV file store (T1-06)",
+        "outcome": "completed (exit 0; 6 owned files edited)"
+      },
+      {
+        "run_id": "20261210-141717-wf7srze5",
+        "report": "build/reports/pr-set-1-2026-12-10/wd.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/wd.txt.status.json",
+        "item": "docs scanner (T1-16a)",
+        "outcome": "missing_result (exit 65; edits and patch created in worktree)"
+      },
+      {
+        "run_id": "20261210T234851-bf9a7dd9",
+        "report": "build/reports/pr-set-1-2026-12-10/neon-review.txt",
+        "status_file": "build/reports/pr-set-1-2026-12-10/neon-review-status.json",
+        "lane": "agy-neon-high",
+        "item": "adversarial review of b4fb46022..4e7624994",
+        "outcome": "completed (exit 0; 16 findings reported: 12 defect, 3 risk, 1 nit)"
+      },
+      {
+        "run_id": "not-recorded-in-status-json",
+        "reports": [
+          "build/reports/pr-set-1-2026-12-10/wb3.txt",
+          "build/reports/pr-set-1-2026-12-10/wb4a.txt",
+          "build/reports/pr-set-1-2026-12-10/wra.txt",
+          "build/reports/pr-set-1-2026-12-10/wrb.txt",
+          "build/reports/pr-set-1-2026-12-10/wrr.txt",
+          "build/reports/pr-set-1-2026-12-10/wrs.txt",
+          "build/reports/pr-set-1-2026-12-10/wrs2.txt"
+        ],
+        "lane": "Google AI Ultra / repair workers",
+        "outcome": "completed reports without separate .status.json files in build/reports/pr-set-1-2026-12-10/ (note: wb4b.txt, the drain step report, was first written inside the pr2-serving-edge worktree because its launch used a relative output path, and was copied into that directory by the parent before the commit)"
+      }
+    ]
+  },
+  "non_claims": [
+    "Each of the six items is implemented and exercised by host tests only; none is measured on real hardware, GPU, CUDA, HIP, SYCL, Linux O_DIRECT, or B550.",
+    "No raw storage latency or throughput number and no resident byte total is claimed or altered by this receipt.",
+    "just quality was not re-run in this documentation pass because it writes build/reports/quality/receipt.json outside the two owned paths; the parent ran just quality on clean tree e4718c0a7 (build/reports/quality/receipt.json).",
+    "Pre-repair test totals (902 serve tests after 633a6c992, 926 inside the gate at 4e7624994, 15 of 16 targeted runs) are recorded from parent session context and build/reports/pr-set-1-2026-12-10/docs-review-section.txt rather than separate saved gate receipts.",
+    "scripts/check_measurement_receipt.py sweeps evidence/ only for receipts declaring strata-measurement-receipt-v1 (0 tracked today); no historical evidence receipt was migrated or re-judged."
+  ]
+}

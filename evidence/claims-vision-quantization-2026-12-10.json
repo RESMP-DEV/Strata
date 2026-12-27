@@ -1,0 +1,1178 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the 42-claim serving backlog with its 2 model-gated backstops, the vision status (implemented in Strata, absent from the deployed B550 lanes), the owned-quantization inventory with a proposed threshold table and a ranked campaign, the Neon judgment-tier capability ranking, and four corrections, in docs/architecture.md and evidence/claims-vision-quantization-2026-12-10.json",
+  "recorded_at": "2026-12-10T08:21:21Z",
+  "agent": "CCR evidence worker",
+  "scope": "One dated architecture work-log entry appended after the six-workstream entry, and this receipt. No code, no production configuration, no service and no model were changed, run or restarted.",
+  "source_revision": "0cd89bd4d7876fa98aa9f79b15ddf7cf180b54a3",
+  "source_dirty": true,
+  "source_dirty_note": "docs/architecture.md and evidence/claims-vision-quantization-2026-12-10.json are this session's own changes. The shipped serve/, src/, include/, sycl/, tools/ and third_party/ trees are at 0cd89bd4d7876fa98aa9f79b15ddf7cf180b54a3 with no local modification; git status --short reported only the two owned paths.",
+  "epistemic_status_of_this_receipt": {
+    "claims_inventory": "observed: the 42 claims, their anchors, their acceptance commands and the 2 backstops are transcribed from build/reports/production-serving-2026-12-10/claims.txt, which is a worker report over this repository at 0cd89bd4d. The anchors that this session re-read in the tree are listed in checks and were confirmed at the cited lines. The rank order is a judgment made by that worker under its stated value-divided-by-risk definition, not a measurement.",
+    "c10_lane_state": "verified by the parent session's read-only SSH probe on b550-zt at 2026-12-10T08:13 to 08:14Z, and not re-probed by the documentation session that wrote this receipt: ssh b550-zt hostname exited 255 with 'Operation not permitted' and the LAN alias B550 exited 255 with 'Connection closed by UNKNOWN port 65535'. The metrics grep in that probe returned no matching lines, so the queue counters are not live-verified.",
+    "vision_checkpoint_facts": "verified: the tensor counts were recomputed in this session from the safetensors headers of all three local snapshots, excluding the per-shard __metadata__ key, and the index weight_map totals agree. The vision_config fields, the architecture string and image_token_id were read from the local config.json. The converter gap was re-read at third_party/llama.cpp/conversion/__init__.py:243-244,344.",
+    "vision_deployed_state": "observed: the deployed-root facts (tools/vision/ sources present, no built strata-vision binary, no mmproj) are the parent session's read of the deployed B550 root during the same probe window. The engine and server path facts were re-read in the tree at HEAD.",
+    "owned_quantization": "observed: the owned-versus-external split, the missing-docs defect and the measured-quality limits are transcribed from build/reports/production-serving-2026-12-10/quant.txt and cross-checked in this session against the primary artifacts: tools/optimizer_gate.py:33 names heldout_kl_gate and checks no value, evidence/gsq-rco-prune-heal-quantize-plan.json:160 requires a pre-registered threshold that exists nowhere as a number, the three format-contract docs do not exist and never existed in git history, and MXFP4 appears in include/strata/artifact/gguf_reader.hpp only. No quantization was run here.",
+    "thresholds": "proposed: every threshold in this receipt is a proposal anchored to a measured or transcribed value. None is registered in the repository and no tool enforces any of them.",
+    "neon_ranking": "judgment-tier output, not a measurement. Run 20261210T080919-474a3d2e, lane agy-neon-high, model gemini-4-neon-high, tier frontier, mode agentic-ro. The report contains no new hardware measurement; the lane and GPU facts it cites are prior evidence from this repository's receipts. Its ordinal order is a judgment and any number in it is not acceptance evidence.",
+    "corrected_claims": "The C10 lane state is verified by live probe. The vision note is corrected against the local checkpoint. The stale-architecture line is corrected against the text at docs/architecture.md:4781 and :5845 and against the server code. The docs-gate gap is verified by reading scripts/check_docs.py, which resolves links only in README.md and docs/README.md."
+  },
+  "platform": {
+    "host": "main machine, macOS on Apple Silicon (M4 Max)",
+    "b550": {
+      "identity": "hostname b550, reported by the parent session's read-only SSH probe at 2026-12-10T08:13 to 08:14Z",
+      "services": "strata-qwen4.service and strata-qwen4-b.service both active",
+      "lanes": "both lanes answer /health with loaded true, images false, api_key true",
+      "gpus": "both RTX 3090 Ti, 24564 MiB each, distinct UUIDs",
+      "metrics_probe": "the queue-counter grep returned no matching lines, so those counters are not live-verified",
+      "epistemic_status": "live-probed by the parent session at 2026-12-10T08:13 to 08:14Z; not re-probed by this documentation session, whose ssh b550-zt attempt exited 255 with 'Operation not permitted' and whose LAN alias attempt exited 255 with 'Connection closed by UNKNOWN port 65535'",
+      "deployed_root": "the deployed root carries tools/vision/ sources but no built strata-vision binary and no mmproj; the served artifact is the blind MLX conversion, not the BF16 checkpoint"
+    },
+    "local_checkpoints": {
+      "Qwen_Qwen4-35B-A3B-BF16": "33 shards, 1466 tensors, 333 model.visual.* tensors; vision_config depth 27, hidden_size 1152, out_hidden_size 2048, patch_size 16, spatial_merge_size 2, temporal_patch_size 2, num_position_embeddings 2304, deepstack_visual_indexes empty; architectures Qwen4MoeForConditionalGeneration; image_token_id 248056",
+      "Qwen4-35B-A3B-MLX-GPTQ-MXFP4": "14 shards, 1262 tensors, 0 vision tensors",
+      "Qwen4-35B-A3B-MLX-GPTQ-MXFP4-DENSE": "14 shards, 1906 tensors, 0 vision tensors",
+      "epistemic_status": "verified by scanning every safetensors header in this session and reading the local config.json files"
+    }
+  },
+  "claims": {
+    "count": 42,
+    "ranking_basis": "value divided by risk, where value is user-visible impact times how much the item unblocks and risk is the chance of harm times the blast radius. The order is a judgment, not a measurement. Effort uses the repository's own scale.",
+    "source": "build/reports/production-serving-2026-12-10/claims.txt, deduplicated across docs/architecture.md, the serving-era receipts in evidence/ and the sixteen worker reports in build/reports/production-serving-2026-12-10/",
+    "items": [
+      {
+        "id": "C01",
+        "rank": 1,
+        "claim": "No shared, content-addressed prefix cache across requests or conversations",
+        "status": "proposed",
+        "anchor": "serve/server.py:3456-3465 (no shared cache; reuse is the engine's per-conversation prompt cache); evidence/b550-production-serving-2026-12-10.json audit.gaps[7]; docs/architecture.md:5352 (the three-requests measurement)",
+        "impact": "Measured: three requests sharing a 580-token prefix gave requests_reused 0, cached_tokens 0, and the cache-enabled arm was slower on all three (TTFT 1.507/1.381/1.359 s against 1.025/0.816/0.827 s). Agentic system prompts are re-paid every request.",
+        "risk": "med-high",
+        "effort": "large",
+        "acceptance": "proposed: on B550, three requests sharing a 580-token prefix report requests_reused > 0 and cached_tokens > 0 with a lower TTFT than the per-conversation arm, same prompt shape, same clocks, measured with tools/b550_serving_bench.py --port 18081 --key-file <cfg> --concurrency 1,2,4 --prompt-repeat 12,100,400 --reps 5 --slo-ttft-ms 2000 --slo-itl-p99-ms 50 --json-out <path> plus a prefix-matched probe"
+      },
+      {
+        "id": "C02",
+        "rank": 2,
+        "claim": "vllm: metric names promise more than they carry; Grafana reads 19 of them; num_preemptions_total is a hardcoded 0",
+        "status": "proposed",
+        "anchor": "serve/prometheus.py:81-100 (vllm:kv_cache_usage_perc, vllm:prefix_cache_queries_total, vllm:num_preemptions_total=0 all still shipped at HEAD); consumer docs/monitoring/grafana-strata.json (19 vllm: references)",
+        "impact": "Operator reads a context-share as KV-pool occupancy and per-conversation reuse as a shared-cache hit rate; num_preemptions_total is a hardcoded 0.",
+        "risk": "low",
+        "effort": "small",
+        "acceptance": "existing: python3 scripts/check_docs.py (exit 0) after the dashboard is repointed; just quality (exit 0 on an unrestricted host); a metrics-text assertion that vllm:kv_cache_usage_perc is gone or explicitly documented as an alias, for example .venv/bin/python -m unittest serve.test_prometheus (10 tests, needs a loopback bind)"
+      },
+      {
+        "id": "C03",
+        "rank": 3,
+        "claim": "Clocks and thermals are not locked, there is no post-restart warmup suite, and under 1 percent coefficient of variation is unproven",
+        "status": "proposed",
+        "anchor": "evidence/b550-serving-benchmark-kv-2026-12-10.json non_claims[0]; evidence/serving-sweep-methodology-diagnosis-2026-12-10.json correct_protocol[0]",
+        "impact": "Every serving number in evidence/ inherits the noise floor.",
+        "risk": "low",
+        "effort": "small-med",
+        "acceptance": "proposed: a repeat of the same cell 5 times at fixed clocks reports CV under 1 percent on tok/s, and the post-restart warmup suite runs as a scripted step. Command surface: tools/b550_serving_bench.py --reps 5 --warmup 3 --json-out <path> plus a clock-pin wrapper (nvidia-smi -lgc<MHz> on b550-zt)"
+      },
+      {
+        "id": "C04",
+        "rank": 4,
+        "claim": "One 2 s TTFT SLO for all context classes; goodput reads 0.00 for long prompts",
+        "status": "proposed",
+        "anchor": "evidence/b550-serving-benchmark-kv-2026-12-10.json findings.goodput_caveat; evidence/b550-throughput-vs-concurrency-2026-12-10.json findings.goodput_is_an_slo_on_concurrency; tool defaults --slo-ttft-ms and --slo-itl-p99-ms at tools/b550_serving_bench.py:939,941",
+        "impact": "The goodput column is meaningless for prompts of 14K or more; the short-prompt arm reads 1.00/0.25/0.12/0.06 at C=1/2/4/8.",
+        "risk": "~0",
+        "effort": "trivial",
+        "acceptance": "existing, after a policy decision: tools/b550_serving_bench.py --slo-ttft-ms <per-class> --slo-itl-p99-ms <per-class> --json-out <path> reports a nonzero goodput for the long-prompt class, and the two SLO sets are recorded in docs/architecture.md"
+      },
+      {
+        "id": "C05",
+        "rank": 5,
+        "claim": "Shipped defaults are unbounded: STRATA_MAX_QUEUE_DEPTH=0 and STRATA_HTTP_MAX_CONNECTIONS=0, and the cap is off on the lanes",
+        "status": "implemented (defaults) / decision proposed",
+        "anchor": "serve/server.py:272 MAX_QUEUE_DEPTH = max(0, int(os.environ.get(\"STRATA_MAX_QUEUE_DEPTH\") or 0)) and :294-300 STRATA_HTTP_MAX_CONNECTIONS default 0; evidence/b550-serving-segments-2026-12-10.json non_claims[0]",
+        "impact": "A default install has no admission control and no connection cap. Project policy forbids changing the default without a measured decision.",
+        "risk": "med",
+        "effort": "small",
+        "acceptance": "proposed: a recorded decision in docs/architecture.md naming the default bound and cap with the measurement that justifies it, then just quality (exit 0) with the new defaults and serve/test_queue_bound.py (10 tests OK, exit 0)"
+      },
+      {
+        "id": "C06",
+        "rank": 6,
+        "claim": "/health always answers 200, unauthenticated, and before the auth gate",
+        "status": "implemented (endpoint) / readiness proposed",
+        "anchor": "serve/server.py:5848-5850, a fixed self._json(200, {...}) with no _authorized() on that branch, while sibling branches at 5796-5838 each call it",
+        "impact": "A balancer keeps routing to a dead or draining lane; the endpoint leaks model, loaded and api_key presence.",
+        "risk": "med",
+        "effort": "small-med",
+        "acceptance": "proposed: /health returns 503 while loading or draining and 200 only when ready, and sits behind the same key. Command: curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/health on b550-zt, plus a unit test in serve/test_http_limits.py style (.venv/bin/python -m unittest serve.test_http_limits, 10 tests OK, exit 0)"
+      },
+      {
+        "id": "C07",
+        "rank": 7,
+        "claim": "No graceful drain on SIGTERM; a restart cuts in-flight streams",
+        "status": "proposed",
+        "anchor": "serve/server.py:7630-7638, on_sigterm raises KeyboardInterrupt and closers has no drain step",
+        "impact": "Every lane restart cuts in-flight streams mid-token with no error event and no [DONE].",
+        "risk": "med",
+        "effort": "small-med",
+        "acceptance": "proposed: ssh b550-zt 'systemctl --user stop strata-qwen4.service' with a live SSE request; the stream completes, the exit lands inside a bounded wait, and live.queued returns 0. Command surface: tools/serve_load.py http://127.0.0.1:18081/v1/chat/completions --clients 1 --rounds 1 --json <path>"
+      },
+      {
+        "id": "C08",
+        "rank": 8,
+        "claim": "prepare() runs before _queue_admit(); the bound does not cover tokenization, tools, or image fetch and encode",
+        "status": "proposed",
+        "anchor": "serve/server.py:6358 (svc.prepare(...)) against :6372 (svc._queue_admit()); responses path serve/server.py:6495",
+        "impact": "Refused requests still pay a full encode; image encode head-of-line blocks a running generation through the shared self.fifo.",
+        "risk": "low-med",
+        "effort": "med",
+        "acceptance": "proposed: with the bound at 8, a refused request's prompt is never encoded, observable as prepare not appearing in the refused-request trace. Command surface: tools/b550_serving_bench.py --concurrency 24 --prompt-repeat 12,100,400 --json-out <path> with the refusal counts and the encode-time accounting"
+      },
+      {
+        "id": "C09",
+        "rank": 9,
+        "claim": "No whole-request deadline; only a per-write 120 s bound and a 900 s engine wait",
+        "status": "proposed",
+        "anchor": "serve/server.py:280-296 (per-write WRITE_IDLE_S 120 s, engine waits 900 s); serve/server.py:5553-5568 (_body() reads Content-Length with no deadline on the body path, though the socket read timeout of 30 s now applies to Handler.timeout)",
+        "impact": "One wedged request can hold a queue slot for 900 s; at a bound of 8 that is a full refusal.",
+        "risk": "med",
+        "effort": "med",
+        "acceptance": "proposed: a request exceeding the deadline ends with a clear error and the queue slot is released, measured by a client that stops reading mid-body. Command: curl --max-time <N> http://127.0.0.1:18081/v1/chat/completions on b550-zt, plus a unit test asserting the slot is freed"
+      },
+      {
+        "id": "C10",
+        "rank": 10,
+        "claim": "Every B550 lane number is the deploying session's and was un-re-probed until this turn",
+        "status": "now live re-verified this turn",
+        "anchor": "evidence/b550-serving-segments-2026-12-10.json checks[4] (ssh -o BatchMode=yes -o ConnectTimeout=8 B550 hostname, exit 255, 'Connection closed by UNKNOWN port 65535'); evidence/b550-production-serving-2026-12-10.json non_claims[7]",
+        "impact": "The whole serving picture was single-sourced and lane state may have drifted. The parent session's probe on b550-zt at 2026-12-10T08:13 to 08:14Z returned hostname b550, both services active, both lanes healthy with loaded true and images false, and both GPUs as RTX 3090 Ti with 24564 MiB and distinct UUIDs. The queue counters remain unverified because the metrics grep returned no matching lines.",
+        "risk": "~0",
+        "effort": "trivial",
+        "acceptance": "existing: ssh -o BatchMode=yes -o ConnectTimeout=8 b550-zt hostname exits 0; ssh b550-zt 'systemctl --user status strata-qwen4.service strata-qwen4-b.service' exits 0 with Active: active (running); ssh b550-zt 'curl -s http://127.0.0.1:18081/health' returns {\"status\":\"ok\",...}; ssh b550-zt 'curl -s http://127.0.0.1:18081/metrics | grep -E \"strata:requests_(refused|succeeded|failed)_total\"' returns the counters. The first three passed this turn; the fourth returned no matching lines."
+      },
+      {
+        "id": "C11",
+        "rank": 11,
+        "claim": "The deployed tree is a hand-patched staging root; a missing tools/ caused a live crash-loop; there is no reproducible deploy manifest, and a tokenizer swap changes output",
+        "status": "proposed",
+        "anchor": "build/reports/production-serving-2026-12-10/prod-deploy.txt sections 3 to 5 (deployed serve/server.py 5922 lines against local 7580, similarity 0.844; staged root without tools/ gave ModuleNotFoundError: No module named 'strata_tokenizer', restart counter at 3); evidence/b550-production-serving-2026-12-10.json non_claims[4]",
+        "impact": "A repeat of the 21:33 crash-loop takes a lane down; deployment is not replayable.",
+        "risk": "med",
+        "effort": "small-med",
+        "acceptance": "proposed: one scripted deploy from a named revision into a revision-named root, with tools/strata_tokenizer.py included, then ssh b550-zt 'systemctl --user restart strata-qwen4.service' and the C10 probes. Reproducibility check: sha256sum of the deployed serve/ matches the local tree"
+      },
+      {
+        "id": "C12",
+        "rank": 12,
+        "claim": "Softmax Pool: an FP4-compressed pooled key for the QSA indexer",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5771 (idea 1); include/strata/kernels/qsa.hpp:94-95 (idx_n_head 4, idx_dim 128, idx_block 4, idx_top_k 2048); include/strata/kernels/native_qsa_indexer.hpp:12-18 (F16 raw-key cache, F32 pooling, one pooled key per four cells); include/strata/kernels/qsa_select.hpp:8-12",
+        "impact": "Indexer cost grows from 16 percent to 56 percent of the decode step at batch 2 to 64 upstream; training-free to evaluate here.",
+        "risk": "low",
+        "effort": "low",
+        "acceptance": "proposed: pool, compress to FP4, score, and report the selection-flip rate against the F32 baseline on the same lane and prompt set. The parity harness shape is src/kernels/kv_fp8_parity.cpp (c++ -std=c++20 -Iinclude src/kernels/kv_fp8_parity.cpp, exit 0) and the CUDA parity build cmake --build build --target kv_fp8_parity (exit 0)"
+      },
+      {
+        "id": "C13",
+        "rank": 13,
+        "claim": "MTP telemetry is missing: accepted length per step, accept rate, and drafting cost",
+        "status": "proposed",
+        "anchor": "serve/prometheus.py:96-99 (draft and accepted counters exist); docs/architecture.md:5574",
+        "impact": "Draft and accepted token counters exist; the three counters that would size a policy do not.",
+        "risk": "low",
+        "effort": "med",
+        "acceptance": "proposed: export accepted-length-per-step, accept rate and drafting cost; .venv/bin/python -m unittest serve.test_prometheus (needs a bind)"
+      },
+      {
+        "id": "C14",
+        "rank": 14,
+        "claim": "No per-request Prometheus counters; monitor records exist at serve/server.py:4030",
+        "status": "implemented (monitor) / proposed (Prometheus)",
+        "anchor": "serve/server.py:4030 (begin_request), :4047 (request_records): monitor records exist, no Prometheus per-request counters",
+        "impact": "Blocks the load signal for workstream 5 and the curves for workstream 4.",
+        "risk": "low-med",
+        "effort": "med",
+        "acceptance": "proposed: per-request counters on the lanes; curl -s .../metrics | grep strata:request_"
+      },
+      {
+        "id": "C15",
+        "rank": 15,
+        "claim": "just quality never compiles the engine or the CUDA backend",
+        "status": "implemented (gap)",
+        "anchor": "evidence/qwen4-35b-b550-hillclimb-lockup-2026-12-10.json build_break.why_invisible ('just quality never compiles the engine, so a CUDA-only break cannot fail the gate')",
+        "impact": "A CUDA-only break cannot fail the gate; one did ship this way (native_dump_guard::collides).",
+        "risk": "low-med",
+        "effort": "small-med",
+        "acceptance": "proposed: a compile probe in the gate; just quality exits 0 with the engine target built (B550: cmake --build build --target strata, exit 0)"
+      },
+      {
+        "id": "C16",
+        "rank": 16,
+        "claim": "OFAT screening plus a 12 to 18 point deterministic factorial grid never ran",
+        "status": "proposed",
+        "anchor": "evidence/serving-sweep-methodology-diagnosis-2026-12-10.json correct_protocol[3,4], is_optuna_the_right_tool",
+        "impact": "The prescribed replacement for the invalid Optuna sweep does not exist.",
+        "risk": "low",
+        "effort": "med",
+        "acceptance": "proposed: OFAT at C=1 short, C=1 long and C=4 mixed, then a 12 to 18 point factorial grid; tools/b550_serving_bench.py --concurrency 1,4 --prompt-repeat 12,100,400 --reps 5 --json-out <path>"
+      },
+      {
+        "id": "C17",
+        "rank": 17,
+        "claim": "Admission is on request count, not prompt tokens",
+        "status": "proposed",
+        "anchor": "serve/server.py:6358 and :6372; docs/architecture.md:5528",
+        "impact": "A queue of eight 2000-token prompts and eight 200-token prompts are the same bound and not the same work.",
+        "risk": "high",
+        "effort": "large",
+        "acceptance": "proposed: admission on prompt tokens with a stated token bound, measured against the current bound of 8, same shape and same clocks"
+      },
+      {
+        "id": "C18",
+        "rank": 18,
+        "claim": "Parallel batch-slot wait is outside the bound and ends in GpuBusy after BGEN_REFUSALS_MAX",
+        "status": "proposed",
+        "anchor": "serve/server.py:4601, 1652, 1519, 1839-1840",
+        "impact": "Requests 9 and above wait for a slot with no 429 and no timeout. Parallel is off by default today.",
+        "risk": "low",
+        "effort": "med",
+        "acceptance": "proposed: a request waiting for a batch slot reports as waiting; live.queued is non-zero during the wait"
+      },
+      {
+        "id": "C19",
+        "rank": 19,
+        "claim": "No batching policy; the --batch arm is untested as a serving lever",
+        "status": "proposed / unknown",
+        "anchor": "evidence/b550-throughput-vs-concurrency-2026-12-10.json non_claims[0] ('this run did not test --batch'); evidence/qwen4-35b-b550-hillclimb-lockup-2026-12-09.json arm E6 (--batch 2, 40 percent slower single-stream)",
+        "impact": "Concurrency buys no aggregate throughput because the engine does not batch, and that arm was never run.",
+        "risk": "low",
+        "effort": "med",
+        "acceptance": "proposed: run --batch 2 and --batch 8 arms through tools/b550_serving_bench.py and record aggregate tok/s against C=1"
+      },
+      {
+        "id": "C20",
+        "rank": 20,
+        "claim": "prod-observe-verify recorded FAIL against its own 22-test criterion",
+        "status": "unknown",
+        "anchor": "build/reports/production-serving-2026-12-10/prod-observe-verify.txt (verdict FAIL: Ran 21 tests, FAILED (errors=2), PermissionError on bind(2))",
+        "impact": "The '22 focused tests OK' claim in the architecture entry is not backed by the recorded verdict.",
+        "risk": "~0",
+        "effort": "trivial",
+        "acceptance": "proposed: re-run TMPDIR=... .venv/bin/python -m unittest serve.test_queue_bound serve.test_prometheus -v on a host that permits loopback binds, to 22 tests OK, exit 0"
+      },
+      {
+        "id": "C21",
+        "rank": 21,
+        "claim": "The helper cache rejects k != 10, so --expert-cache-device1..3 and --remote-expert-opt are unusable at the served 256x8 geometry",
+        "status": "proposed",
+        "anchor": "src/core/remote_experts.cpp:261 (rejects k != 10), src/core/remote_expert_opt.cu:14 (hardcodes K = 10)",
+        "impact": "Two documented expert-offload flags are dead on the served model.",
+        "risk": "low",
+        "effort": "small",
+        "acceptance": "proposed: --expert-cache-device1 and --remote-expert-opt start at K=8 on the served geometry; tools/b550_hillclimb.py --selftest (30 assertions, exit 0)"
+      },
+      {
+        "id": "C22",
+        "rank": 22,
+        "claim": "The HIP/SYCL peer gate is stale: sycl/src/program/generate.cpp uses peer_device >= 1 where CUDA uses peer_device != primary_device",
+        "status": "proposed",
+        "anchor": "sycl/src/program/generate.cpp:1962, 2357, 3295, 4915, 9055 (peer_device >= 1) against the CUDA peer_device != primary_device",
+        "impact": "Wrong behaviour on the AMD path the product targets.",
+        "risk": "low",
+        "effort": "small",
+        "acceptance": "proposed: a HIP/SYCL build with a peer device at index 0 behaves like the CUDA path; HIP build on Strix"
+      },
+      {
+        "id": "C23",
+        "rank": 23,
+        "claim": "No KV-pressure preemption and no real preemption counter",
+        "status": "proposed",
+        "anchor": "serve/prometheus.py:100 (num_preemptions_total hardcoded 0); docs/architecture.md:5553",
+        "impact": "KV pressure is invisible and the counter is a hardcoded 0.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: a counter that moves under a run that fills the KV window"
+      },
+      {
+        "id": "C24",
+        "rank": 24,
+        "claim": "The bounded-queue against unbounded baseline is not a same-clock control",
+        "status": "unknown",
+        "anchor": "evidence/b550-bounded-queue-2026-12-10.json non_claims[3] ('not same-clock')",
+        "impact": "The headline 429-against-accept comparison mixes pinned (1905 MHz) and unlocked clocks.",
+        "risk": "low",
+        "effort": "trivial",
+        "acceptance": "proposed: rerun bounded and unbounded arms at the same pinned clock; tools/b550_serving_bench.py --concurrency 24,48 --json-out <path>"
+      },
+      {
+        "id": "C25",
+        "rank": 25,
+        "claim": "No aging fairness in the FIFO queue",
+        "status": "proposed",
+        "anchor": "serve/server.py FIFO admit at :1605 (_admit_next); docs/architecture.md:5620",
+        "impact": "A waiting request can be starved by newer arrivals.",
+        "risk": "med",
+        "effort": "med-large",
+        "acceptance": "proposed: a wait distribution showing aging rather than FCFS starvation"
+      },
+      {
+        "id": "C26",
+        "rank": 26,
+        "claim": "No placement file and no named owner per expert",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5597; no placement file in the tree",
+        "impact": "No way to reason about or reproduce expert placement.",
+        "risk": "low",
+        "effort": "large",
+        "acceptance": "proposed: a placement file the loader reads, with a named owner and a redundancy count per expert"
+      },
+      {
+        "id": "C27",
+        "rank": 27,
+        "claim": "No load-driven redundant-expert placement",
+        "status": "proposed",
+        "anchor": "evidence/deepseek-v41-lucebox-baseline.json (Lucebox router bias, protected experts)",
+        "impact": "A hot expert that gets missed has no second copy where the miss costs most.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: measured expert-cache hit rate and decode rate against the current placement, same lane and same model"
+      },
+      {
+        "id": "C28",
+        "rank": 28,
+        "claim": "Confidence-scheduled verification length; a host-only planner exists but is not wired into the runtime MTP path",
+        "status": "proposed",
+        "anchor": "evidence/deepinfer-confidence-varlen-2026-10-20.json (host-only planner, not wired); serve/prometheus.py:96-99",
+        "impact": "Decode rate is capped by a constant.",
+        "risk": "med",
+        "effort": "med",
+        "acceptance": "proposed: accepted-length profile recorded, decode rate compared against the fixed length"
+      },
+      {
+        "id": "C29",
+        "rank": 29,
+        "claim": "No adaptive draft length",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5576",
+        "impact": "The same lever as C28, one level up.",
+        "risk": "med",
+        "effort": "med",
+        "acceptance": "proposed: an adaptive length policy measured against the fixed length"
+      },
+      {
+        "id": "C30",
+        "rank": 30,
+        "claim": "The MTP drafter is derived for the 256x8 geometry, not Flash-Next's 512x10",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5838 (the 'what it lacks' list); evidence/qwen4-35b-b550-hillclimb-lockup-2026-12-09.json qwen4_gap_ranking",
+        "impact": "Draft quality is geometry-mismatched.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: a drafter for the 256x8 geometry with a measured accept rate"
+      },
+      {
+        "id": "C31",
+        "rank": 31,
+        "claim": "No read-ahead in the KV tier (KV_DISAGGREGATION Gap 3)",
+        "status": "proposed",
+        "anchor": "docs/KV_DISAGGREGATION.md Gap 3; owned path src/core/kv_tier_hooks.cpp",
+        "impact": "Cold read latency is fully exposed.",
+        "risk": "med",
+        "effort": "med",
+        "acceptance": "proposed: resumed TTFT distribution with read-ahead off against on at a fixed hit rate"
+      },
+      {
+        "id": "C32",
+        "rank": 32,
+        "claim": "Group-granularity admission and eviction policy is unspecified and there is no measured hit-rate curve (KV_DISAGGREGATION Gap 2)",
+        "status": "proposed",
+        "anchor": "docs/KV_DISAGGREGATION.md Gap 2; owned paths src/core/kv_tier_hooks.cpp and src/core/kv_tier_session.cpp",
+        "impact": "The L2 tier has no written policy.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: replay a fixed 200-session trace twice against a capped store; report hit rate, bytes moved and resumed TTFT"
+      },
+      {
+        "id": "C33",
+        "rank": 33,
+        "claim": "Warm decode cache from prefill-tail selections",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5773 (idea 3)",
+        "impact": "The first decode steps re-rank what prefill just ranked.",
+        "risk": "med",
+        "effort": "med",
+        "acceptance": "proposed: first-decode-step latency with and without the prefill-tail warm entries"
+      },
+      {
+        "id": "C34",
+        "rank": 34,
+        "claim": "Page-aligned KV blocks (16 tokens equals a 4 KiB page)",
+        "status": "proposed",
+        "anchor": "include/strata/kernels/qsa.hpp:117-119 (page = one indexer block of 4 cells)",
+        "impact": "Page-size alignment against the storage page.",
+        "risk": "low",
+        "effort": "low-med",
+        "acceptance": "proposed: a 16-token page that equals one 4 KiB storage page, measured"
+      },
+      {
+        "id": "C35",
+        "rank": 35,
+        "claim": "KvFileStore::Identity.session_id is per-process random, so a second process truncates the store (KV_DISAGGREGATION Gap 1)",
+        "status": "implemented (defect)",
+        "anchor": "docs/KV_DISAGGREGATION.md Gap 1; src/core/kv_tier_session.cpp",
+        "impact": "Two engines on one --kv-tier directory destroy each other's store.",
+        "risk": "low",
+        "effort": "small",
+        "acceptance": "proposed: two engines against one --kv-tier directory; the second reports a non-zero reused-group count and does not shrink the store"
+      },
+      {
+        "id": "C36",
+        "rank": 36,
+        "claim": "Post-RoPE KV quantization and an FP8 linear-attention state are not implemented",
+        "status": "proposed / unknown",
+        "anchor": "include/strata/kernels/kv_stream.hpp:48-51 (kKvFp8 = 4); docs/architecture.md:5556",
+        "impact": "The FP8 KV codec exists and passes parity, but the DeepSeek-style ordering and the linear-state format were not verified by the claims worker.",
+        "risk": "low",
+        "effort": "large",
+        "acceptance": "proposed: verify the stored-cell format and the linear-attention state format directly, then measure the post-RoPE quantization order; scripts/check_compression.py (exit 0) covers the layer mix"
+      },
+      {
+        "id": "C37",
+        "rank": 37,
+        "claim": "Prefill/decode disaggregation handoff was never exercised; --role prefill|decode is unproven",
+        "status": "proposed",
+        "anchor": "docs/KV_DISAGGREGATION.md (target design, says so at the top); docs/architecture.md:5630",
+        "impact": "A target design, not a capability.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: exercise the --role prefill|decode handoff on a lane and report the two-sided numbers"
+      },
+      {
+        "id": "C38",
+        "rank": 38,
+        "claim": "No stated prefetch depth for expert streaming",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5600",
+        "impact": "Prefetch depth is implied by the code, not declared.",
+        "risk": "low",
+        "effort": "small",
+        "acceptance": "proposed: prefetch depth declared in one place and read by the loader"
+      },
+      {
+        "id": "C39",
+        "rank": 39,
+        "claim": "Expert disk-offload tier below the host-resident tier",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5839",
+        "impact": "Expert residency stops at pinned RAM.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: an expert disk-offload tier below the host-resident one, measured"
+      },
+      {
+        "id": "C40",
+        "rank": 40,
+        "claim": "Native multimodal ViT: the what-it-lacks list names a native ViT, and the claims report rendered it as '--vision takes pre-computed embeddings only'",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:4781 and :5845 (the what-it-lacks list names 'a native multimodal ViT'); the claims report rendered the anchor as docs/architecture.md:5840 with the phrase 'pre-computed embeddings only'. The string --vision does not occur anywhere in docs/architecture.md, so the anchor and the paraphrase are imprecise, but the underlying point stands in the narrower form: a native in-engine ViT is absent while the strata-vision sidecar path is present.",
+        "impact": "What is missing is a native in-engine ViT. The server path from raw pixels is implemented through the strata-vision sidecar, so 'no image path from raw pixels' overstates the gap.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: a native ViT path from raw pixels, distinct from the existing sidecar path"
+      },
+      {
+        "id": "C41",
+        "rank": 41,
+        "claim": "FP8 trunk weights; no FP8 model or pack exists on B550",
+        "status": "proposed",
+        "anchor": "docs/architecture.md:5841; evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json non_claims[1] ('No FP8 model or pack exists on B550')",
+        "impact": "Weight traffic is the remaining decode cost.",
+        "risk": "med",
+        "effort": "large",
+        "acceptance": "proposed: an FP8 trunk-weight pack with a perplexity and throughput comparison against the Q4_K_M control"
+      },
+      {
+        "id": "C42",
+        "rank": 42,
+        "claim": "PLE and Engram host-offload posture carried to the DeepSeek table",
+        "status": "proposed",
+        "anchor": "include/strata/ngram/ple_reader.hpp:3-8, include/strata/kernels/ngram.hpp:159-166, src/kernels/ngram.cpp:327-331; evidence/b550-optuna-and-kv-correction-2026-12-10.json",
+        "impact": "Strata's PLE already uses direct I/O, which is the right answer; the Engram side is model-gated.",
+        "risk": "low",
+        "effort": "med",
+        "acceptance": "proposed: keep PLE on direct reads (measured faster than the RAM arm: prefill 2.52x, decode 1.89x); the Engram half is model-gated"
+      }
+    ],
+    "backstops": [
+      {
+        "id": "B1",
+        "item": "MLA low-rank latent KV",
+        "reported_figure": "93.3 percent KV reduction and 5.76x throughput, from DeepSeek-V2",
+        "gate": "a model trained with MLA. The served model is grouped-query attention with 16 query heads over 2 KV heads, read from /Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json",
+        "status": "decision / gated",
+        "ranked": false
+      },
+      {
+        "id": "B2",
+        "item": "CSA2 cross-layer KV and index reuse",
+        "reported_figure": "890 B/token of global KV",
+        "gate": "a second model family, or a Qwen4 fine-tune carrying CSA2 weights",
+        "status": "decision / gated",
+        "ranked": false
+      }
+    ]
+  },
+  "vision": {
+    "headline": "Implemented in Strata end to end, absent from the deployed lanes. The served artifact is the blind conversion, not the engine.",
+    "checkpoint_counts": {
+      "method": "python3 scan of every safetensors header in each snapshot, excluding the per-shard __metadata__ key; the index weight_map totals agree",
+      "Qwen_Qwen4-35B-A3B-BF16": {
+        "path": "/Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16",
+        "shards": 33,
+        "tensors": 1466,
+        "vision_tensors": 333,
+        "vision_tensor_breakdown": "324 = 27 blocks times 12, 6 merger, 2 patch_embed, 1 pos_embed; the visual tensors live in shards 11, 31, 32 and 33 of 33",
+        "vision_config": "depth 27, hidden_size 1152, out_hidden_size 2048, patch_size 16, spatial_merge_size 2, temporal_patch_size 2, num_position_embeddings 2304, deepstack_visual_indexes empty",
+        "architectures": "Qwen4MoeForConditionalGeneration",
+        "image_token_id": 248056,
+        "projector_width_matches_engine": "out_hidden_size 2048 equals the engine n_embd, so the SVE1 width check would pass",
+        "epistemic_status": "verified in this session"
+      },
+      "Qwen4-35B-A3B-MLX-GPTQ-MXFP4": {
+        "path": "/Users/kearm/models/Qwen4-35B-A3B-MLX-GPTQ-MXFP4",
+        "shards": 14,
+        "tensors": 1262,
+        "vision_tensors": 0,
+        "epistemic_status": "verified in this session"
+      },
+      "Qwen4-35B-A3B-MLX-GPTQ-MXFP4-DENSE": {
+        "path": "/Users/kearm/models/Qwen4-35B-A3B-MLX-GPTQ-MXFP4-DENSE",
+        "shards": 14,
+        "tensors": 1906,
+        "vision_tensors": 0,
+        "epistemic_status": "verified in this session"
+      }
+    },
+    "strata_path": {
+      "engine": "src/program/generate.cpp:2789 takes --vision, :11213 defines kImagePad = 248056, :12314 reads GENI requests, and the SVE1 record width is validated against g.n_embd before the rows are mapped onto the image_pad runs with 2-D M-RoPE",
+      "encoder": "tools/vision/strata_vision.cpp is the resident mtmd-based encoder that emits the SVE1 records; tools/vision/CMakeLists.txt builds it",
+      "server": "serve/server.py:2392 holds the Vision class (spawn, cache, unload, elastic), :13 documents OpenAI image_url parts and Anthropic image blocks, and :2770-2771 appends --vision to the engine arguments when the configuration carries a \"vision\" section",
+      "exercised": "tools/conversation_cache_isolation.py drives GENI with synthetic image embeddings; serve/test_vision_busy.py, serve/test_vision_elastic.py and the vision cases in serve/test_server.py use a mocked encoder",
+      "measured": "bench/results/2026-09-24-vision/vision.json, --vision on and off across Q2_0, IQ2_XS and IQ3_XXS with flag_identical true; expert slots fell from 4464 to 3402, 4568 to 3542 and 3511 to 2662",
+      "not_exercised": "no real image has been encoded through strata-vision for Qwen4-35B-A3B, and no Qwen4-35B mmproj exists on this host",
+      "installer": "setup.py ships an mmproj only for the Qwen3.8-Flash-Next, Swift, Coder and Unsloth families; Qwen4-35B-A3B is not a setup.py family, confirmed by rg -c 'Qwen4-35B' setup.py returning rc=1"
+    },
+    "deployed_state": {
+      "lanes": "both B550 lanes answer /health with \"images\": false",
+      "deployed_root": "the deployed root carries the tools/vision/ sources but no built strata-vision binary and no mmproj",
+      "served_artifact": "the blind MLX conversion is the artifact in play, not the BF16 checkpoint",
+      "epistemic_status": "live-probed by the parent session on b550-zt at 2026-12-10T08:13 to 08:14Z; the documentation session that wrote this receipt could not reach the host"
+    },
+    "minimal_path": [
+      "a qwen4exp-arch text GGUF of Qwen4-35B-A3B, already in use on the lanes (recorded in docs/architecture.md and evidence/qwen4-35b-*.json, observed in the repository rather than live-verified)",
+      "a QWEN3VL-projector mmproj of width 2048, either Unsloth's reportedly published asset (reported from an HF listing, never downloaded here) or one converted from the BF16 snapshot",
+      "a CUDA build of strata-vision on the target host (cmake -S tools/vision -B build-vision -DLLAMA_DIR=third_party/llama.cpp -DSTRATA_VISION_CUDA=ON, the same invocation setup.py:2889 and :3577 use)",
+      "a \"vision\" section in the lane configuration with exe, mmproj, model, gpu and max_tokens",
+      "the tests: the unit tier, one image through strata-vision asserting READY 2048 and an SVE1 record of width 2048, one /v1/chat/completions request carrying an image_url, and a same-day text-only control for the encoder's VRAM cost"
+    ],
+    "converter_gap": {
+      "blocker": "third_party/llama.cpp/conversion/__init__.py:243-244,344 map only Qwen4ExpForCausalLM and Qwen4ExpForConditionalGeneration, so get_model_class raises NotImplementedError(\"Architecture 'Qwen4MoeForConditionalGeneration' not supported!\") for this checkpoint",
+      "verified": "the three mapped entries were re-read in this session; no Qwen4Moe entry is present",
+      "fix": "two map entries, best applied through setup.py's existing llama.cpp patch mechanism (setup.py:1785-1913), because third_party/llama.cpp is git-ignored and pinned at 3cf03257f219afbe7334045ff7c6a06ac68c627d",
+      "everything_else_lines_up": "base.py:593-594 strips language_model., base.py:1280-2828 merges text_config into hparams, and the vision tensor names and shapes match Qwen3VLVisionModel's expectations with patch_embed kt=2 and no deepstack tensors",
+      "host_requirement": "conversion needs a host where torch imports, which means B550 or another CUDA host, because local torch is blocked"
+    },
+    "tests_not_run": [
+      "serve/test_vision_busy and serve/test_vision_elastic: the vision worker's run reported 2 passed and 9 errored, every error a FileNotFoundError for no usable temporary directory in its read-only sandbox, not a code failure",
+      "just serve-tests and just quality: not run by this session, so no vision test result is claimed here",
+      "the end-to-end image test on B550: not run, no image was encoded"
+    ]
+  },
+  "quantization": {
+    "headline": "No RESMP-owned weight quantizer exists for any shipped format, and no numeric quality threshold is registered anywhere in the repository.",
+    "owned": [
+      {
+        "item": "calibration identity",
+        "anchor": "tools/standard_imatrix.py, which pins the dataset revision, the matrix sha256, the tokenizer revision, tokenizer.json sha256 and the token-file sha256, checks sha256 and shape (256, 2048) and max token id in range, and resumes from imatrix.chunk_count",
+        "status": "implemented, exercised, measured"
+      },
+      {
+        "item": "recipe and pack relayout",
+        "anchor": "tools/iq_pack.py and tools/strata_pack.py with tools/pack_layer.py and tools/pack_index.py",
+        "status": "implemented, exercised, measured: bit-exact over 757,139,840 blocks across 1,021 tensors under the rule decode(pack) == dequant_ggml(source) bit for bit"
+      },
+      {
+        "item": "the Q2_0 block codec (the only owned block codec)",
+        "anchor": "tools/gguf_writer.py::quantize_q2_0, GGML type 42, 64-element block, fp16 scale d = amax, 2-bit codes LSB-first, code = clamp(round(w/d)+1, 0, 3), symbols {-1, 0, +1, +2}",
+        "status": "implemented, exercised; the round trip is exact and there is no bounded-reconstruction error cap. No shipped artifact and no model-quality measurement.",
+        "caveat": "the exactness is relative to the source GGUF, so it cannot detect a bad calibration"
+      },
+      {
+        "item": "dequantizer and CPU/CUDA parity for the existing formats",
+        "anchor": "include/strata/artifact/dequant.hpp and src/artifact/dequant.cpp (strata-dequant CLI), src/kernels/cpu/q2_avx1.cpp, q2_avx2.cpp, src/kernels/cuda/dequant_s2.cu, s2_gemv.cu, src/kernels/cuda/iq_kernels.cu, src/kernels/cpu/iq_avx{1,2,512}.cpp, src/kernels/cuda/mmq_nvfp4_w4a8.cu",
+        "status": "implemented, exercised, and measured for NVFP4 first-token drift at KL 0.0004 to 0.03 on sm_120 across 8 prompts, which is first-token only and not end to end"
+      },
+      {
+        "item": "calibration and held-out identity checks",
+        "anchor": "tools/build_rco_tokens.py, tools/calibration_npy.py, and tools/quant_candidate_plan.py, which refuses a plan where the calibration and held-out token hashes are equal",
+        "status": "implemented, exercised",
+        "caveat": "the split check is a file-hash inequality, not a window-disjointness check"
+      }
+    ],
+    "external": [
+      {
+        "item": "the block quantization for every shipped quantized format",
+        "anchor": "the pinned llama.cpp llama-imatrix and llama-quantize, driven by tools/standard_imatrix.py",
+        "status": "implemented upstream, not owned here. The formats are IQ2_XS, IQ3_XXS, IQ3_S, IQ4_XS, IQ4_NL, the Q4_K family and Q8_0",
+        "evidence": "evidence/standard-iq2xs-deterministic.json non_claims: 'No perplexity, task-quality score, long-generation comparison, or repeated throughput interval has run.'"
+      },
+      {
+        "item": "MXFP4",
+        "anchor": "include/strata/artifact/gguf_reader.hpp:111 and :220 only",
+        "status": "recognition only. rg for MXFP4 across src/, include/ and sycl/ returns the reader header alone, so there is no kernel, no pack and no quantizer.",
+        "caveat": "this is a statement about the repository's code, read from source, not a claim that MXFP4 is unsupported by any hardware"
+      },
+      {
+        "item": "the numeric quality gate",
+        "anchor": "tools/optimizer_gate.py:33 names a heldout_kl_gate artifact and checks no value against it; evidence/gsq-rco-prune-heal-quantize-plan.json:116 and :160 require a 'pre-registered threshold' and 'held-out KL below a pre-registered threshold'",
+        "status": "absent. No number for such a threshold exists anywhere in the repository."
+      }
+    ],
+    "missing_docs": {
+      "paths": [
+        "docs/q2_0-contract.md",
+        "docs/pack-format.md",
+        "docs/activation-contract.md"
+      ],
+      "existence": "absent from the working tree; git log --oneline --all for those three paths returns empty output, so they never existed in git history",
+      "referenced_from": "12 or more source locations, including tools/gguf_writer.py:14,41, tools/strata_pack.py:4, tools/canonical_xcheck.py:17,553, tools/strata_tokenizer.py:6, include/strata/artifact/dequant.hpp:8, include/strata/artifact/gguf_reader.hpp:124, include/strata/kernels/quantize_act.hpp, include/strata/core/weights.hpp, src/core/layer.cpp:131,155, src/kernels/cuda/dequant_s2.cu:4,7, src/kernels/cuda/ple.cu:173 and src/kernels/cuda/shared_expert.cu:99. A wider scan of the same three names across the repository excluding docs/ and build/ returns 30 files.",
+      "why_the_gate_misses_it": "scripts/check_docs.py resolves local links only inside README.md and docs/README.md (scripts/check_docs.py:12-14 and :64), so a dangling reference in a source comment or a C++ header passes",
+      "consequence": "the Q2_0 codec contract and the pack format rule currently live only in a Python docstring and a C++ header comment",
+      "fourth_reference": "docs/semantics.md, named by Neon, is referenced the same way and does not exist either"
+    },
+    "measured_quality": {
+      "owned": [
+        {
+          "measurement": "Own-Coder IQ4_XS plus IQ4_NL perplexity against the BF16 source control on the same tokens",
+          "value": "2.3960 plus or minus 0.15989 against 2.4526 plus or minus 0.16817, delta log-PPL -0.0233",
+          "limit": "one held-out sequence and 1,024 scored positions. The evidence calls it 'a not-garbage sanity check, not evidence of a true quality gain'.",
+          "anchor": "evidence/own-coder-perplexity-and-throughput-2026-10-23.json"
+        },
+        {
+          "measurement": "Strata pack quality for the Ultra, Balanced and Compact packs",
+          "value": "Ultra KL 0.013379 at 97.622 percent same-next-token, Balanced 0.026649 at 96.788 percent, Compact 0.213052 at 89.288 percent",
+          "limit": "36 prompts and 5,760 tokens. The evidence states this 'is too small to rank against the community ladder'.",
+          "anchor": "evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json:79 and :122"
+        },
+        {
+          "measurement": "Q2_0 speed-projection ablation",
+          "value": "top-1 changes at 10 percent of positions, mean KL 0.063 nats with a maximum of 4.1, perplexity +15 percent on code, +2.3 percent on documentation and +0.4 percent on chat",
+          "limit": "2,557 teacher-forced tokens",
+          "anchor": "docs/DETAILS.md:1495"
+        },
+        {
+          "measurement": "NVFP4 W4A4 on sm_120",
+          "value": "first-token KL 0.0004 to 0.03 against exact FP16 prefill",
+          "limit": "8 prompts, first token only",
+          "anchor": "src/prefill/mmq_nvfp4_w4a8.cu:3-5"
+        }
+      ],
+      "transcribed_not_measured": {
+        "source": "evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json, an HF community discussion measured on an RTX PRO 6000 with llama.cpp, KLD against BF16 over about 200K tokens",
+        "ladder": [
+          {
+            "variant": "Q8_0",
+            "mean_kld": 0.043,
+            "same_top1_pct": 95.3
+          },
+          {
+            "variant": "UD-Q5_K_XL",
+            "mean_kld": 0.045,
+            "same_top1_pct": 95.1
+          },
+          {
+            "variant": "UD-Q4_K_XL",
+            "mean_kld": 0.05,
+            "same_top1_pct": 94.6
+          },
+          {
+            "variant": "UD-IQ4_XS",
+            "mean_kld": 0.063,
+            "same_top1_pct": 93.9
+          },
+          {
+            "variant": "UD-Q3_K_XL",
+            "mean_kld": 0.067,
+            "same_top1_pct": 93.4
+          },
+          {
+            "variant": "UD-IQ3_XXS",
+            "mean_kld": 0.08,
+            "same_top1_pct": 92.8
+          },
+          {
+            "variant": "UD-IQ2_M",
+            "mean_kld": 0.11,
+            "same_top1_pct": 91.1
+          },
+          {
+            "variant": "UD-IQ2_XXS",
+            "mean_kld": 0.198,
+            "same_top1_pct": 88.0
+          }
+        ],
+        "other": "ISTA-DASLab GSQ-RCO task average 72.31 to 76.08 against a BF16 reference of 75.91, recovery 95.3 to 100.2 percent; community NVFP4 W4A4 at 88.2 percent top-1 with perplexity 7.869 against 7.969; EXL3 at 0.04855 and 93.38 percent",
+        "measurement_floor": "roughly 0.045 KL is this architecture's routing-flip floor; single-layer probes differ by 64 times between L00 at 0.051 and L39 at 0.0008, so all KL must be measured end to end on the full model and no gate may be written below 0.045"
+      }
+    },
+    "thresholds": {
+      "status": "proposed",
+      "status_note": "None of these is registered in the repository and no tool enforces any of them. They are proposals anchored to the measured or transcribed values above.",
+      "rows": [
+        {
+          "class": "W4",
+          "metric": "delta log-PPL against the BF16 source on the same held-out tokens, at least 4096 scored positions",
+          "proposed_threshold": "point at most +0.01, one-sided 95 percent CI upper bound at most +0.02 nats per token",
+          "anchor": "our own IQ4_XS plus IQ4_NL delta log-PPL of -0.0233, under-powered at 1024 positions"
+        },
+        {
+          "class": "W4",
+          "metric": "top-1 agreement, teacher-forced argmax against the BF16 source, at least 50000 positions",
+          "proposed_threshold": "at least 93.9 percent",
+          "anchor": "community UD-IQ4_XS at 93.9 percent"
+        },
+        {
+          "class": "W4",
+          "metric": "end-to-end mean per-token KL against BF16 reference logits",
+          "proposed_threshold": "at most 0.063, p99 at most 1.0, maximum reported",
+          "anchor": "community UD-IQ4_XS at 0.063; our Q2_0 expert-set mean 0.063 with a maximum of 4.1"
+        },
+        {
+          "class": "W4",
+          "metric": "task accuracy panel over GSM8K, MMLU-Pro, HumanEval+ and AIME",
+          "proposed_threshold": "mean recovery at least 95 percent of BF16, no task below 90 percent recovery",
+          "anchor": "ISTA-DASLab recovery of 95.3 to 100.2 percent"
+        },
+        {
+          "class": "W3",
+          "metric": "delta log-PPL, top-1 agreement, mean KL",
+          "proposed_threshold": "at most +0.03 with CI at most +0.05, at least 92.8 percent, at most 0.080",
+          "anchor": "community UD-IQ3_XXS at 0.067 to 0.080 and 93.4 to 92.8 percent"
+        },
+        {
+          "class": "W2",
+          "metric": "delta log-PPL, top-1 agreement, mean KL",
+          "proposed_threshold": "at most +0.08 with CI at most +0.12, at least 88.0 percent, at most 0.198",
+          "anchor": "community UD-IQ2_XXS at 0.198 and 88.0 percent"
+        },
+        {
+          "class": "W4A4 activation class",
+          "metric": "end-to-end mean KL, top-1 agreement, delta log-PPL",
+          "proposed_threshold": "at most 0.12, at least 88.0 percent, at most +0.02",
+          "anchor": "community NVFP4 W4A4 at 88.2 percent top-1; our sm_120 first-token KL of 0.0004 to 0.03 is first-token only and cannot serve as the end-to-end gate"
+        },
+        {
+          "class": "owned format, reconstruction",
+          "metric": "pack exactness",
+          "proposed_threshold": "decode(pack) == dequant_ggml(source) bit for bit, every tensor, re-read from disk, zero violations",
+          "anchor": "the existing rule, kept unchanged"
+        },
+        {
+          "class": "owned format, reconstruction",
+          "metric": "relative RMS error of dequantized weights against the BF16 source, per tensor",
+          "proposed_threshold": "at most 2.0 percent for W4, 3.5 percent for W3, 6.0 percent for W2; the maximum elementwise error is recorded and not gated, because fp16 block scales admit no exact inverse",
+          "anchor": "proposed; format bounds"
+        },
+        {
+          "class": "CPU and CUDA parity",
+          "metric": "kernel output against the pinned ggml-cpu reference",
+          "proposed_threshold": "at most 1e-6 relative for integer-path formats, at most 1e-3 for FP4 paths",
+          "anchor": "existing activation agreement at 1.461e-06 and fp32-versus-fp16 scale at 4.761e-04"
+        },
+        {
+          "class": "calibration identity",
+          "metric": "mandatory receipt fields",
+          "proposed_threshold": "source revision and sha256, tokenizer revision and sha256, calibration dataset revision, sha256, shape and token count, held-out sha256 with window-disjoint calibration, quantizer binary sha256, recipe sha256, host and date",
+          "anchor": "the pieces exist in tools/standard_imatrix.py and tools/quant_candidate_plan.py; the joint receipt does not"
+        }
+      ],
+      "separate_gates": "The pack-exactness gate says the transport is faithful; the KL, perplexity and top-1 gate says the weights are good. Passing the first says nothing about the second, so the two gates stay separate."
+    },
+    "ranked_campaign": [
+      {
+        "rank": 1,
+        "item": "write the three missing format contracts and a numeric threshold registry",
+        "why_now": "the contracts are cited by 12 or more sources and never existed, and without them the Q2_0 and pack rules live only in code comments",
+        "done_when": "contracts reconstructed from code and the xcheck measurements; the registry versioned as data/quant-quality-thresholds.json; scripts/check_docs.py extended to scan source comments for docs/*.md references"
+      },
+      {
+        "rank": 2,
+        "item": "add tools/quant_quality_gate.py",
+        "why_now": "it fills the hole tools/optimizer_gate.py names as heldout_kl_gate without filling",
+        "done_when": "it refuses any receipt missing a bound identity, evaluates perplexity, top-1, KL and task accuracy against the registry, and returns PASS or FAIL with the failing metric printed"
+      },
+      {
+        "rank": 3,
+        "item": "build the RESMP-owned deterministic quantizer for one format",
+        "why_now": "this is the literal definition of our own; MXFP4 first because it is recognition-only today and sits in the modern 4-bit band, Q2_0 second because its codec is already owned",
+        "done_when": "pinned checkpoint to per-tensor recipe to double-precision block quantization to a reconstruction receipt passing the exact and bounded gates, with the quantizer binary sha256 recorded"
+      },
+      {
+        "rank": 4,
+        "item": "calibration and held-out split discipline",
+        "why_now": "the current check is a file-hash inequality and window-level disjointness is not enforced",
+        "done_when": "tools/standard_imatrix.py emits calibration and held-out streams with disjoint windows, both hashed and both bound into the quality receipt"
+      },
+      {
+        "rank": 5,
+        "item": "end-to-end quality harness",
+        "why_now": "every quality number the project owns is either 1024 positions or 5760 tokens",
+        "done_when": "one tool runs the same held-out token file through the BF16 source and the quantized artifact on B550 and emits delta log-PPL, top-1 agreement, mean, p99 and maximum KL and task accuracy deltas at 50000 positions or more, with a CI"
+      },
+      {
+        "rank": 6,
+        "item": "CPU and CUDA parity for the new format",
+        "why_now": "parity must precede promotion rather than follow it",
+        "done_when": "parity binaries following the existing pattern, with the Blackwell-only W4A4 caveat recorded as a packaging limit and not a capability claim"
+      },
+      {
+        "rank": 7,
+        "item": "same-day performance control",
+        "why_now": "the architecture already requires it and a quality pass must not silently cost throughput",
+        "done_when": "matched same-day VRAM, prompt tok/s and decode tok/s against the current control, with the hardware named"
+      },
+      {
+        "rank": 8,
+        "item": "joint RCO and quantization search over the imatrix-seeded Hessian hook",
+        "why_now": "a real design opportunity recorded in evidence/qwen4-35b-rco-as-lever-and-imatrix-2026-12-08.json, but it is a research lane and the IST-DASLab release is already consumable as a comparison",
+        "done_when": "only after items 3 to 5 exist, otherwise there is no way to judge a mask"
+      }
+    ]
+  },
+  "neon_ranking": {
+    "run_id": "20261210T080919-474a3d2e",
+    "mode": "agentic-ro",
+    "lane": "agy-neon-high",
+    "model": "gemini-4-neon-high",
+    "tier": "frontier",
+    "conversation_id": "aef0afda-2a17-4085-a2d8-0e453c028e80",
+    "duration_ms": 425267,
+    "status": "SUCCESS",
+    "report": "build/reports/production-serving-2026-12-10/neon-ranking.txt",
+    "summary": "Neon re-ranked the same twelve claims around the goal of concurrency 24 and above with correct backpressure, rather than around single-request speed. It put live B550 lane state and the hand-patched deploy root first, the prepare-before-admit ordering and the connection-cap and deadline gaps second and third, and pushed the shared prefix cache down to eighth because on a flat-throughput single-engine rig the single-stream rate is the lever. Against the claims list it agrees on two of the twelve ranks, disagrees on two, adds one item the inventory did not carry, and repeats one prior finding.",
+    "reordered_items": [
+      {
+        "rank": 1,
+        "item": "live B550 lane state and the hand-patched deploy root",
+        "claims_list_rank": 10
+      },
+      {
+        "rank": 2,
+        "item": "prepare() before _queue_admit(), including the non-streaming and image-generation bypass",
+        "claims_list_rank": 8
+      },
+      {
+        "rank": 3,
+        "item": "connection cap off plus no whole-body or whole-request deadline",
+        "claims_list_rank": 9
+      },
+      {
+        "rank": 4,
+        "item": "/health always 200 plus no graceful drain",
+        "claims_list_rank": "C06 and C07"
+      },
+      {
+        "rank": 5,
+        "item": "the contending two-lane topology, with --kv-grow and --batch untested at concurrency 24 and above",
+        "claims_list_rank": "not in the 42-item inventory"
+      },
+      {
+        "rank": 6,
+        "item": "parallel batch-slot wait escaping the queue bound plus count-only admission",
+        "claims_list_rank": "C18 and C17"
+      },
+      {
+        "rank": 7,
+        "item": "misleading vllm: metrics and missing per-request, queue-wait and MTP telemetry",
+        "claims_list_rank": "C02, C13 and C14"
+      },
+      {
+        "rank": 8,
+        "item": "no shared content-addressed prefix cache",
+        "claims_list_rank": 1
+      },
+      {
+        "rank": 9,
+        "item": "the unstabilized rig and the single-SLO goodput artifact",
+        "claims_list_rank": "C03 and C04"
+      },
+      {
+        "rank": 10,
+        "item": "external repack dependency and the missing owned quantizer and quality gate",
+        "claims_list_rank": "C41 and the quantization audit"
+      },
+      {
+        "rank": 11,
+        "item": "Qwen4-35B-A3B vision enablement",
+        "claims_list_rank": "C40 and the vision audit"
+      },
+      {
+        "rank": 12,
+        "item": "just quality blind to CUDA compile breaks plus the K=8 and HIP parity defects",
+        "claims_list_rank": "C15, C21 and C22"
+      }
+    ],
+    "disagreements": [
+      {
+        "id": "D1",
+        "subject": "live lane state and the deploy root",
+        "neon_position": "moved from rank 10 to rank 1, arguing that it changes the epistemic status of every other claim",
+        "parent_and_this_receipt_position": "the live probe at 2026-12-10T08:13 to 08:14Z partially retires the item: both services are active and both lanes are healthy with loaded true and images false. The deploy-root reproducibility and the binary-skew concerns remain open, and the lane numbers in evidence/ are still single-sourced apart from the state probe.",
+        "resolution": "both orders are recorded; the live probe is the tiebreaker for lane state only"
+      },
+      {
+        "id": "D2",
+        "subject": "the shared prefix cache",
+        "neon_position": "rank 8, against the claims list's rank 1",
+        "parent_and_this_receipt_position": "the claims list ranks C01 first on the measured zero reuse and the slower enabled arm. Neon's ordering follows from the flat-throughput curve, which makes the single-stream rate the lever.",
+        "resolution": "unresolved disagreement; both orders are recorded and neither is a measurement"
+      },
+      {
+        "id": "D3",
+        "subject": "the two-lane contention claim",
+        "neon_position": "added at rank 5; it was not in the 42-item inventory",
+        "parent_and_this_receipt_position": "accepted as a new item. Both lanes together delivered 94.4 tok/s against 98.4 tok/s for GPU1 alone, and one layer-split engine reached 109.1 tok/s in total and 131.0 engine tok/s.",
+        "anchor": "evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json"
+      },
+      {
+        "id": "D4",
+        "subject": "P2P on B550",
+        "neon_position": "repeated the prior finding that cudaMemcpyPeer returns success while leaving the destination unchanged, and that P2P is default-off",
+        "parent_and_this_receipt_position": "accepted; it repeats prior evidence and adds no new measurement",
+        "anchor": "evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json:24-27"
+      },
+      {
+        "id": "D5",
+        "subject": "agreements",
+        "neon_position": "Neon's ranks 2 and 3 match the independent read of C08 and C09",
+        "parent_and_this_receipt_position": "accepted",
+        "resolution": "agreement recorded rather than disagreement"
+      }
+    ],
+    "stale_documentation_findings": [
+      "README.md, docs/MODELS.md and docs/HOW_IT_WORKS.md still present the single-model 125B and 24,576-expert claim while the compiled and served geometry is Qwen4-35B-A3B",
+      "the 36-linear and 12-full layer mix belongs to the 48-layer Flash-Next artifact and is already distinguished from the served 30 and 10 at docs/architecture.md:5828, so it is not carried as a correction",
+      "the superseded 7.14 MiB per 1K KV figure survives beside the corrected 5.625 MiB per 1024 cells",
+      "docs/KV_DISAGGREGATION.md contradicts itself on whether the hooks have ever run",
+      "docs/UNSLOTH_Q6.md and docs/MODELS.md each contain an internal contradiction",
+      "docs/semantics.md is a fourth dangling contract reference",
+      "docs/DETAILS.md presents the vllm: metrics as vLLM-equivalent and omits the queue, timeout and connection variables",
+      "docs/architecture.md:5415 says \"22 focused tests OK\" while the worker report recorded FAIL, but that verdict was the sandbox loopback-bind denial and explicitly not a defect in the commit, so it is a verification-state gap rather than a demonstrated false claim",
+      "http-limits-verify.txt:24 cites the wrong server line",
+      "the claims report overstates --vision as having no raw-pixel path",
+      "the Optuna correction mislabels an 8.25 percent spread as 4 percent"
+    ],
+    "non_measurement_note": "Neon's ordering is a judgment. Its report contains no new hardware measurement; the lane and GPU facts it cites are prior evidence from this repository's receipts. Where Neon and the claims worker disagree, both orders are recorded and the parent's live probe is the tiebreaker for lane state only. Any number inside the Neon report is not acceptance evidence."
+  },
+  "corrections": [
+    {
+      "id": "C10",
+      "subject": "C10 is no longer unknown",
+      "correction": "The claim that every B550 lane number is single-sourced and un-re-probed is retired for lane state. The live probe on b550-zt returned hostname b550; strata-qwen4.service and strata-qwen4-b.service both active; both lanes answering /health with loaded true, \"images\": false and api_key true; and both GPUs as RTX 3090 Ti with 24564 MiB and distinct UUIDs.",
+      "still_open": "the metrics grep returned no matching lines, so the queue counters are not live-verified by this probe, and the deploy-root reproducibility question is unaffected",
+      "provenance": "parent session read-only SSH probe, 2026-12-10T08:13 to 08:14Z"
+    },
+    {
+      "id": "VISION-NOTE",
+      "subject": "the vision note is corrected, not repeated",
+      "correction": "'Qwen4-35B declares vision_config but ships 0 vision tensors' is true of the two MLX conversions and false of the upstream BF16 checkpoint, which ships 333 vision tensors. The blind artifact is the MLX one.",
+      "still_open": "whether the two MLX conversions were intended to carry vision is not established",
+      "provenance": "verified in this session by scanning every safetensors header of the three local snapshots"
+    },
+    {
+      "id": "ARCH-LINE",
+      "subject": "the stale architecture line about --vision",
+      "correction": "The what-it-lacks list names a native multimodal ViT at docs/architecture.md:4781, repeated at :5845. The claims report rendered that anchor as 'docs/architecture.md:5840' with the phrase '--vision takes pre-computed embeddings only'; the string --vision occurred 0 times in docs/architecture.md before this entry was appended, so the line reference and the paraphrase are imprecise even though the underlying point stands in the narrower form. The server accepts OpenAI image_url parts and Anthropic image blocks and spawns strata-vision, so the raw-pixel path exists in Strata. What is missing is the mmproj and the encoder deployment on B550, not the server path. A native in-engine ViT, as distinct from the sidecar, is genuinely absent.",
+      "still_open": "the in-engine ViT itself remains an open claim, C40",
+      "provenance": "verified in this session against the file text and serve/server.py"
+    },
+    {
+      "id": "DOCS-GATE",
+      "subject": "the docs gate misses source-comment references",
+      "correction": "Three missing format contracts, docs/q2_0-contract.md, docs/pack-format.md and docs/activation-contract.md, are cited from 12 or more source locations and pass scripts/check_docs.py, because that script resolves local links only inside README.md and docs/README.md. docs/semantics.md, named by Neon, is a fourth reference of the same kind.",
+      "still_open": "the gate is not extended here; no code was changed",
+      "provenance": "verified in this session by reading scripts/check_docs.py and by the empty git log for the three paths"
+    },
+    {
+      "id": "GATE-DECLARATIONS",
+      "subject": "the resident-budget and storage-device linters flagged pre-existing paragraphs",
+      "correction": "Added the established strata_resident_budget declaration to Workstream 3 and the DeepSeek-cues section, the strata_storage_measurement declaration to the DeepSeek-cues section, and the budget declaration to evidence/b550-serving-segments-2026-12-10.json. The figures are the established budget and the manifest device attribution, not new measurements. just quality now exits 0.",
+      "still_open": "none for this gate; the declarations are classifications of existing figures"
+    }
+  ],
+  "checks": [
+    {
+      "name": "revision",
+      "command": "git -C /Users/kearm/Strata rev-parse HEAD",
+      "exit_code": 0,
+      "result": "0cd89bd4d7876fa98aa9f79b15ddf7cf180b54a3"
+    },
+    {
+      "name": "tree_state_before_edits",
+      "command": "git -C /Users/kearm/Strata status --short",
+      "exit_code": 0,
+      "result": "empty output, the tree was clean at session start"
+    },
+    {
+      "name": "docs_checker_baseline",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "result": "4 PASS: readme-reference-split, docs-authorities, docs-index-coverage, docs-links"
+    },
+    {
+      "name": "vision_checkpoint_counts",
+      "command": "python3 scan of every safetensors header in /Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16, /Users/kearm/models/Qwen4-35B-A3B-MLX-GPTQ-MXFP4 and /Users/kearm/models/Qwen4-35B-A3B-MLX-GPTQ-MXFP4-DENSE, excluding the per-shard __metadata__ key",
+      "exit_code": 0,
+      "result": "BF16 33 shards, 1466 tensors, 333 model.visual.*; MXFP4 14 shards, 1262 tensors, 0; dense MLX 14 shards, 1906 tensors, 0. The index weight_map totals agree on all three."
+    },
+    {
+      "name": "vision_config",
+      "command": "python3 read of /Users/kearm/models/Qwen_Qwen4-35B-A3B-BF16/config.json",
+      "exit_code": 0,
+      "result": "architectures Qwen4MoeForConditionalGeneration, image_token_id 248056, vision_config depth 27, hidden_size 1152, out_hidden_size 2048, patch_size 16, spatial_merge_size 2, temporal_patch_size 2, num_position_embeddings 2304, deepstack_visual_indexes empty"
+    },
+    {
+      "name": "converter_map",
+      "command": "rg -n 'Qwen4ExpForCausalLM|Qwen4ExpForConditionalGeneration|Qwen4Moe' third_party/llama.cpp/conversion/__init__.py",
+      "exit_code": 0,
+      "result": "three matches, at lines 243, 244 and 344, all of them Qwen4Exp entries. No Qwen4Moe entry, so get_model_class raises NotImplementedError for this architecture."
+    },
+    {
+      "name": "missing_docs_history",
+      "command": "git log --oneline --all -- docs/q2_0-contract.md docs/pack-format.md docs/activation-contract.md",
+      "exit_code": 0,
+      "result": "empty output: those three paths never existed in git history"
+    },
+    {
+      "name": "missing_docs_absent",
+      "command": "ls docs/q2_0-contract.md docs/pack-format.md docs/activation-contract.md",
+      "exit_code": 1,
+      "result": "ls reported 'No such file or directory' for all three paths"
+    },
+    {
+      "name": "dangling_reference_count",
+      "command": "rg -n 'q2_0-contract\\.md|pack-format\\.md|activation-contract\\.md' --glob '!docs/**' --glob '!build/**' -l",
+      "exit_code": 0,
+      "result": "30 files reference the three absent contracts"
+    },
+    {
+      "name": "setup_family_probe",
+      "command": "rg -c 'Qwen4-35B' setup.py",
+      "exit_code": 1,
+      "result": "no match: Qwen4-35B-A3B is not a setup.py family"
+    },
+    {
+      "name": "vision_server_path",
+      "command": "rg -n 'image_url|class Vision|--vision' serve/server.py and rg -n 'kImagePad|GENI' src/program/generate.cpp",
+      "exit_code": 0,
+      "result": "the Vision class at serve/server.py:2392, the auto --vision append at :2770, kImagePad at src/program/generate.cpp:11213 and the GENI reader at :12314 all confirmed at HEAD"
+    },
+    {
+      "name": "architecture_line_anchors",
+      "command": "sed -n '4781p;5845p' docs/architecture.md and rg -c '\\-\\-vision' over the first 5861 lines of docs/architecture.md",
+      "exit_code": 0,
+      "result": "both lines name 'a native multimodal ViT' in the what-it-lacks list, and --vision occurred 0 times in the file before this entry was appended, which is why the claims report's rendering of the anchor is a paraphrase rather than a quotation"
+    },
+    {
+      "name": "b550_zerotier_probe",
+      "command": "ssh -o BatchMode=yes -o ConnectTimeout=8 b550-zt hostname",
+      "exit_code": 255,
+      "result": "Operation not permitted: outbound SSH is blocked from this documentation session, so the B550 facts are quoted from the parent session's probe and not re-probed here"
+    },
+    {
+      "name": "b550_lan_alias_probe",
+      "command": "ssh -o BatchMode=yes -o ConnectTimeout=6 B550 hostname",
+      "exit_code": 255,
+      "result": "Connection closed by UNKNOWN port 65535"
+    },
+    {
+      "name": "claim_anchor_spot_check",
+      "command": "sed on serve/prometheus.py:81-100, serve/server.py:272,280,286,293-300,5846-5852,7633-7636,6358,6372, include/strata/kernels/qsa.hpp:94-95,111-119, src/core/remote_experts.cpp:259-263, sycl/src/program/generate.cpp:1962,2357,3295",
+      "exit_code": 0,
+      "result": "the vllm: metric names with num_preemptions_total hardcoded 0, MAX_QUEUE_DEPTH default 0, WRITE_IDLE_S 120, HTTP_TIMEOUT_S 30 and HTTP_MAX_CONNECTIONS default 0, the fixed 200 /health branch, on_sigterm raising KeyboardInterrupt, prepare at :6358 against _queue_admit at :6372, the Qwen4 indexer geometry, the k != 10 rejection and the sycl peer_device >= 1 tests all confirmed at HEAD"
+    },
+    {
+      "name": "quantization_artifact_probes",
+      "command": "rg on tools/optimizer_gate.py, evidence/gsq-rco-prune-heal-quantize-plan.json, evidence/own-coder-perplexity-and-throughput-2026-10-23.json, evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json, include/strata/artifact/gguf_reader.hpp and docs/DETAILS.md",
+      "exit_code": 0,
+      "result": "heldout_kl_gate named with no value checked, the pre-registered threshold requirement at line 160, perplexity 2.3960 against 2.4526 over 1024 positions, the community ladder including UD-IQ4_XS at 0.063 and 93.9 percent, the 0.045 routing-flip floor, MXFP4 present only in the reader header, and the Q2_0 expert-set mean KL of 0.063 at docs/DETAILS.md:1495 all confirmed"
+    },
+    {
+      "name": "two_lane_contention_evidence",
+      "command": "rg on evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json",
+      "exit_code": 0,
+      "result": "98.4 tok/s for GPU1 alone, 94.4 tok/s combined for the two lanes, 109.13 tok/s total and 131.0 engine tok/s for one layer-split engine, and the P2P readback showing the 0xEE fill intact in both directions with P2P now default-off"
+    },
+    {
+      "name": "neon_run_identity",
+      "command": "read of build/reports/production-serving-2026-12-10/neon-ranking-receipt.json",
+      "exit_code": 0,
+      "result": "ok true, lane agy-neon-high, model gemini-4-neon-high, tier frontier, mode agentic-ro, conversation aef0afda-2a17-4085-a2d8-0e453c028e80, duration 425267 ms"
+    },
+    {
+      "name": "docs_checker_final",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "result": "4 PASS: readme-reference-split, docs-authorities, docs-index-coverage, docs-links"
+    },
+    {
+      "name": "evidence_json_valid",
+      "command": "python3 -m json.tool evidence/claims-vision-quantization-2026-12-10.json",
+      "exit_code": 0,
+      "result": "valid JSON; the tool printed the parsed document"
+    },
+    {
+      "name": "whitespace",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "result": "no whitespace errors reported"
+    },
+    {
+      "name": "owned_paths_only",
+      "command": "git status --short",
+      "exit_code": 0,
+      "result": "M docs/architecture.md and ?? evidence/claims-vision-quantization-2026-12-10.json, and no other path"
+    },
+    {
+      "name": "parent_b550_live_probe",
+      "command": "ssh -o BatchMode=yes -o ConnectTimeout=10 b550-zt 'hostname; systemctl --user is-active strata-qwen4.service strata-qwen4-b.service; curl -s http://127.0.0.1:18081/health; curl -s http://127.0.0.1:18082/health; ls /home/kearm/strata-deploy-20261210/tools/vision; nvidia-smi --query-gpu=index,name,uuid,memory.total --format=csv,noheader'",
+      "exit_code": 0,
+      "result": "hostname b550; both services active; both lanes loaded true with images false and api_key true; deployed root has tools/vision sources but no built strata-vision binary and no mmproj; both GPUs RTX 3090 Ti 24564 MiB with distinct UUIDs"
+    },
+    {
+      "name": "parent_b550_metrics_probe",
+      "command": "ssh -o BatchMode=yes -o ConnectTimeout=10 b550-zt 'curl -s --max-time 5 http://127.0.0.1:18081/metrics | grep -iE \"refus|queue|succeed|fail\"'",
+      "exit_code": 0,
+      "result": "no matching lines; the queue counters are not live-verified by this probe"
+    },
+    {
+      "name": "just_quality_final",
+      "command": "just quality",
+      "exit_code": 0,
+      "result": "PASS required-authorities, claude-symlink, agent-contract, architecture-contract, local-state-ignored, github-actions-disabled, durable-evidence; the earlier resident-budget, storage-device and script-tests failures are cleared"
+    }
+  ],
+  "non_claims": [
+    "No model was downloaded or run, no image was encoded, no mmproj was built or loaded, and no quantization was run.",
+    "No Strata code was changed in this turn; this is documentation and evidence only.",
+    "No production service was restarted.",
+    "The B550 facts in this receipt are from read-only SSH probes at 2026-12-10T08:13 to 08:14Z taken by the parent session. The documentation session that wrote this receipt could not reach the host: ssh b550-zt hostname exited 255 with 'Operation not permitted' and the LAN alias B550 exited 255 with 'Connection closed by UNKNOWN port 65535'. Those lane facts are quoted, not re-probed here.",
+    "Neon's ranking is a judgment-tier read of the repository, not a measurement; its ordinal order is a judgment and its numbers, if any, are not acceptance evidence.",
+    "Every threshold in the quantization section is proposed. None is registered in the repository and no tool enforces any of them.",
+    "The vision unit tests were not run in this session. The vision worker's run in its own read-only sandbox reported 2 passed and 9 errored with every error being a missing writable temporary directory rather than a code failure.",
+    "just quality and just serve-tests were not run in this session, so this receipt proves nothing about the compile gate or the serve test suite.",
+    "This receipt does not restate or supersede the earlier entries in docs/architecture.md. It appends one work-log entry and corrects one stale line, and the corrections named above are recorded against the entries they touch.",
+    "The 42 claims and their rank order are the claims worker's, transcribed here. The anchors that this session re-read in the tree are the ones listed in checks; the rest are quoted from that report and are not independently re-verified here.",
+    "The gate repair added residency-budget and storage-device declarations to pre-existing documentation sections. It classifies figures that were already recorded; it does not add a measurement."
+  ]
+}

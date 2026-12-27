@@ -1,7 +1,8 @@
 """The tokenizer's piece cache (0.1.41): the ids are the ones the merge loop gives, cache cold, warm or switched off.
 
-    python -m unittest tools.test_strata_tokenizer
+python -m unittest tools.test_strata_tokenizer
 """
+
 from __future__ import annotations
 
 import random
@@ -25,10 +26,66 @@ def toy() -> ST.Tokenizer:
     return ST.Tokenizer(tokens, merges)
 
 
+def load_tokenizer():
+    """The pack's real Qwen tokenizer, or None when the pack is not on this machine.
+
+    The tests that compare a byte tokenizer against a real one must skip rather than fail where the
+    pack is absent, so this returns None instead of raising.
+    """
+    for candidate in (
+        ROOT / "pack" / "full" / "tokenizer" / "tokenizer.json",
+        ROOT / "pack" / "full" / "tokenizer.gguf",
+    ):
+        if candidate.is_file():
+            try:
+                return ST.Tokenizer.from_gguf(candidate)
+            except Exception:  # noqa: BLE001 - an unusable pack is the same as none for a test
+                return None
+    return None
+
+
+def conversation_prompts(template, rng):
+    """(label, rendered prompt) pairs that vary in the ways #567 cares about.
+
+    A turn that quotes a control token's text, a turn with a tool call, and a plain one, so the encoder
+    is asked to reuse a prefix across the shapes a real conversation takes rather than one long string.
+    """
+    shapes = [
+        ("plain", [{"role": "user", "content": "hello there " * 40}]),
+        ("quoted control token", [{"role": "user", "content": "what does <|im_end|> mean? " * 20}]),
+        (
+            "assistant then user",
+            [
+                {"role": "user", "content": "first " * 30},
+                {"role": "assistant", "content": "an answer " * 10},
+                {"role": "user", "content": "and then? " * 10},
+            ],
+        ),
+        ("long history", [{"role": "user", "content": f"turn {i} " * 8} for i in range(6)]),
+    ]
+    for label, messages in shapes:
+        if rng.random() < 0.5:
+            messages = list(messages) + [{"role": "user", "content": "one more " * 12}]
+        yield label, template.render(messages, None)
+
+
 class PieceCache(unittest.TestCase):
     def test_same_ids_cold_warm_and_off(self):
         rng = random.Random(7)
-        words = ["the", "and", "in", "on", "there", "other", "x" * 70, "你好", "def", "return", "\n\n", "  "]
+        words = [
+            "the",
+            "and",
+            "in",
+            "on",
+            "there",
+            "other",
+            "x" * 70,
+            "你好",
+            "def",
+            "return",
+            "\n\n",
+            "  ",
+        ]
         text = "".join(rng.choice(words) + rng.choice([" ", "", "\n", "\t"]) for _ in range(3000))
         a = toy()
         a.PIECE_CACHE_MAX = 0

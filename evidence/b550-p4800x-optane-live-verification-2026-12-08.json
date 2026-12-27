@@ -4,7 +4,7 @@
   "title": "Live B550 verification of ET000750KWJTF as Intel Optane DC P4800X (3D XPoint, PCI 8086:2701) via PCI ID and QD1 4 KiB fio discriminator",
   "supersedes": [
     "evidence/b550-p4800x-device-identity-2026-10-20.json",
-    "evidence/qwen4-35b-storage-device-attribution-2026-12-08.json#no_true_optane"
+    "evidence/qwen4-35b-storage-device-attribution-2026-12-08.json"
   ],
   "strata_storage_measurement": {
     "device_key": "b550-p4800x-750g",

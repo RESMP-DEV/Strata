@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "task": "reconciled-strata-v0238-b550-gsq-rco-iq3xxs-live-test",
+  "recorded_at_utc": "2026-12-23T04:37:00Z",
+  "engine": {
+    "branch": "feat/reconcile-upstream-v0238",
+    "commit": "570809c23",
+    "binary": "/home/kearm/strata-reconciled-v0238/build-cuda-q4lite-sm86/strata",
+    "geometry": "q4_lite",
+    "cuda_arch": "86-real"
+  },
+  "model": {
+    "hf_repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+    "hf_revision": "5b8788d17dd22efd7ba0b78c05ac2d02ce35a121",
+    "filename": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+    "local_path": "/mnt/optane/models/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+    "size_bytes": 15537914144,
+    "expected_lfs_sha256": "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033",
+    "observed_sha256": "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033",
+    "sha256_verified": true,
+    "download_seconds": 125,
+    "shard_2_symlink": "/mnt/optane/models/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf -> /mnt/optane/models/Qwen4-35B-A3B-GSQ-RCO-Q4_K_S/Qwen4-35B-A3B-ngram-BF16.gguf",
+    "ple_gguf": "/mnt/optane/models/Qwen4-35B-A3B-GSQ-RCO-Q4_K_S/Qwen4-35B-A3B-ngram-BF16.gguf",
+    "rco_allocation_txt_present_at_revision": false,
+    "pack_dir": "/home/kearm/strata-reconciled-v0238/pack-qwen4-rco-iq3xxs (74 MiB)",
+    "profile_bin": "/home/kearm/strata-reconciled-v0238/pack-qwen4-rco-iq3xxs/profile.bin (81 KiB, 10240 ranked pairs)",
+    "config_json": "/home/kearm/strata-reconciled-v0238/strata-b550-rco-iq3xxs.json"
+  },
+  "live_server_results": {
+    "bind": "127.0.0.1:18099",
+    "gpu": [1],
+    "vram_reserve_mib": 3584,
+    "cold_start_s": 12,
+    "experts_loaded_ram_gib": 11.28,
+    "expert_cache_slots": "5554 of 10240 (54.2%, 6.12 GiB VRAM)",
+    "vram_free_after_load_mib_engine_log": 3480,
+    "vram_and_ram": {
+      "before": {"gpu0_used_mib": 12948, "gpu1_used_mib": 10922, "gpu1_free_mib": 13191, "ram_used_gib": 6.3, "ram_avail_gib": 85},
+      "during": {"gpu0_used_mib": 12948, "gpu1_used_mib": 20727, "gpu1_free_mib": 3385,  "ram_used_gib": 21,  "ram_avail_gib": 70},
+      "after":  {"gpu0_used_mib": 12948, "gpu1_used_mib": 10922, "gpu1_free_mib": 13191, "ram_used_gib": 6.2, "ram_avail_gib": 85, "port_18099": "free"}
+    },
+    "comparison_vs_ud_q4_k_m_same_reconciled_binary": {
+      "cold_start_s": {"iq3_xxs": 12, "ud_q4_k_m": 30},
+      "expert_cache_slots": {"iq3_xxs": "5554/10240 (54.2%)", "ud_q4_k_m": "2993/10240 (29.2%)"},
+      "ram_used_gib": {"iq3_xxs": 21, "ud_q4_k_m": 27},
+      "non_stream_35p": {
+        "iq3_xxs":   {"wall_s": 0.39, "prefill_tok_s": 240.4, "decode_tok_s": 129.7, "completion_tokens": 31, "cache_hit_pct": 77.3, "draft": "1/2", "reply": "Hello — 2 + 2 = 4."},
+        "ud_q4_k_m": {"wall_s": 0.71, "prefill_tok_s": 137.7, "decode_tok_s": 71.0,  "completion_tokens": 32, "cache_hit_pct": 53.9, "draft": "1/2", "reply": "Hello — and yes, 2 + 2 is 4."}
+      },
+      "stream_34p_64g": {
+        "iq3_xxs":   {"ttft_s": 0.099, "total_s": 0.47, "prefill_tok_s": 371.6, "decode_tok_s": 169.4, "cache_hit_pct": 92.1, "draft": "7/16", "chunks": 67},
+        "ud_q4_k_m": {"ttft_s": 0.158, "total_s": 0.70, "prefill_tok_s": 228.2, "decode_tok_s": 116.0, "cache_hit_pct": 84.0, "draft": "6/16", "chunks": 67}
+      },
+      "throughput_143p_128g": {
+        "iq3_xxs":   {"wall_s": 1.01, "prefill_tok_s": 710.4, "decode_tok_s": 158.4, "cache_hit_pct": 92.7, "draft": "0/12"},
+        "ud_q4_k_m": {"wall_s": 1.41, "prefill_tok_s": 439.2, "decode_tok_s": 117.9, "cache_hit_pct": 85.1, "draft": "0/5"}
+      }
+    },
+    "endpoints": {
+      "GET /health": 200,
+      "GET /v1/models": 200,
+      "GET /props": 200,
+      "GET /slots": 200,
+      "GET /v1/status": 200,
+      "POST /tokenize": "200 (0.7ms, count=18)",
+      "POST /detokenize": "200 (0.6ms, exact roundtrip)",
+      "GET /metrics": "200 (requests=3, refused=0, succeeded=3, failed=0, drafts_offered=30, drafts_accepted=8)"
+    },
+    "qwen4_35b_service_continuity": {
+      "before": "active (running), MainPID=2895616, NRestarts=0, /health 200 ok",
+      "during": "active (running), GPU 0 unchanged at 12948 MiB, /health 200 ok",
+      "after":  "active (running), MainPID=2895616, NRestarts=0, /health 200 ok"
+    }
+  },
+  "non_claims": [
+    "No .rco-allocation.txt file exists for IQ3_XXS in the HF repo tree at revision 5b8788d17dd22efd7ba0b78c05ac2d02ce35a121.",
+    "Did not test uncontended full-3090-Ti (100% expert cache) throughput because GPU 1 was shared with active qwen4-35b.service.",
+    "Did not test dedicated --mtp draft layer (blk.40); used suffix drafts with --spec 4.",
+    "Did not test context >2048 or perplexity/quality evaluation comparing IQ3_XXS vs UD-Q4_K_M."
+  ]
+}

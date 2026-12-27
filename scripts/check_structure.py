@@ -11,6 +11,46 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_FILES = (
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "docs/architecture.md",
+    "evidence/project-standup.json",
+    "evidence/unlink-safety-check.json",
+    "justfile",
+    "scripts/strata.py",
+    "scripts/check_structure.py",
+    "scripts/check_docs.py",
+    "scripts/check_setup.py",
+    "scripts/check_deepseek.py",
+    "scripts/check_deepseek_contracts.py",
+    "scripts/check_kv_tier_config.py",
+    "scripts/resident_budget.py",
+    "scripts/resident_budget_baseline.json",
+    "scripts/storage_device.py",
+    "scripts/storage_device_manifest.json",
+    "scripts/storage_device_baseline.json",
+    "scripts/check_storage_device.py",
+    "scripts/tests/test_check_storage_device.py",
+    "scripts/artifact_placement.py",
+    "scripts/artifact_placement_policy.json",
+    "scripts/artifact_placement_baseline.json",
+    "scripts/check_artifact_placement.py",
+    "scripts/tests/test_check_artifact_placement.py",
+    "scripts/check_serving_toolcalls.py",
+    "scripts/tests/test_check_serving_toolcalls.py",
+    "scripts/check_resident_budget.py",
+    "scripts/tests/test_check_resident_budget.py",
+    "scripts/tests/test_check_kv_tier_config.py",
+    "scripts/tests/test_check_deepseek.py",
+    "scripts/tests/test_check_deepseek_contracts.py",
+    "data/deepseek_v41_manifest.json",
+    "scripts/tests/test_check_structure.py",
+    "scripts/tests/test_check_docs.py",
+    "scripts/tests/test_check_setup.py",
+)
 REQUIRED_AGENT_TAGS = (
     "<purpose>",
     "<establish_context>",
@@ -27,6 +67,7 @@ REQUIRED_ARCHITECTURE_HEADINGS = (
     "## Contracts to preserve",
     "## Work log",
 )
+REQUIRED_IGNORES = (".worktrees/", ".sindexer/", "build*/")
 EVIDENCE_FIELDS = {
     "recorded_at",
     "agent",
@@ -66,6 +107,25 @@ def _cleanup_contract() -> CheckResult:
         "cleanup-contract",
         False,
         "; ".join(problems) or "cleanup-desk contract check failed",
+    )
+
+
+def _required_files() -> CheckResult:
+    missing = [name for name in REQUIRED_FILES if not (ROOT / name).is_file()]
+    return CheckResult(
+        "required-authorities",
+        not missing,
+        "all governance and check files exist" if not missing else f"missing: {', '.join(missing)}",
+    )
+
+
+def _claude_symlink() -> CheckResult:
+    path = ROOT / "CLAUDE.md"
+    passed = path.is_symlink() and Path.readlink(path) == Path("AGENTS.md")
+    return CheckResult(
+        "claude-symlink",
+        passed,
+        "CLAUDE.md -> AGENTS.md" if passed else "CLAUDE.md must relatively link to AGENTS.md",
     )
 
 
@@ -111,6 +171,27 @@ def _architecture_contract() -> CheckResult:
     )
 
 
+def _ignore_contract() -> CheckResult:
+    lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    missing = [entry for entry in REQUIRED_IGNORES if entry not in lines]
+    return CheckResult(
+        "local-state-ignored",
+        not missing,
+        "worktrees, semantic-index state, and build output are ignored"
+        if not missing
+        else f"missing .gitignore entries: {', '.join(missing)}",
+    )
+
+
+def _workflow_contract() -> CheckResult:
+    workflows = ROOT / ".github" / "workflows"
+    return CheckResult(
+        "github-actions-disabled",
+        not workflows.exists(),
+        "no workflow directory exists" if not workflows.exists() else "workflows are forbidden",
+    )
+
+
 def _evidence_schema() -> CheckResult:
     path = ROOT / "evidence" / "project-standup.json"
     try:
@@ -150,8 +231,12 @@ def _evidence_schema() -> CheckResult:
 def check_all() -> list[CheckResult]:
     return [
         _cleanup_contract(),
+        _required_files(),
+        _claude_symlink(),
         _agent_contract(),
         _architecture_contract(),
+        _ignore_contract(),
+        _workflow_contract(),
         _evidence_schema(),
     ]
 

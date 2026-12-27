@@ -75,7 +75,7 @@ evidence.
 | [Unsloth Q6](UNSLOTH_Q6.md) | UD-Q6_K_XL artifact verification and use |
 | [Flash-Next prefiller](PREFILLER.md) | Phase-specialized auxiliary prefiller architecture and planner |
 | [Flash-Next pruning](PRUNING.md) | Coder prototype, Strata-owned pruned decoder, and routing gates |
-| [Pruning model cards](MODEL_CARDS.md) | Publication checklist and artifact contract for a future pruned/quantized model |
+| [Model cards](MODEL_CARDS.md) | Pruned-artifact publication checklist and the SHA-256-pinned Qwen4 inference standard |
 
 ## Measurements and research
 
@@ -85,4 +85,68 @@ evidence.
 | [Research runs](RESEARCH_RUNS.md) | Local research controls and dated measurement series |
 | [MMVQ IL table](MMVQ_IL_TABLE.md) | Instruction-level table generation and use |
 | [Windows Zen2 gfx1030 workers](benchmarks/windows-zen2-gfx1030-workers.md) | Dated community worker benchmark detail |
+| [Nemochonk Nano 95B RTX 3090 PL280W](benchmarks/2026-12-17-nemochonk-nano-95b-rtx3090-pl280w.md) | Dated upstream benchmark detail |
 | [Strata paper](paper/Strata-Paper.pdf) | The engine's detailed design paper |
+
+## Upstream v0.2.38 reference docs
+
+Additional operational and historical pages imported verbatim from `upstream/main` (`dcdffb052`, v0.2.38). Subtrees `docs/bench-results/`, `docs/history/`, `docs/hy4-flash/`, `docs/lang/`, `docs/media/`, `docs/nemochonk/`, and `docs/work/` hold upstream archival, benchmark, and localized pages.
+
+| Document | File |
+| --- | --- |
+| [A770 SPEED SPEC](A770_SPEED_SPEC.md) | `A770_SPEED_SPEC.md` |
+| [AI REFERENCE](AI_REFERENCE.md) | `AI_REFERENCE.md` |
+| [BENCHMARK PROTOCOL](BENCHMARK_PROTOCOL.md) | `BENCHMARK_PROTOCOL.md` |
+| [CAPABILITIES](CAPABILITIES.md) | `CAPABILITIES.md` |
+| [CLOSING](CLOSING.md) | `CLOSING.md` |
+| [DEEPSEEK41](DEEPSEEK41.md) | `DEEPSEEK41.md` |
+| [DEEPSEEK MAC](DEEPSEEK_MAC.md) | `DEEPSEEK_MAC.md` |
+| [DETERMINISTIC](DETERMINISTIC.md) | `DETERMINISTIC.md` |
+| [DEVELOPER INTEGRATION HANDOFF](DEVELOPER_INTEGRATION_HANDOFF.md) | `DEVELOPER_INTEGRATION_HANDOFF.md` |
+| [DGX SPARK LINUX](DGX_SPARK_LINUX.md) | `DGX_SPARK_LINUX.md` |
+| [DOCKER](DOCKER.md) | `DOCKER.md` |
+| [EXPERTDEC](EXPERTDEC.md) | `EXPERTDEC.md` |
+| [GDN CONTRACT](GDN_CONTRACT.md) | `GDN_CONTRACT.md` |
+| [GYRO](GYRO.md) | `GYRO.md` |
+| [IMAGES](IMAGES.md) | `IMAGES.md` |
+| [INKLING KV](INKLING_KV.md) | `INKLING_KV.md` |
+| [INKLING SM120](INKLING_SM120.md) | `INKLING_SM120.md` |
+| [INKLING TURBO](INKLING_TURBO.md) | `INKLING_TURBO.md` |
+| [INTEL INT8 EXPERTS](INTEL_INT8_EXPERTS.md) | `INTEL_INT8_EXPERTS.md` |
+| [KVA](KVA.md) | `KVA.md` |
+| [LOGIT BIAS](LOGIT_BIAS.md) | `LOGIT_BIAS.md` |
+| [LOOPED ADAPTER](LOOPED_ADAPTER.md) | `LOOPED_ADAPTER.md` |
+| [MAC](MAC.md) | `MAC.md` |
+| [MANAGEMENT PROTOCOL](MANAGEMENT_PROTOCOL.md) | `MANAGEMENT_PROTOCOL.md` |
+| [MCP IMAGES](MCP_IMAGES.md) | `MCP_IMAGES.md` |
+| [MEDIA KIT](MEDIA_KIT.md) | `MEDIA_KIT.md` |
+| [NEMOCHONK](NEMOCHONK.md) | `NEMOCHONK.md` |
+| [NVFP4](NVFP4.md) | `NVFP4.md` |
+| [PREFILL HEAD ALIAS](PREFILL_HEAD_ALIAS.md) | `PREFILL_HEAD_ALIAS.md` |
+| [QSAROWS](QSAROWS.md) | `QSAROWS.md` |
+| [QUANTS](QUANTS.md) | `QUANTS.md` |
+| [QWEN36](QWEN36.md) | `QWEN36.md` |
+| [QWEN4 35B](QWEN4_35B.md) | `QWEN4_35B.md` |
+| [RADEON 780M](RADEON_780M.md) | `RADEON_780M.md` |
+| [RELEASE GRID](RELEASE_GRID.md) | `RELEASE_GRID.md` |
+| [SAFETY](SAFETY.md) | `SAFETY.md` |
+| [SETTINGS](SETTINGS.md) | `SETTINGS.md` |
+| [SOURCE INSTALL](SOURCE_INSTALL.md) | `SOURCE_INSTALL.md` |
+| [SPLIT ENGINE](SPLIT_ENGINE.md) | `SPLIT_ENGINE.md` |
+| [SPLIT SERVE](SPLIT_SERVE.md) | `SPLIT_SERVE.md` |
+| [STRIX HALO WINDOWS](STRIX_HALO_WINDOWS.md) | `STRIX_HALO_WINDOWS.md` |
+| [TERMINAL](TERMINAL.md) | `TERMINAL.md` |
+| [TERMINAL IMPLEMENTATION STATUS](TERMINAL_IMPLEMENTATION_STATUS.md) | `TERMINAL_IMPLEMENTATION_STATUS.md` |
+| [TERMINAL LAUNCH](TERMINAL_LAUNCH.md) | `TERMINAL_LAUNCH.md` |
+| [TERMINAL QUALIFICATION](TERMINAL_QUALIFICATION.md) | `TERMINAL_QUALIFICATION.md` |
+| [TERMINAL QUICKSTART](TERMINAL_QUICKSTART.md) | `TERMINAL_QUICKSTART.md` |
+| [TERMINAL TELEMETRY FIELDS](TERMINAL_TELEMETRY_FIELDS.md) | `TERMINAL_TELEMETRY_FIELDS.md` |
+| [release notes 0.2.0](release-notes-0.2.0.md) | `release-notes-0.2.0.md` |
+| [release notes 0.2.1](release-notes-0.2.1.md) | `release-notes-0.2.1.md` |
+| [release notes 0.2.2](release-notes-0.2.2.md) | `release-notes-0.2.2.md` |
+| [release notes 0.2.3.1](release-notes-0.2.3.1.md) | `release-notes-0.2.3.1.md` |
+| [release notes 0.2.3](release-notes-0.2.3.md) | `release-notes-0.2.3.md` |
+| [release notes 0.2.4.1](release-notes-0.2.4.1.md) | `release-notes-0.2.4.1.md` |
+| [release notes 0.2.4.2](release-notes-0.2.4.2.md) | `release-notes-0.2.4.2.md` |
+| [release notes 0.2.4](release-notes-0.2.4.md) | `release-notes-0.2.4.md` |
+| [release notes 0.2.7](release-notes-0.2.7.md) | `release-notes-0.2.7.md` |

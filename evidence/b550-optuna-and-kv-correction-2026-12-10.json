@@ -1,0 +1,115 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Correct the misconfigured Optuna sweep and the wrong dismissal of the KV cache as a DRAM lever",
+  "recorded_at": "2026-12-10T02:40:00Z",
+  "scope": "Re-ran the sweep with an honest sampler configuration and a measured noise floor, and measured the KV residency arms on one B550 card with lane B serving.",
+  "source_revision": "b80d18d26b30863f7f19671e3f3282ef751f3247",
+  "optuna_correction": {
+    "what_was_wrong": "12 trials against optuna default n_startup_trials=10, so 10 trials were random and the TPE model saw 2 points; each trial measured with 1 rep",
+    "proof_it_was_noise": "the 8.0504 ms/token best re-measured at 8.912 over 5 reps against an 8.857 baseline",
+    "fix": "--startup-trials explicit, sweep refused if trials < startup + 3, --reps-per-trial median, --noise-floor-reps baseline with baseline_median and baseline_spread, multi-objective support, --kv-resident added to the space",
+    "corrected_run": {
+      "trials": 12,
+      "startup_random": 4,
+      "model_based": 8,
+      "reps_per_trial": 3,
+      "baseline_median_ms_per_tok": 9.0416,
+      "baseline_spread": 0.746,
+      "improvement_threshold": 8.2956,
+      "best_model_trial_ms_per_tok": 8.3775,
+      "trials_beating_noise_floor": 0,
+      "verdict": "no configuration in this knob set beats the incumbent beyond measurement noise, which is what a 4 percent noise band over 3-rep medians can resolve"
+    }
+  },
+  "kv_correction": {
+    "earlier_claim": "DRAM is not a decode lever; the KV knobs only help indirectly",
+    "corrected": "DRAM is a decode lever here and the KV cache is the lever: the pool is 5.625 GiB of VRAM per card and moving it to pinned host RAM buys about 3,011 expert slots",
+    "kv_bytes_per_cell_per_layer": 576,
+    "qsa_layers": 10,
+    "mib_per_1024_cells": 5.625,
+    "gib_at_full_context": 5.625,
+    "per_earlier_figure_was_wrong": "7.14 MiB per 1024 cells does not reconcile with source or with the card's free-VRAM accounting",
+    "arms": {
+      "baseline": {
+        "slots": 6300,
+        "cache_gib": 11.54,
+        "decode_ms_tok": 9.057,
+        "engine_tok_s": 110.0,
+        "ttft_ms": 1147.8
+      },
+      "kv_resident_20480": {
+        "slots": 9305,
+        "cache_gib": 17.05,
+        "decode_ms_tok": 8.883,
+        "engine_tok_s": 112.1,
+        "ttft_ms": 1059.6
+      },
+      "kv_resident_65536": {
+        "slots": 9171,
+        "cache_gib": 16.81,
+        "decode_ms_tok": 8.793,
+        "engine_tok_s": 113.3,
+        "ttft_ms": 1064.7
+      },
+      "kv_grow": {
+        "slots": 9306,
+        "cache_gib": 17.05,
+        "decode_ms_tok": 8.791,
+        "engine_tok_s": 113.3,
+        "ttft_ms": 767.8
+      },
+      "kv_resident_20480_grow": {
+        "slots": 9305,
+        "cache_gib": 17.05,
+        "decode_ms_tok": 8.883,
+        "engine_tok_s": 112.2,
+        "ttft_ms": 1054.1
+      }
+    },
+    "slots_predicted_vs_measured": {
+      "predicted": 9311,
+      "measured": 9305,
+      "bytes_per_slot": 1966822
+    },
+    "residency_fraction": {
+      "baseline": 0.615,
+      "with_kv_resident": 0.909,
+      "profiled_experts": 10240
+    },
+    "dram_cost": {
+      "kv_resident_pinned_gib_per_lane": 5.625,
+      "percent_of_45_gib_available": 12.5,
+      "kv_grow_host_ram_gib": 0
+    }
+  },
+  "non_claims": [
+    "The corrected sweep still resolves only differences larger than its roughly 4 percent noise band over 3-rep medians; smaller effects need more reps per trial, which multiplies sweep time.",
+    "The KV arms were measured on one card with lane B serving but idle, 3 reps after 2 warm-ups, so they are same-day controls rather than long-run averages.",
+    "kv-resident and kv-grow are mutually exclusive in the engine; the combined arm ran but behaves like kv-resident alone.",
+    "No lane configuration was changed in production; the KV arms ran on a temporary port with lane A stopped and were restored afterwards."
+  ],
+  "corrections": [
+    {
+      "id": "P0-OPTUNA-VERDICT",
+      "subject": "the no-configuration-beats-the-noise-floor verdict is a threshold artifact",
+      "original_claim": "no configuration in this knob set beats the incumbent beyond measurement noise, which is what a 4 percent noise band over 3-rep medians can resolve",
+      "corrected_claim": "0 of 12 trials beat the recorded range threshold 8.2956 = baseline_median 9.0416 minus the full range 0.746. That is an 8.25 percent range (SD 3.547 percent), not a 4 percent band, and the applied bar sat 2.85 to 4.03 standard errors below the median. Under a 1 percent CV floor the threshold is 8.9512, which both the best model trial 8.3775 and the kv-grow arm 8.791 clear. trials_beating_noise_floor 0 is therefore a statement about the threshold, not a result about the knobs.",
+      "why": "the full range was used as a one-sided noise band and mislabeled as 4 percent",
+      "still_open": "a re-run with noise_floor_reps >= 5 under a CV-based floor on a rig that passes the H1 gate",
+      "probe": "tools/b550_optuna_sweep.py re-run with --noise-floor-reps 5 and a CV floor, on pinned clocks",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    },
+    {
+      "id": "P0-KV-DECODE-CLAIM",
+      "subject": "the 2.9 percent decode win is not resolvable at 3 reps",
+      "original_claim": "Decode improves 2.9 percent (9.057 to 8.791 ms/token)",
+      "corrected_claim": "The mechanism is established: residency 0.615 to 0.909, slots 6,300 to 9,305 measured (9,311 predicted), KV pool 11.54 to 17.05 GiB. The decode delta 0.266 ms/token is 0.83 SD and 71.8 percent of the paired 2-SE bar at 3 reps, and the null cross-session baseline drift is 0.200 ms/token (2.26 percent), 75 percent of the claimed effect. Report the mechanism and the slot count; do not report the percentage as a performance result.",
+      "why": "the effect is inside the recorded dispersion and the baseline itself is not unique (8.857, 9.0416, 9.057 across files)",
+      "still_open": "6 paired or 12 unpaired reps per arm with identical binary digest, clock state and per-rep values",
+      "probe": "a paired B550 run under the measurement-receipt protocol",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    }
+  ]
+}

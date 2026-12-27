@@ -675,8 +675,10 @@ but the policy is not written down and there is no measured hit-rate curve.
 Owned path: `src/core/kv_tier_hooks.cpp`, `src/core/kv_tier_session.cpp`.
 Change: an exact LRU over groups keyed by `(layer, block_range, format_epoch)`,
 with the clock advanced on read and on write, and eviction by lowest last-use
-under a byte watermark. This is the same shape as the MFlashKV planner, applied
-to Strata's existing group rather than a new subsystem.
+under a byte watermark. This policy is Strata's own design, informed by the
+MFlashKV paper's global exact-LRU concept but not by that repository's code:
+the MFlashKV repository ships wave-split block I/O over bounded-depth queue
+pairs and no planner, so there is no planner shape to copy.
 
 Acceptance: replay a fixed 200-session trace twice against a store capped below
 the working set and report hit rate, bytes moved, and resumed time to first

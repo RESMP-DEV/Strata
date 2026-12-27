@@ -1,0 +1,357 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the B550 production deployment of the bounded-queue serve package, the production-serving audit and engine comparison, and the conversation-cache experiment.",
+  "recorded_at": "2026-12-10T06:12:05Z",
+  "agent": "CCR evidence worker",
+  "scope": "One dated architecture work-log entry appended after the bounded-queue entry and this evidence receipt. No code, production configuration, systemd unit, service or live host was changed by this session; no earlier work-log entry was rewritten.",
+  "source_revision": "656ebeb42f8d1562ad511b661317da3dd4045b40",
+  "source_dirty": true,
+  "source_dirty_note": "docs/DETAILS.md was updated by the observability worker to document the new request counters; it is included in this commit.",
+  "epistemic_status_of_this_receipt": {
+    "audit_code_claims": "observed from the shipped source at the recorded revision; each anchor below was read in this session",
+    "deployment_canary_counter_and_latency_numbers": "reported by the deploying session; this session could not re-probe B550 because outbound SSH is blocked in its sandbox (see checks: ssh_b550_lan, ssh_b550_zerotier)",
+    "engine_comparison_rows": "observed where a local checkout was read (Strata, llama.cpp server, vllm-metal, KTransformers); quoted from upstream project documentation and not re-read where no checkout and no network were available (SGLang, TensorRT-LLM)"
+  },
+  "platform": {
+    "host": "B550",
+    "gpus": "two NVIDIA GeForce RTX 3090 Ti",
+    "lanes": {
+      "A": {
+        "port": 18081,
+        "deployment_tree": "/home/kearm/strata-deploy-20261210",
+        "drop_in": "10-queue-bound.conf",
+        "working_directory": "/home/kearm/strata-deploy-20261210",
+        "environment": {
+          "STRATA_MAX_QUEUE_DEPTH": "8"
+        },
+        "previous_tree": "/home/kearm/strata-main (untouched)"
+      },
+      "B": {
+        "port": 18082,
+        "deployment_tree": "/home/kearm/strata-deploy-20261210",
+        "drop_in": "10-queue-bound.conf",
+        "working_directory": "/home/kearm/strata-deploy-20261210",
+        "environment": {
+          "STRATA_MAX_QUEUE_DEPTH": "8"
+        },
+        "previous_tree": "/home/kearm/strata-main (untouched)"
+      }
+    },
+    "deployment_tree_contents": "serve/ plus tools/strata_tokenizer.py",
+    "deployment_tree_requirement": {
+      "finding": "serve/ alone is not a servable tree: serve/server.py puts the tree root and its tools/ directory on sys.path and imports strata_tokenizer for the prompt encoder.",
+      "anchors": [
+        "serve/server.py:57-59",
+        "serve/server.py:3460",
+        "serve/server.py:7315"
+      ],
+      "consequence": "The first canary crashed on the missing module, was rolled back, and was fixed by adding tools/strata_tokenizer.py to the tree."
+    }
+  },
+  "canary": {
+    "concurrency": 24,
+    "per_lane": {
+      "http_429": 15,
+      "http_200": 9,
+      "max_queued": 8
+    },
+    "note": "Same shape as the bounded-queue measurement recorded in docs/architecture.md under the 2026-12-10 bounded-queue entry, now produced by the production package on the production lanes."
+  },
+  "observability": {
+    "commit": "656ebeb42f8d1562ad511b661317da3dd4045b40",
+    "commit_subject": "feat(serve): count refused, succeeded and failed requests",
+    "mechanism": "A refusal at the queue bound increments totals.refused; a request that reached the turn increments totals.succeeded unless it ended with an error, which increments totals.failed.",
+    "vllm_request_success_total": "Sourced from the success count, with the older requests total as the fallback for a Service that predates the split, so a failed request no longer reads as a success.",
+    "anchors": [
+      "serve/prometheus.py:83-91",
+      "serve/prometheus.py:145-153",
+      "serve/server.py:3470-3487"
+    ],
+    "per_lane_totals": {
+      "refused": 15,
+      "succeeded": 9,
+      "failed": 0
+    },
+    "per_lane_prometheus": {
+      "vllm:request_success_total": 9,
+      "strata:requests_refused_total": 15,
+      "strata:requests_succeeded_total": 9,
+      "strata:requests_failed_total": 0
+    },
+    "warm_timer": "active",
+    "lane_b_prompt_token_reuse_in_current_window": {
+      "reused": 3118,
+      "prompt_tokens": 9913
+    }
+  },
+  "audit": {
+    "scope": "Production serving surface of the deployed serve package, read against the shipped source at 656ebeb42. Each finding is read from the source, not from the deployment notes.",
+    "gaps": [
+      {
+        "gap": "queue bound",
+        "status": "now deployed on both production lanes (STRATA_MAX_QUEUE_DEPTH=8); it is the only admission control on the request path",
+        "anchors": [
+          "serve/server.py:3470-3487"
+        ]
+      },
+      {
+        "gap": "no connection cap",
+        "status": "ThreadingHTTPServer gives one thread per connection; the only accept-side bound is request_queue_size, 256 by default (STRATA_HTTP_BACKLOG)",
+        "anchors": [
+          "serve/server.py:6666-6673"
+        ]
+      },
+      {
+        "gap": "no socket read timeout on the request body",
+        "status": "_body() reads Content-Length bytes with no settimeout on the connection, unlike the control-body path (2 s) and the chunked path (a deadline). The write side is bounded per write (WRITE_IDLE_S 120 s) and the engine waits are bounded (FIFO_WAIT_S and CONTROL_WAIT_S 900 s), but there is no whole-request deadline.",
+        "anchors": [
+          "serve/server.py:5553-5568",
+          "serve/server.py:280-296"
+        ]
+      },
+      {
+        "gap": "/health always 200 and unauthenticated",
+        "status": "Answered before the auth gate with a fixed 200; it reports loaded, but with no key it cannot gate a lane that is being drained",
+        "anchors": [
+          "serve/server.py:5829-5833",
+          "serve/server.py:5731-5736"
+        ]
+      },
+      {
+        "gap": "no graceful drain",
+        "status": "SIGTERM takes the server down; in-flight requests are not drained",
+        "anchors": [
+          "serve/server.py:7574-7588"
+        ]
+      },
+      {
+        "gap": "the queue bound does not cover the prepare phase",
+        "status": "prepare() (tokenization, image fetch and encode) runs before _queue_admit(), so that work happens before the queue depth is checked",
+        "anchors": [
+          "serve/server.py:6339",
+          "serve/server.py:6353"
+        ]
+      },
+      {
+        "gap": "the queue bound does not cover the parallel batch-slot wait",
+        "status": "A parallel request leaves the queue count before generate_batched() asks the engine for a slot; the wait ends in GpuBusy after BGEN_REFUSALS_MAX",
+        "anchors": [
+          "serve/server.py:4638",
+          "serve/server.py:2036",
+          "serve/server.py:1823-1827"
+        ]
+      },
+      {
+        "gap": "no cross-request prefix cache",
+        "status": "The server keeps no shared, content-addressed prefix cache; reuse comes from the engine's own per-conversation prompt cache",
+        "anchors": [
+          "serve/server.py:3456-3465"
+        ]
+      },
+      {
+        "gap": "batching capped at 8 and off",
+        "status": "PARALLEL_MAX = 8 caps the engine's batch window, and the default is one request at a time (--batch 0)",
+        "anchors": [
+          "serve/server.py:2780",
+          "serve/server.py:851"
+        ]
+      },
+      {
+        "gap": "misleading metric names",
+        "status": "vllm:kv_cache_usage_perc is the running request's share of the context window, not KV pool occupancy; vllm:prefix_cache_queries_total is the total prompt tokens and vllm:prefix_cache_hits_total the engine's reused count, not a shared cache's lookups and hits; vllm:num_preemptions_total is a hardcoded 0 because Strata does not preempt",
+        "anchors": [
+          "serve/prometheus.py:81-100"
+        ],
+        "downstream_reader": "docs/monitoring/grafana-strata.json plots rate(vllm:request_success_total{...})"
+      }
+    ]
+  },
+  "engine_comparison": {
+    "kind": "mechanism comparison, not a benchmark",
+    "rows": [
+      {
+        "engine": "Strata",
+        "shared_prefix_cache": "none; reuse is per conversation inside the engine",
+        "token_budget_admission": "request count only (STRATA_MAX_QUEUE_DEPTH), and only after prepare()",
+        "chunked_prefill": "no",
+        "kv_pressure_preemption": "no; the counter is a hardcoded 0",
+        "source": "serve/server.py and serve/prometheus.py, read locally",
+        "epistemic_status": "observed"
+      },
+      {
+        "engine": "vLLM",
+        "shared_prefix_cache": "yes, automatic prefix caching over hashed token blocks",
+        "token_budget_admission": "yes, a scheduler budget over tokens and blocks",
+        "chunked_prefill": "yes",
+        "kv_pressure_preemption": "yes, with a real num_preemptions counter",
+        "source": "/Users/kearm/research/ml/vllm-metal at f0812a6: docs/assets/architecture.svg describes the upstream V1 scheduler, paged block manager with prefix caching, chunked prefill and continuous batching; docs/dspark.md:57 names --enable-prefix-caching",
+        "epistemic_status": "observed in a local checkout of the vllm-metal project, which documents the upstream vLLM V1 stack; the upstream vLLM tree itself is not checked out here"
+      },
+      {
+        "engine": "SGLang",
+        "shared_prefix_cache": "yes, the radix prefix cache",
+        "token_budget_admission": "yes, per-token scheduling budgets",
+        "chunked_prefill": "yes",
+        "kv_pressure_preemption": "yes",
+        "source": "upstream project documentation, quoted",
+        "epistemic_status": "reported: no checkout on this machine and the session has no network access, so the documentation was not re-read here"
+      },
+      {
+        "engine": "llama.cpp server",
+        "shared_prefix_cache": "no shared cache; --cache-reuse N reuses a prompt from the same process's cache by KV shifting and requires prompt caching",
+        "token_budget_admission": "slot count (-np) and continuous batching (-cb), not a token budget",
+        "chunked_prefill": "no",
+        "kv_pressure_preemption": "no",
+        "source": "/Users/kearm/Archives/upstream/llama.cpp at 01d8eaa28: tools/server/README.md:174-175 and :203, common/arg.cpp:2912-2918",
+        "epistemic_status": "observed"
+      },
+      {
+        "engine": "KTransformers",
+        "shared_prefix_cache": "none",
+        "token_budget_admission": "none; no serving scheduler in the tree",
+        "chunked_prefill": "no",
+        "kv_pressure_preemption": "no",
+        "source": "/Users/kearm/Archives/projects/ktransformers at c6a9ee3 (no server in the tree) and this repo's docs/architecture.md:4785, which records that KTransformers has no Qwen4 architecture at all",
+        "epistemic_status": "observed"
+      },
+      {
+        "engine": "TensorRT-LLM",
+        "shared_prefix_cache": "yes, prefix caching over the paged KV blocks",
+        "token_budget_admission": "yes, a scheduler over KV blocks",
+        "chunked_prefill": "yes",
+        "kv_pressure_preemption": "yes",
+        "source": "upstream project documentation, quoted",
+        "epistemic_status": "reported: no checkout on this machine and the session has no network access, so the documentation was not re-read here"
+      }
+    ],
+    "ranked_portable_mechanisms": [
+      {
+        "rank": 1,
+        "mechanism": "token-budget admission with chunked prefill",
+        "why": "A bound of 8 requests says nothing about their sizes, and one long prompt monopolizes the turn. vLLM and SGLang ship the pair; llama.cpp server has neither."
+      },
+      {
+        "rank": 2,
+        "mechanism": "a shared content-addressed prefix cache",
+        "why": "Hashing the token prefix and sharing the KV blocks across requests and conversations pays a common system prefix once. The conversation-cache experiment below shows that the per-conversation cache does not do this."
+      },
+      {
+        "rank": 3,
+        "mechanism": "KV-pressure preemption with a real counter",
+        "why": "Preempting the least valuable request under KV pressure and counting the event shows pressure on the dashboard instead of the hardcoded 0 that vllm:num_preemptions_total is today."
+      }
+    ]
+  },
+  "conversation_cache_experiment": {
+    "lane": "A",
+    "setting": "--conversation-cache-mib 2048",
+    "observed": {
+      "conversation_cache_enabled": true,
+      "parked": 0,
+      "requests_reused": 0,
+      "cached_tokens": 0
+    },
+    "workload": "three separate requests sharing a 580-token system prefix",
+    "ttft_seconds": {
+      "with_conversation_cache": [
+        1.507,
+        1.381,
+        1.359
+      ],
+      "without_conversation_cache": [
+        1.025,
+        0.816,
+        0.827
+      ]
+    },
+    "reverted_to": "server.json.pre-convcache-20261210",
+    "finding": "The per-conversation cache does not provide cross-conversation prefix reuse: three requests that share a prefix are three conversations, so nothing is parked and nothing is reused, and the enabled arm was slower in all three requests.",
+    "engine_semantics": {
+      "finding": "--conversation-cache-mib is a host-RAM budget for parked conversation checkpoints, keyed by conversation, and it requires the prompt cache",
+      "anchors": [
+        "src/program/generate.cpp:805-816",
+        "src/program/generate.cpp:3062",
+        "serve/server.py:809-818"
+      ]
+    }
+  },
+  "checks": [
+    {
+      "name": "docs_checker",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "result": "4 checks PASS: readme-reference-split, docs-authorities, docs-index-coverage, docs-links"
+    },
+    {
+      "name": "repo_quality_gate",
+      "command": "just quality",
+      "exit_code": 1,
+      "result": "PASS required-authorities, claude-symlink, agent-contract, architecture-contract, local-state-ignored, github-actions-disabled, durable-evidence; FAIL serve-tests (737 tests ran, 279 errors, 10 skipped, every error PermissionError: Operation not permitted while binding a socket), plugin-abi, deepseek-contracts and kv-coordinator (ccache cannot create its temporary files under /Users/kearm/.cache/alphaheng/tmp/ccache: Operation not permitted). Both causes are this session's sandbox write and socket limits; this session changed documentation and evidence only, and the parent's own just quality run exited 0."
+    },
+    {
+      "name": "evidence_json_valid",
+      "command": "python3 -c \"import json,sys; json.load(open('evidence/b550-production-serving-2026-12-10.json'))\"",
+      "exit_code": 0,
+      "result": "parsed"
+    },
+    {
+      "name": "source_anchors_read",
+      "command": "rg -n and sed -n over serve/server.py, serve/prometheus.py and src/program/generate.cpp for every anchor cited in this receipt and in the architecture entry",
+      "exit_code": 0,
+      "result": "each cited line range was printed and matched the recorded text"
+    },
+    {
+      "name": "ssh_b550_lan",
+      "command": "ssh -o BatchMode=yes -o ConnectTimeout=8 B550 hostname",
+      "exit_code": 255,
+      "result": "blocked in this session's sandbox: 'Control socket connect(...): Operation not permitted' and 'Connection closed by UNKNOWN port 65535'"
+    },
+    {
+      "name": "ssh_b550_zerotier",
+      "command": "ssh -o BatchMode=yes -o ConnectTimeout=8 b550-zt hostname",
+      "exit_code": 255,
+      "result": "blocked in this session's sandbox: 'connect to host 10.243.130.224 port 22: Operation not permitted'"
+    },
+    {
+      "name": "upstream_doc_fetch",
+      "command": "aria2c https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.html",
+      "exit_code": 19,
+      "result": "no file retrieved (aria2c could not fetch); the session has no outbound network, which is why the SGLang and TensorRT-LLM rows are quoted and marked reported"
+    },
+    {
+      "name": "working_tree_state",
+      "command": "git -C /Users/kearm/Strata status --short",
+      "exit_code": 0,
+      "result": "docs/DETAILS.md updated by the observability worker to document the new counters; docs/architecture.md and evidence/b550-production-serving-2026-12-10.json added by this session"
+    }
+  ],
+  "parent_verification": [
+    {
+      "command": "22 focused tests",
+      "exit_code": 0,
+      "result": "OK"
+    },
+    {
+      "command": "full serve suite",
+      "exit_code": 0,
+      "result": "888 tests, 0 failures, 11 skipped"
+    },
+    {
+      "command": "just quality",
+      "exit_code": 0,
+      "result": "passed"
+    }
+  ],
+  "non_claims": [
+    "Bound 8 is a measured test setting, not a universal recommendation.",
+    "The shipped default remains unbounded: STRATA_MAX_QUEUE_DEPTH defaults to 0.",
+    "Production lanes A and B now have the queue bound and the observability counters; they do not have the shared prefix cache, token-budget admission, KV-pressure preemption, a draining health gate, or a connection cap.",
+    "The comparison figures are quoted from the cited sources and were not re-measured; the SGLang and TensorRT-LLM rows are upstream documentation claims that this session could not re-read because it has no network access.",
+    "The deployment tree's tokenizer swap changes tokenization and may change output.",
+    "The conversation-cache experiment was one lane and one prompt shape.",
+    "No claim is made about other engines or models.",
+    "This session did not reach B550, so it did not independently verify the deployment, the canary, the counter values or the TTFT numbers; those are the deploying session's measurements.",
+    "The audit findings describe the shipped serve package at 656ebeb42 as read in this session; they are not a claim that the deployment tree is byte-identical to that revision.",
+    "This session's own just quality run exited 1 because the sandbox forbids binding a socket and forbids ccache from writing its temporary files outside the workspace; it says nothing about the repository gate, which the parent ran with exit 0."
+  ]
+}

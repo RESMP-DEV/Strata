@@ -13,7 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-import check_setup
+import check_setup  # noqa: E402
 
 
 class CheckSetupTest(unittest.TestCase):

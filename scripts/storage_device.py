@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = ROOT / "scripts" / "storage_device_manifest.json"
-MANIFEST_SCHEMA = "strata-storage-device-manifest-v1"
+MANIFEST_SCHEMA = "strata-storage-device-manifest-v2"
 DECLARATION_KEY = "strata_storage_measurement"
 MEDIA_CLASSES = (
     "hdd-rotational",

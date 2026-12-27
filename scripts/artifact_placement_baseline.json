@@ -1,0 +1,36 @@
+{
+  "entries": {
+    "3334a4e6f27dd94bcb975dc953f0717f7f90f724a8c53f8f88393b30a5127eec": {
+      "path": "evidence/deepseek-v41-flash-engine-landscape.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T12:14:26Z\", \"agent\": \"Codex\", \"source_revision\": \"e2532ad139454d4d1040b4af3c6d8c6",
+      "rule": "P1"
+    },
+    "39d895937ef0d740143a94de17b73f4f4aed6e786e9ba6733ba68e8fdb58228f": {
+      "path": "docs/architecture.md",
+      "preview": "**How a path becomes a device.** Longest-prefix match over the union of each device's `mounts` and its path-li",
+      "rule": "P1"
+    },
+    "63af9837f821a05e68c87548df5f3b0aacc1820acb455f5296b6ab7e9afc55bc": {
+      "path": "evidence/qwen4-35b-optane-move-2026-12-08.json",
+      "preview": "{ \"schema\": \"strata-evidence-v1\", \"recorded_at\": \"2026-12-08T01:05:00Z\", \"title\": \"Qwen4-35B moved off the rot",
+      "rule": "P1"
+    },
+    "812ae963676d5d3f546f5f32d1a23a3272e7b7f40304b3243d6111af126f617b": {
+      "path": "docs/architecture.md",
+      "preview": "**The default it caught on introduction.** `tools/qwen4moe_rco_prune.py:824` defaulted accelerate's offload fo",
+      "rule": "P1"
+    },
+    "9884535788ebd9d275a477b6bf3bb4bf16e58d1822c4a65f40a25b8b5b9e6262": {
+      "path": "evidence/deepseek-v41-b550-bringup.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T14:54:50Z\", \"agent\": \"Codex\", \"source_revision\": \"7f882efe771e4d64e98b62fdfca9b31",
+      "rule": "P1"
+    },
+    "b04e493c676f0c6f8e73788eda8a04accf8b634d288b1b4b3612eef62089bc21": {
+      "path": "evidence/qwen-b550-storage-read-baseline.json",
+      "preview": "{ \"recorded_at\": \"2026-10-18T17:16:02Z\", \"agent\": \"Codex\", \"source_revision\": \"2e876cb3656fa75b6895dc52c4261f0",
+      "rule": "P1"
+    }
+  },
+  "note": "Frozen at guard introduction. These units already described a rotational-device placement before the artifact-placement guard existed, and each is suppressed by the sha256 of its own normalized text, so rewording one re-fires it. There is deliberately no regeneration flag: an agent must not be able to rubber-stamp a new placement.",
+  "schema": "strata-artifact-placement-baseline-v1"
+}

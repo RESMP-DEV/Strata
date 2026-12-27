@@ -1,0 +1,4 @@
+# Recorded from the B550 host by the parent session on 2026-12-10 (ssh b550-zt), both GPUs idle,
+# nvidia-smi --query-gpu=index,name,pci.bus_id,pcie.link.gen.current,pcie.link.width.current,driver_version,memory.used,memory.total,temperature.gpu,power.draw,clocks.sm,clocks.mem,pstate,clocks_throttle_reasons.active --format=csv,noheader
+0, NVIDIA GeForce RTX 3090 Ti, 00000000:04:00.0, 1, 4, 595.58.03, 23584 MiB, 24564 MiB, 45, 16.06 W, 210 MHz, 405 MHz, P8, 0x0000000000000001
+1, NVIDIA GeForce RTX 3090 Ti, 00000000:08:00.0, 1, 16, 595.58.03, 23620 MiB, 24564 MiB, 49, 16.83 W, 210 MHz, 405 MHz, P8, 0x0000000000000001

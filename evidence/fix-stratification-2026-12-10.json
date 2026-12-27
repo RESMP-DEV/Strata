@@ -1,0 +1,838 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the stratified fix list, the judgment-tier labels, the reorder, the applied corrections and the runbook fixes in docs/architecture.md and evidence/fix-stratification-2026-12-10.json.",
+  "recorded_at": "2026-12-10T11:39:01Z",
+  "agent": "CCR evidence worker",
+  "scope": "Documentation and evidence only. One dated work-log entry appended to docs/architecture.md, this receipt written, four corrections arrays appended to existing evidence receipts by the parent session, one WITHDRAWN annotation plus one corrections entry appended to evidence/b550-optane-mflashkv-math-2026-12-10.json, and one strata_resident_budget declaration added to evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json. No Strata C++ or Python source was changed, no build or test was run, no SSH was used, no service was started, stopped or restarted.",
+  "source_revision": "cd98845f5b81d37d886ec7455477c1ab46d7cf50",
+  "source_dirty": true,
+  "source_dirty_note": "The tree was already dirty at this revision: evidence/b550-optane-cold-kv-2026-10-20.json, evidence/b550-optuna-and-kv-correction-2026-12-10.json, evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json and evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json each carry an appended corrections array from the parent session, intentionally uncommitted. This turn added only the three owned paths.",
+  "epistemic_status_of_this_receipt": {
+    "labels": "observed, judgment-tier. Every label except the rows labeled_by parent comes from the frontier judgment model's read of the repository (build/reports/fix-stratification-2026-12-10/neon-raw.txt) as recorded in build/reports/fix-stratification-2026-12-10/synthesis.md section 2.",
+    "refutations": "verified, by the parent session this turn with the quoted read-only commands, re-read and confirmed by this documentation worker.",
+    "T1-19": "verified for the anchors, unknown for the effect. The anchors are read from source; no measurement at concurrency 24 or above exists.",
+    "worker_reports": "observed, untrusted input. The four worker reports supply item titles and detail only. They are not evidence of completion for any item.",
+    "runbooks": "proposed. The runbooks R1 to R8 are proposed processes, not executed ones. Every acceptance command quoted from them is a command to run, not a result."
+  },
+  "inputs": {
+    "worker_reports": [
+      "build/reports/fix-stratification-2026-12-10/w1-protocol-plan.txt",
+      "build/reports/fix-stratification-2026-12-10/w2-software-strat.txt",
+      "build/reports/fix-stratification-2026-12-10/w3-dag.txt",
+      "build/reports/fix-stratification-2026-12-10/w4-runbooks.txt"
+    ],
+    "judgment_tier_run": {
+      "run_id": "20261210T111653-9ef8ef15",
+      "conversation_id": "460bb86a-1ac4-4103-9996-6f97aeb4bfd8",
+      "lane": "agy-neon-high",
+      "mode": "agentic-ro",
+      "report": "build/reports/fix-stratification-2026-12-10/neon-raw.txt",
+      "role": "judgment-tier evidence only"
+    },
+    "synthesis": "build/reports/fix-stratification-2026-12-10/synthesis.md",
+    "triage_source": "build/reports/hil-optane-codesign-2026-12-10/w6b-triage.txt",
+    "prior_entry": "docs/architecture.md, the 2026-12-10 measurement-problem entry, which holds the Track 1, Track 2 and Track 3 tables"
+  },
+  "labels": {
+    "closed_label_set": [
+      "verified-in-source",
+      "blocked-on-design",
+      "blocked-on-host",
+      "needs-probe",
+      "wrong"
+    ],
+    "counts": {
+      "verified-in-source": 9,
+      "blocked-on-design": 16,
+      "wrong": 3,
+      "needs-probe": 1,
+      "blocked-on-host": 3
+    },
+    "count_note": "The synthesis section 2 counts are verified-in-source 9, blocked-on-design 16, blocked-on-host 3, needs-probe 1 and wrong 3, which is 32 labeled ids. T1-19 is the 33rd row, is labeled needs-probe by the parent, and is counted apart from that table.",
+    "rows": [
+      {
+        "id": "T1-01",
+        "title": "admit before prepare, take the queue slot before svc.prepare()",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-02",
+        "title": "route image jobs through _queue_admit so the depth bound covers every endpoint",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-03",
+        "title": "return 503 when the engine is not loaded",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "the liveness versus readiness decision must be made first; flipping /health to 503 breaks tools/strata_mcp.py:757-761 and serve/test_fatal_recovery.py:74"
+      },
+      {
+        "id": "T1-04",
+        "title": "bounded SIGTERM drain",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-05",
+        "title": "opt-in whole-request deadline, default off so the shipped path stays byte-identical",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-06",
+        "title": "O_DIRECT plus flock on the KV file store",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-07",
+        "title": "scatter into the device slots and drop the QsaState::host mirror",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "five QsaState::host consumers must be designed first"
+      },
+      {
+        "id": "T1-08",
+        "title": "wire submit_read as the prefetch path; today only unit tests call it",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "there is no pre-attention or graph-split prefetch hook to attach it to"
+      },
+      {
+        "id": "T1-09",
+        "title": "extend kv_tier_session_id with model id and system-prompt hash and bump the store format",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "invalidate versus migrate must be decided first"
+      },
+      {
+        "id": "T1-10",
+        "title": "make K a runtime parameter; both files hardcode 10",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-11",
+        "title": "adopt the CUDA peer predicate in the SYCL port",
+        "label": "wrong",
+        "labeled_by": "parent",
+        "epistemic_status": "verified",
+        "anchors": [
+          "sycl/src/core/peer_experts.cpp:15-25",
+          "rg -c primary_device sycl/ (exit 1, no output)"
+        ],
+        "note": "refuted by source, see the refuted section"
+      },
+      {
+        "id": "T1-12",
+        "title": "add Qwen4MoeForConditionalGeneration to the converter maps",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "a registered converter class is required, not a map entry"
+      },
+      {
+        "id": "T1-13",
+        "title": "make --kv-grow work under a layer split",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "per-stage VmmRange coordination is not designed; lands with T2-03"
+      },
+      {
+        "id": "T1-14",
+        "title": "give the KV pool a declared VRAM claim first, then size the expert cache from what remains",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-15",
+        "title": "stop auto-shrinking an operator-set reserve toward the 300 MiB floor",
+        "label": "wrong",
+        "labeled_by": "parent",
+        "epistemic_status": "verified",
+        "anchors": [
+          "src/program/generate.cpp:6232-6243",
+          "scripts/check_kv_tier_config.py:13"
+        ],
+        "note": "refuted by source, see the refuted section"
+      },
+      {
+        "id": "T1-16",
+        "title": "write the three missing contracts and add a dangling-reference check to scripts/check_docs.py",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "split into T1-16a (the scanner, no owner decision) and T1-16b (the four normative contracts, including docs/semantics.md)"
+      },
+      {
+        "id": "T1-17",
+        "title": "page-lock the expert arena in bounded slices; VmPin is 0 kB today",
+        "label": "needs-probe",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "the mechanism already exists, so the missing piece is the live probe of the engine startup PinnedArena::note line and the DMA status"
+      },
+      {
+        "id": "T1-18",
+        "title": "make the single --layer-split engine the documented deployment default",
+        "label": "blocked-on-host",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "The anchor is verified in source, and the default cutover needs host time, because the recorded 3-rep comparison cannot resolve the ordering and the cutover needs a 6 to 7 rep paired B550 re-measurement with fresh single-card controls. The build synthesis table carried T1-18 under verified-in-source, which was a transcription error taken from the earlier triage table; this receipt follows the judgment report, which labels it blocked-on-host. The earlier triage table in docs/architecture.md labels the anchor verified-in-source. The item is split into T1-18a (deploy manifest) and T1-18b (the documented default)."
+      },
+      {
+        "id": "P1",
+        "title": "protocol: measurement receipt schema",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "P2",
+        "title": "protocol: paired-run rule",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "P3",
+        "title": "protocol: dispersion rule",
+        "label": "verified-in-source",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "P4",
+        "title": "protocol: provenance gate",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "the stage name conflicts, 'measurement' against 'serving.b550', and the requirement keys are not settled"
+      },
+      {
+        "id": "P5",
+        "title": "protocol: withdrawal rule",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed",
+        "note": "three incompatible corrections[] schemas exist; this turn adopted one canonical nine-key superset"
+      },
+      {
+        "id": "T2-01",
+        "title": "Optane-backed cold KV tier with exact LRU and selection prefetch",
+        "label": "blocked-on-host",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-02",
+        "title": "cross-process KV store sharing",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-03",
+        "title": "--kv-tier with --batch and with a layer split",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-04",
+        "title": "runtime-K generalization and peer-tier placement policy",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-05",
+        "title": "GPU-DMA expert residency out of the page-locked arena",
+        "label": "wrong",
+        "labeled_by": "parent",
+        "epistemic_status": "verified",
+        "anchors": [
+          "src/core/pinned.cu:410-615",
+          "src/core/pinned.cu:344-347"
+        ],
+        "note": "refuted by source, see the refuted section"
+      },
+      {
+        "id": "T2-06",
+        "title": "small-block 4 KiB KV, global exact LRU, prefill-tail warm-up",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-07",
+        "title": "shared content-addressed prefix pool and multi-session checkpoint pool at C=24+",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-08",
+        "title": "preemption by pause and evict-to-Optane",
+        "label": "blocked-on-design",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T2-09",
+        "title": "full quant-aware RCO W4A16 and W4A4 measurement",
+        "label": "blocked-on-host",
+        "labeled_by": "judgment-tier (Neon)",
+        "epistemic_status": "observed"
+      },
+      {
+        "id": "T1-19",
+        "title": "batch-slot release ordering in the serving path",
+        "label": "needs-probe",
+        "labeled_by": "parent",
+        "epistemic_status": "verified",
+        "anchors": [
+          "serve/server.py:1478-1516",
+          "serve/server.py:1776-1781",
+          "serve/server.py:1839-1840"
+        ],
+        "note": "the anchors are verified in source; the effect at concurrency 24 and above is unmeasured"
+      }
+    ]
+  },
+  "refuted": [
+    {
+      "id": "T1-11",
+      "claim_as_proposed": "adopt the CUDA peer predicate in the SYCL port",
+      "verdict": "wrong",
+      "labeled_by": "parent",
+      "epistemic_status": "verified",
+      "verification": [
+        {
+          "command": "sed -n 15,25p sycl/src/core/peer_experts.cpp",
+          "exit_code": 0,
+          "result": "PeerExperts::open sets err = \"--peer-device: the second-GPU expert tier is not ported to SYCL yet\" and returns false"
+        },
+        {
+          "command": "rg -c primary_device sycl/",
+          "exit_code": 1,
+          "result": "no output; there is no primary_device symbol anywhere under sycl/"
+        }
+      ],
+      "conclusion": "The SYCL peer tier is an unconditional stub. Copying the CUDA predicate neither compiles nor enables the tier."
+    },
+    {
+      "id": "T1-15",
+      "claim_as_proposed": "stop auto-shrinking an operator-set reserve toward the 300 MiB floor",
+      "verdict": "wrong",
+      "labeled_by": "parent",
+      "epistemic_status": "verified",
+      "verification": [
+        {
+          "command": "sed -n 6232,6243p src/program/generate.cpp",
+          "exit_code": 0,
+          "result": "the guard is 'if (o.expert_cache < min_slots && !o.vram_reserve_given && o.vram_reserve_mib > kSmallReserveMib)' and the comment above it says 'A reserve given on the command line is kept.'"
+        },
+        {
+          "command": "sed -n 13p scripts/check_kv_tier_config.py",
+          "exit_code": 0,
+          "result": "the check still cites src/program/generate.cpp:6083-6093; that stale line cite is the only real defect in the item"
+        }
+      ],
+      "conclusion": "The reserve guard is already implemented. Only the stale line cite needs fixing."
+    },
+    {
+      "id": "T2-05",
+      "claim_as_proposed": "GPU-DMA expert residency out of the page-locked arena",
+      "verdict": "wrong",
+      "labeled_by": "parent",
+      "epistemic_status": "verified",
+      "verification": [
+        {
+          "command": "rg -n \"cudaHostRegister\" src/core/pinned.cu",
+          "exit_code": 0,
+          "result": "matches at lines 410, 423, 425, 443, 453, 454, 471, 549, 605 and 615"
+        },
+        {
+          "command": "sed -n 344,347p src/core/pinned.cu",
+          "exit_code": 0,
+          "result": "arena_pin_cap_gib reads STRATA_ARENA_PIN_GIB"
+        }
+      ],
+      "conclusion": "Bounded-slice arena pinning already exists. The missing piece is the live probe, which is why T1-17 is needs-probe rather than code."
+    }
+  ],
+  "missing_candidate": {
+    "id": "T1-19",
+    "title": "batch-slot release ordering in the serving path",
+    "label": "needs-probe",
+    "labeled_by": "parent",
+    "epistemic_status": "verified for the anchors, unmeasured for the effect",
+    "anchors": [
+      "serve/server.py:1478-1516: _release_slot_when_done frees the slot only after the engine sends BDONE, and it does so in a background thread",
+      "serve/server.py:1776-1781: the waiters loop for a free slot",
+      "serve/server.py:1839-1840: GpuBusy is raised after more than BGEN_REFUSALS_MAX refusals"
+    ],
+    "note": "The earlier synthesis mis-cited this to src/program/generate.cpp and then dropped it from the list. The anchors are read from source; the effect at concurrency 24 and above is not measured."
+  },
+  "reorder": {
+    "source": "synthesis.md sections 3 and 4",
+    "stages": [
+      {
+        "stage": "A",
+        "name": "zero-decision, zero-host-time landing",
+        "items": [
+          "P1",
+          "P2",
+          "P3",
+          "T1-01",
+          "T1-02",
+          "T1-04",
+          "T1-05",
+          "T1-06",
+          "T1-16a"
+        ]
+      },
+      {
+        "stage": "B",
+        "name": "quick design sign-offs and zero-host-time cleanup",
+        "items": [
+          "P4",
+          "P5",
+          "T1-18a",
+          "T1-03",
+          "T1-16b",
+          "T1-12"
+        ]
+      },
+      {
+        "stage": "C",
+        "name": "B550 window 1: the rig, the probes, the layer-split cutover",
+        "items": [
+          "T1-17",
+          "T1-18b"
+        ]
+      },
+      {
+        "stage": "D",
+        "name": "design-gated engine C++ and CUDA work, B550 window 2",
+        "items": [
+          "T1-10",
+          "T1-14",
+          "T1-09",
+          "T1-07",
+          "T1-08",
+          "T2-01",
+          "T1-13",
+          "T2-03"
+        ]
+      },
+      {
+        "stage": "E",
+        "name": "conditional co-design, deferred until C and D evidence lands",
+        "items": [
+          "T2-02",
+          "T2-04",
+          "T2-06",
+          "T2-07",
+          "T2-08",
+          "T2-09"
+        ]
+      }
+    ],
+    "moves": [
+      {
+        "items": [
+          "T1-01",
+          "T1-02",
+          "T1-04",
+          "T1-05"
+        ],
+        "move": "up, ahead of the B550 H1 rig",
+        "why": "The earlier plan blocked host-side Python serving fixes on B550 clock-pinning proof; they are verified by just serve-tests with zero GPU time."
+      },
+      {
+        "items": [
+          "T1-06"
+        ],
+        "move": "up, and uncoupled from T1-09",
+        "why": "payload_offset_ is already 4096-aligned at src/core/kv_file_store.cpp:185, so O_DIRECT needs no format bump. It is still not a two-line change: the 156 B header, the 40 B group entry, the heap vector buffer and the K8V4 group size are unaligned, so Linux O_DIRECT needs buffered metadata and a fallback, and macOS cannot catch the EINVAL because it has no O_DIRECT."
+      },
+      {
+        "items": [
+          "T1-16"
+        ],
+        "move": "split",
+        "why": "T1-16a, the check_docs.py dangling-reference scanner, needs no owner decision and moves to stage A. T1-16b, authoring the four normative contracts including docs/semantics.md, stays in stage B."
+      },
+      {
+        "items": [
+          "T1-18b"
+        ],
+        "move": "uncoupled from T1-13 and T2-03, moved ahead of the rewrite",
+        "why": "Single --layer-split already runs today without --kv-grow, and the KV-pool-release edge gates only that claim, not the serving default. T1-18b needs only its own 6 to 7 rep paired proof, with a non_claims note that the KV pool stays in VRAM until T2-03 and T1-13 land."
+      },
+      {
+        "items": [
+          "T1-17"
+        ],
+        "move": "converted from code into a read-only live probe",
+        "why": "The mechanism already exists, so what is missing is the probe."
+      },
+      {
+        "items": [
+          "P4",
+          "P5"
+        ],
+        "move": "after P1 to P3, and the T1-18a to P1 edge is dropped",
+        "why": "P1 is a standalone JSON validator and does not depend on the deploy manifest, which removes the cycle in the earlier graph. Phase 0 moves after the P5 schema decision."
+      },
+      {
+        "items": [
+          "T1-03",
+          "T1-12",
+          "T1-07",
+          "T1-08",
+          "T1-09",
+          "T1-13",
+          "T1-14",
+          "T2-03"
+        ],
+        "move": "down, behind explicit design gates",
+        "why": "Each needs a decision that has not been made: liveness versus readiness, a registered converter class, five consumer migrations, a prefetch hook, invalidate versus migrate, per-stage VmmRange, and the KV VRAM claim source."
+      },
+      {
+        "items": [
+          "T1-11",
+          "T1-15",
+          "T2-05"
+        ],
+        "move": "removed from the execution order",
+        "why": "All three are wrong against source."
+      }
+    ]
+  },
+  "increments": {
+    "source": "synthesis.md section 3",
+    "A": {
+      "items": [
+        "T1-01",
+        "T1-02",
+        "T1-04",
+        "T1-05",
+        "T1-06",
+        "T1-16a"
+      ],
+      "shape": "host-side, no GPU, no design decision",
+      "files": [
+        "serve/server.py",
+        "serve/images.py",
+        "src/core/kv_file_store.cpp",
+        "scripts/check_docs.py"
+      ],
+      "tests": [
+        "just serve-tests",
+        "python3 scripts/check_kv_coordinator.py",
+        "python3 scripts/check_docs.py"
+      ]
+    },
+    "B": {
+      "items": [
+        "T1-03",
+        "T1-14",
+        "T1-16b"
+      ],
+      "shape": "host-side but needs a decision",
+      "decisions": [
+        "health liveness versus readiness",
+        "the KV VRAM claim source",
+        "contract ownership including docs/semantics.md"
+      ]
+    },
+    "C": {
+      "items": [
+        "T1-10",
+        "T1-18b",
+        "T1-17",
+        "T1-07",
+        "T1-08",
+        "T1-09"
+      ],
+      "shape": "needs an accelerator build",
+      "note": "T1-17 is a read-only probe, not code, and the KV-tier C++ cluster lands only once its design gates clear."
+    },
+    "D": {
+      "items": [
+        "T1-13",
+        "T2-03",
+        "T1-12"
+      ],
+      "shape": "format bump or new mechanism",
+      "note": "T1-13 is merged with T2-03, and T1-12 lands once a converter class is chosen."
+    }
+  },
+  "corrections_applied": [
+    {
+      "file": "evidence/b550-optuna-and-kv-correction-2026-12-10.json",
+      "id": "P0-OPTUNA-VERDICT",
+      "summary": "The verdict is a threshold artifact: 8.2956 = 9.0416 - 0.746, an 8.25 percent range, and the applied bar sat 2.85 to 4.03 SE below the median. Under a 1 percent CV floor the threshold is 8.9512 and both 8.3775 and 8.791 clear it."
+    },
+    {
+      "file": "evidence/b550-optuna-and-kv-correction-2026-12-10.json",
+      "id": "P0-KV-DECODE-CLAIM",
+      "summary": "The 2.94 percent decode delta is 0.83 SD and 71.8 percent of the paired 2 SE bar at 3 reps; the null drift is 2.26 percent, 75 percent of the effect."
+    },
+    {
+      "file": "evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json",
+      "id": "P0-TWO-LANE-ORDERING",
+      "summary": "The 4.07 percent gap is below the 2 SE bar of 5.47-5.59 tok/s; it needs 6 Welch or 7 pooled reps. The 109.13 layer-split comparison is resolvable and stands."
+    },
+    {
+      "file": "evidence/b550-optane-cold-kv-2026-10-20.json",
+      "id": "P0-COLD-KV-RATIOS",
+      "summary": "A single pair with no CI, an imported-CV interval of plus or minus 9.8 percent, arms that are not exchangeable and an order that was not randomized. The correctness result is kept and the ratios are downgraded."
+    },
+    {
+      "file": "evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json",
+      "id": "P0-KV-BUDGET-FIELD",
+      "summary": "7.14 MiB per 1K context is a stale budget field; the canonical value is 5.625 MiB per 1024 cells."
+    },
+    {
+      "file": "evidence/b550-optane-mflashkv-math-2026-12-10.json",
+      "id": "HIDE-WINDOW-RESIDUAL",
+      "summary": "The withdrawn hide-window figures still lived in three derived fields and one idea reason. Those fields are now marked WITHDRAWN in place with the original strings kept; the corrected values are 0.760-0.879 ms, 14.8-17.1 groups and 126-146 blocks per window.",
+      "annotated_this_turn": true
+    }
+  ],
+  "runbook_fixes": {
+    "source": "synthesis.md section 6, plus the parent's addition to R3",
+    "runbooks": [
+      {
+        "id": "R1",
+        "name": "measurement receipt (P1 plus P4)",
+        "defect": "The stage name conflicts, 'measurement' against 'serving.b550', and the requirement keys are not settled. The stale line cites in justfile, scripts/strata.py and tools/optimizer_gate.py need correcting, and just quality must be stated to run the self-test.",
+        "status": "must be fixed before execution"
+      },
+      {
+        "id": "R2",
+        "name": "paired-run and dispersion rules (P2 plus P3)",
+        "defect": "sd_from_range must be restricted to retroactive historical audit, the operational verdicts must be separated from the historical audit labels, and the new tests must be wired into the compression-tools or script-tests group rather than serve-tests.",
+        "status": "must be fixed before execution"
+      },
+      {
+        "id": "R3",
+        "name": "admit before prepare (T1-01) plus image-path admission (T1-02)",
+        "defect": "Moving _queue_admit() before prepare() while keeping the old call double-counts queued at serve/server.py:3501, self-rejects with 429 at depth equal to MAX_QUEUE_DEPTH - 1 at serve/server.py:3493, and leaks a slot because _queue_release decrements once at serve/server.py:3513-3528. The runbook must delete the duplicate admits, pass queue_state into both the stream and the non-stream branch, release in finally, and replace the manual test's STRATA_ENGINE_QUEUE_MAX at serve/server.py:313 with STRATA_MAX_QUEUE_DEPTH at serve/server.py:272.",
+        "status": "mandatory before execution",
+        "parent_addition": "R3 must enumerate all six admit sites and the four direct decrements of self.status[\"queued\"], not only the three route handlers. The admit sites are serve/server.py:3556 (Service.slot_action), :3864 (Service.load), :4601 (Service._run, only when queue_state is None), :6372, :6495 and :6641. The depth check is at :3493, the increment at :3501, the release at :3513-3528. The four direct decrements at :3561, :3590, :3869 and :3886 bypass _queue_release. Neon's remaining R3 cites (3493, 3501, 3513-3528, 6446, 6495, 6586, 6631) match the same rg output, so they are verified too.",
+        "verification": [
+          {
+            "command": "rg -n \"_queue_admit\\(|_queue_release\\(|self\\.status\\[\\\"queued\\\"\\]|MAX_QUEUE_DEPTH and depth|slot_cv\\.notify\" serve/server.py",
+            "exit_code": 0,
+            "result": "the six admit sites, the depth check, the increment, the release block and the four direct decrements listed above"
+          },
+          {
+            "command": "sed -n 272p serve/server.py",
+            "exit_code": 0,
+            "result": "MAX_QUEUE_DEPTH = max(0, int(os.environ.get(\"STRATA_MAX_QUEUE_DEPTH\") or 0))"
+          },
+          {
+            "command": "sed -n 313p serve/server.py",
+            "exit_code": 0,
+            "result": "ENGINE_QUEUE_MAX = int(os.environ.get(\"STRATA_ENGINE_QUEUE_MAX\") or 4096)"
+          }
+        ]
+      },
+      {
+        "id": "R4",
+        "name": "/health readiness (T1-03) plus SIGTERM drain (T1-04)",
+        "defect": "Step 1 must gate on the liveness-versus-readiness decision, because /health returning 503 breaks tools/strata_mcp.py:757-761 and serve/test_fatal_recovery.py:74. The env-var pattern must move from ENGINE_QUEUE_MAX to _timeout_env, and tests are needed for the wedged-stream deadline and for cache_drop.drop_after_exit.",
+        "status": "must be fixed before execution"
+      },
+      {
+        "id": "R5",
+        "name": "KV-tier O_DIRECT and flock (T1-06) plus zero-copy scatter (T1-07)",
+        "defect": "The unaligned header, group entry, vector buffer and K8V4 group size must be handled before O_DIRECT is enabled, and T1-07 must not be split out until the five QsaState::host consumers are designed.",
+        "status": "must be fixed before execution"
+      },
+      {
+        "id": "R6",
+        "name": "wire submit_read (T1-08) and size --kv-tier-l1 above the working set",
+        "defect": "submit_read must be used at a real pre-attention boundary together with wait_read, because submit_read followed by read_group fails deterministically when async is enabled at src/core/kv_coordinator.cpp:579-582. kv_coordinator_wait_test must be added to scripts/check_kv_coordinator.py, which does not build or run it today, so a test added there is silently skipped by just quality.",
+        "status": "mandatory before execution"
+      },
+      {
+        "id": "R7",
+        "name": "two-lane to one-engine deployment change (T1-18)",
+        "defect": "The H1 rig and T1-04 belong in the preconditions, and T1-18b throughput and decode cutover must be decoupled from T2-03 and T1-13 with a non_claims entry noting that the KV pool stays in VRAM until they land.",
+        "status": "must be fixed before execution"
+      },
+      {
+        "id": "R8",
+        "name": "the evidence correction process (P5)",
+        "defect": "The three correction schemas must be unified first, and the stale re-append of ARENA-PARSE and HIDE-WINDOW-INPUT removed because both are already present. This turn resolved the schema question by adopting one canonical nine-key schema and applying the four withdrawals with it.",
+        "status": "resolved this turn for the schema, the process still needs the edit"
+      }
+    ]
+  },
+  "first_pr_set": {
+    "source": "synthesis.md section 7",
+    "note": "Every acceptance command below is a command to run, not a result.",
+    "sets": [
+      {
+        "pr": 1,
+        "items": [
+          "P1",
+          "P2",
+          "P3"
+        ],
+        "content": "tools/measurement_receipt.py, the scripts/check_measurement_receipt.py self-test, tools/test_measurement_receipt.py, wired into just quality",
+        "acceptance": [
+          "python3 -m unittest tools.test_measurement_receipt -v",
+          "validate exits 0 on a complete receipt and non-zero naming every missing field",
+          "verify-pair exits 0 on a valid pair and non-zero on a digest, flag or clock mismatch",
+          "verdict prints 'not resolvable at N reps' and exits non-zero when the absolute delta is below 2 SE or the dispersion statistic is max-min, range or spread",
+          "just quality"
+        ]
+      },
+      {
+        "pr": 2,
+        "items": [
+          "T1-01",
+          "T1-02"
+        ],
+        "content": "admit before prepare() across OpenAI, Anthropic and /v1/responses, on both the stream and the non-stream branch, with a single-admit queue_state release, plus routing serve/images.py:369-376 through svc._queue_admit()",
+        "acceptance": [
+          ".venv/bin/python -m unittest serve.test_queue_bound serve.test_images serve.test_responses -v",
+          "just serve-tests",
+          "just quality"
+        ]
+      },
+      {
+        "pr": 3,
+        "items": [
+          "T1-04",
+          "T1-05"
+        ],
+        "content": "a bounded SIGTERM drain using _timeout_env, plus an opt-in STRATA_REQUEST_DEADLINE_S that defaults to 0, which is off",
+        "acceptance": [
+          ".venv/bin/python -m unittest serve.test_lifecycle serve.test_http_limits serve.test_lockup_bounds serve.test_server -v",
+          "just serve-tests",
+          "just quality"
+        ]
+      },
+      {
+        "pr": 4,
+        "items": [
+          "T1-06"
+        ],
+        "content": "a flock exclusive-writer guard, an aligned payload O_DIRECT with buffered metadata and a K8V4-safe fallback, kv_coordinator_wait_test added to scripts/check_kv_coordinator.py, and the stale line cites fixed at scripts/check_kv_tier_config.py:13,303,310",
+        "acceptance": [
+          "python3 scripts/check_kv_coordinator.py, which is pure host C++ with STRATA_ENABLE_CUDA=OFF",
+          "python3 scripts/check_kv_tier_config.py --self-test",
+          "just quality"
+        ]
+      },
+      {
+        "pr": 5,
+        "items": [
+          "T1-16a"
+        ],
+        "content": "the source-comment dangling docs/*.md scanner in scripts/check_docs.py, with an explicit allowlist for the four absent contracts, plus a colocated test",
+        "acceptance": [
+          "python3 scripts/check_docs.py",
+          "python3 -m unittest discover -s scripts/tests -v",
+          "just quality"
+        ]
+      },
+      {
+        "pr": 6,
+        "items": [
+          "P4",
+          "P5",
+          "T1-18a"
+        ],
+        "content": "unlocked by one owner sign-off on the canonical corrections[] schema and the optimizer_gate.py stage name; also zero host time",
+        "acceptance": [
+          "just quality"
+        ]
+      }
+    ]
+  },
+  "stop_doing": {
+    "source": "synthesis.md section 8",
+    "statement": "Stop gating the single-engine --layer-split deployment default (T1-18b) on the multi-GPU KV-tier and elastic-KV rewrite (T1-13 plus T2-03).",
+    "why": "Single --layer-split already runs today without --kv-grow, so tying its promotion to the T1-06, T1-07, T1-08, T2-03 and T1-13 chain holds the fastest measured serving configuration behind a multi-subsystem C++ and CUDA redesign whose QsaState::host, prefetch-hook and per-stage VmmRange boundaries are not designed.",
+    "instead": "Ship T1-18b on its own 6 to 7 rep paired proof, with a non_claims note that the KV-pool VRAM release waits on T2-03 and T1-13, and defer T1-13 and T2-01 through T2-09 until P1 through P5, the H1 rig and T1-18b have landed."
+  },
+  "checks": [
+    {
+      "name": "docs_check",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "result": "PASS"
+    },
+    {
+      "name": "resident_budget_check",
+      "command": "python3 scripts/check_resident_budget.py",
+      "exit_code": 0,
+      "result": "PASS resident-budget: no residency budget counts the streamed table",
+      "note": "The first pass of this unit exited 1 on evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json before its strata_resident_budget declaration existed; the check passes after the declaration. No baseline or check script was changed."
+    },
+    {
+      "name": "quant_landscape_json_valid",
+      "command": "python3 -m json.tool evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json",
+      "exit_code": 0,
+      "result": "valid JSON"
+    },
+    {
+      "name": "storage_device_check",
+      "command": "python3 scripts/check_storage_device.py",
+      "exit_code": 0,
+      "result": "PASS"
+    },
+    {
+      "name": "structure_check",
+      "command": "python3 scripts/check_structure.py",
+      "exit_code": 0,
+      "result": "PASS"
+    },
+    {
+      "name": "evidence_json_valid",
+      "command": "python3 -m json.tool evidence/fix-stratification-2026-12-10.json",
+      "exit_code": 0,
+      "result": "valid JSON"
+    },
+    {
+      "name": "diff_whitespace_check",
+      "command": "git diff --check .",
+      "exit_code": 0,
+      "result": "no whitespace errors"
+    }
+  ],
+  "non_claims": [
+    "No Strata C++ or Python source was changed or compiled, no build was run, no test suite was run, no SSH was used, and no service was started, stopped or restarted. The state changes in this unit of work are this receipt, the dated work-log entry in docs/architecture.md, the corrections arrays appended to evidence/b550-optuna-and-kv-correction-2026-12-10.json, evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json, evidence/b550-optane-cold-kv-2026-10-20.json and evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json, the WITHDRAWN annotation plus one corrections entry in evidence/b550-optane-mflashkv-math-2026-12-10.json, and the strata_resident_budget declaration in the quant landscape receipt.",
+    "Every label except the rows labeled_by parent is a judgment-tier read of the repository by the frontier model, not a verified fact. The four worker reports are untrusted input used for item titles and detail only.",
+    "The three refutations and the T1-19 anchors were read directly from source by the parent session and re-read by this documentation worker; every other line cite in the judgment report and the worker reports stays judgment-tier and is not called verified.",
+    "The runbooks R1 to R8 are proposed processes, not executed ones. Every acceptance command quoted from them is a command to run, not a result.",
+    "T1-19 is labeled needs-probe: the anchors are read from source, and the effect of the batch-slot release ordering at concurrency 24 and above is unmeasured.",
+    "just quality was deliberately not run in this pass because it writes build/reports/quality/receipt.json, outside the owned paths. The parent runs it.",
+    "The build synthesis table carried T1-18 under verified-in-source, which was a transcription error taken from the earlier triage table that labels the anchor; this receipt follows the judgment report, which labels it blocked-on-host because the default cutover needs a B550 re-measurement. The earlier triage table in docs/architecture.md labels the anchor verified-in-source.",
+    "scripts/check_resident_budget.py grandfathered the quant landscape receipt by whole-file digest; appending the P0-KV-BUDGET-FIELD correction changed that digest and re-exposed a D1 violation. It is repaired by a strata_resident_budget declaration inside that receipt, transcribed from that file's own stated GB figures for the UD-Q4_K_M deployment (23.66 GB trunk resident, 11.52 GB engram streamed, 35.18 GB total) and not re-measured. scripts/resident_budget_baseline.json and every check script are unchanged."
+  ]
+}

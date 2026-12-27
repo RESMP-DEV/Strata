@@ -149,8 +149,35 @@
     "No 600K or 800K scale gate ran.",
     "The L1 group cache was deliberately small (8 groups per layer) to force cold reads; a larger L1 would trade device reads for host memory, and that trade was not measured.",
     "The 8192-token prompt is far shorter than the 262,144-cell context, so the tier's behaviour at a long context is not covered.",
-    "The device's name was wrong in this receipt: it is an HPE P4800X 750 GB NVMe Gen3 write-intensive TLC SSD (model ET000750KWJTF, serial PHKS826300DP750BGN), not an Optane and not 3D XPoint. The corrected identity, with the live SMART state, is in [the device identity receipt](b550-p4800x-device-identity-2026-10-20.json).",
+    "The device's name was wrong in this receipt: it is an HPE P4800X 750 GB NVMe Gen3 Intel Optane DC (3D XPoint) SSD (model ET000750KWJTF, serial PHKS826300DP750BGN), which a live probe on 2026-12-08 confirmed at PCI 8086:2701 with a 13.22 us QD1 4 KiB random-read mean. The corrected identity, with the live SMART state, is in [the device identity receipt](b550-p4800x-device-identity-2026-10-20.json). [AMENDED 2026-12-08: the original 'TLC, not 3D XPoint' wording is retracted]",
     "The device is exFAT, so the tier's files carry no POSIX permissions; the tier's directory mode is synthesized from the mount's dmask.",
     "The sm86 identity gate still reports a difference: with the sm86 performance stack on and off, the teacher-forced log-probabilities are bit-identical over 511 scored positions, but one generated token differs at position 11, because the two arms take different expert-arithmetic paths. That gate is a separate claim and it did not pass."
+  ],
+  "retraction": {
+    "retracted_by": "evidence/b550-p4800x-optane-live-verification-2026-12-08.json",
+    "retraction_reason": "The media class was taken from a third-party reseller listing, not from a probe. A live probe on B550 shows PCI id 8086:2701 (Intel Corporation NVMe Datacenter SSD [Optane]) and a QD1 4 KiB O_DIRECT random-read mean of 13.22 us, which is the 3D XPoint range (10-15 us) and not the NAND range (40-100+ us); the same host's CT4000P3PSSD8 3D NAND NVMe (TLC vs QLC not empirically split) measured 56.85 us on the identical probe. This device IS an Intel Optane DC. The claim below is retained verbatim as the record of what was originally asserted, and is retracted.",
+    "correct_media": "3D XPoint (Intel Optane DC)",
+    "correct_right_name": "Intel Optane DC NVMe Datacenter SSD (HPE OEM ET000750KWJTF, PCI 8086:2701)"
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "qd1_4k_randread_latency_us",
+    "pattern": "fio --bs=4k --direct=1 --ioengine=libaio --iodepth=1 --rw=randread",
+    "role": "live 3D XPoint versus NAND media-class discriminator on B550"
+  },
+  "corrections": [
+    {
+      "id": "P0-COLD-KV-RATIOS",
+      "subject": "the 14.84x and 28.97x cold-KV ratios are a single pair with no interval",
+      "original_claim": "the cold tier is about 14.8x slower on the prompt read and about 29x slower on the decode",
+      "corrected_claim": "Single paired run (n=1), no confidence interval computable; an imported-CV 95 percent interval is +/-9.8 percent on the ratio. The arms are not exchangeable (host restore versus NVMe device read through exFAT), the order is not randomized, and the configuration is deliberately adversarial (L1 forced to 8 groups per layer). Keep the correctness result (identical token ids, mean NLL delta exactly 0.0 over 8,191 scored positions); report the ratios as configuration-specific with no interval.",
+      "why": "a single pair was published as a factor to two decimals",
+      "still_open": "alternating paired runs with randomized order, same binary and clocks, 4 pairs for +/-5 percent",
+      "probe": "a paired cold-KV run under the receipt protocol on XFS",
+      "who": "codex parent, from the measurement-validity audit and the Neon cross-check",
+      "recorded_at": "2026-12-10T11:40:00Z"
+    }
   ]
 }

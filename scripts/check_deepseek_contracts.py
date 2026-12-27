@@ -27,10 +27,11 @@ def commands() -> tuple[list[str], ...]:
             cmake,
             "--fresh",
             "-S",
-            str(ROOT / "src" / "deepseek"),
+            str(ROOT / "engine"),
             "-B",
             str(BUILD),
             *generator,
+            "-DSTRATA_BUILD_TESTS=ON",
         ],
         [
             cmake,

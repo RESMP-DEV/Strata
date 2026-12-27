@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "task": "reconciled-strata-v0238-b550-build-and-live-test",
+  "recorded_at_utc": "2026-12-23T01:23:30Z",
+  "reconciled_ref": {
+    "branch": "feat/reconcile-upstream-v0238",
+    "commit": "570809c23",
+    "upstream_control_commit": "dcdffb052c29d7268b7ada8e3e761ba32f438170",
+    "remote_dir": "/home/kearm/strata-reconciled-v0238",
+    "upstream_control_receipt": "/Users/kearm/strata/build/reports/upstream-b550-test/receipt.json"
+  },
+  "manual_remote_patches": [],
+  "verified_fixes_unmodified_on_b550": {
+    "cublaslt_mxfp8_auto_detect": "PASS — `Performing Test STRATA_CUBLASLT_MXFP8_HEADER_OK - Failed`, cleanly auto-disabled without manual edits on B550 CUDA 13.2 + distro cublasLt 12.4.5.8",
+    "qsa_decode_attn_template_args": "PASS — `engine/src/kernels/cuda/qsa_decode_attn.cu:2926` uses `attn_chunk_kernel_pre75<1, 8, false, false, 16>`, compiled cleanly under GCC 15.2 + `-DSTRATA_GEOMETRY=q4_lite`",
+    "strata_host_stdcxx_linux_link": "PASS — `ldd build-cuda-q4lite-sm86/strata` resolves `libstdc++.so.6 => /usr/lib/x86_64-linux-gnu/libstdc++.so.6`, `libcudart.so.12`, `libcublas.so.12`, and `libcublasLt.so.12` from `/usr/local/cuda-12.8/targets/x86_64-linux/lib`"
+  },
+  "builds": {
+    "q4_lite_cuda_sm86": {
+      "build_dir": "/home/kearm/strata-reconciled-v0238/build-cuda-q4lite-sm86",
+      "binary": "/home/kearm/strata-reconciled-v0238/build-cuda-q4lite-sm86/strata (76M)",
+      "build_seconds": 432,
+      "exit_code": 0,
+      "families": "qwen4exp qwen35moe"
+    },
+    "cpu_check_ctest": {
+      "build_dir": "/home/kearm/strata-reconciled-v0238/build-cpu-check",
+      "build_targets_compiled": "690 of 691",
+      "sole_compile_failure": {
+        "target": "kv_failure_injection_test",
+        "file": "engine/src/core/kv_failure_injection_test.cpp:34",
+        "error": "error: 'memset' is not a member of 'std'; did you mean 'wmemset'? (missing #include <cstring> under GCC 15)"
+      },
+      "class_b_targeted_tests": {
+        "passed": 28,
+        "failed": 0,
+        "duration_s": 0.46,
+        "not_in_ctest": ["lockup_bounds_test"],
+        "excluded_due_to_compile_error": ["kv_failure_injection_test"],
+        "tests_passed": [
+          "plugin_loader_test",
+          "deepseek_geometry_test",
+          "deepseek_candidate_select_test",
+          "entropy_test",
+          "routing_trace_test",
+          "mtp_features_trace_test",
+          "kv_coordinator_test",
+          "kv_coordinator_wait_test",
+          "kv_tier_session_test",
+          "kv_file_store_test",
+          "kv_tier_graph_test",
+          "kv_read_batch_test",
+          "kv_tier_hooks_test",
+          "kv_mooncake_store_test",
+          "kv_placement_test",
+          "kv_grow_rules_test",
+          "kv_auto_spill_test",
+          "kv_dtype_guard_test",
+          "ink_kv_grow_test",
+          "kv_stream_telemetry_test",
+          "ink_kv_rule_test",
+          "ink_kv_reserve_test",
+          "kv_host_dma_test",
+          "kv_lazy_test",
+          "confidence_varlen_test",
+          "draft_kv_plan_test",
+          "slot_kv_vmm_test",
+          "shared_kv_pool_test"
+        ]
+      },
+      "full_ctest_excluding_kv_failure_injection_test": {
+        "total": 296,
+        "passed": 290,
+        "skipped": 5,
+        "failed": 1,
+        "duration_s": 94.59,
+        "skipped_tests": [
+          "180 - io_priority_test",
+          "264 - expert_multi_test",
+          "266 - expert_parity",
+          "267 - pool_test",
+          "289 - act_avx512_verify"
+        ],
+        "failed_tests": [
+          "183 - arch_defaults_test (pre-existing upstream RDNA4/gfx12 STRATA_PF_FUSED assertion)"
+        ]
+      }
+    }
+  },
+  "live_server_comparison_vs_upstream_control": {
+    "bind": "127.0.0.1:18099",
+    "gpu": [1],
+    "model": "/mnt/optane/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    "reused_pack": "/home/kearm/strata-upstream-v0238/pack-qwen4-test/pack",
+    "reused_profile": "/home/kearm/strata-upstream-v0238/pack-qwen4-test/profile.bin",
+    "cold_start_s": {"reconciled": 30, "upstream": 29},
+    "expert_cache_slots": {"reconciled": "2993/10240 (29.2%)", "upstream": "2993/10240 (29.2%)"},
+    "vram_free_after_load_mib_engine_log": {"reconciled": 3436, "upstream": 3436},
+    "vram_during_nvidia_smi_gpu1": {"reconciled": "20771/24564 MiB (3341 free)", "upstream": "20771/24564 MiB (3341 free)"},
+    "ram_during": {"reconciled": "27 GiB used / 64 GiB avail", "upstream": "27 GiB used / 64 GiB avail"},
+    "endpoints": {
+      "GET /health": 200,
+      "GET /v1/models": 200,
+      "GET /props": 200,
+      "GET /slots": 200,
+      "GET /v1/status": 200,
+      "POST /tokenize": "200 (0.8ms, 18 tokens)",
+      "POST /detokenize": "200 (0.6ms, exact roundtrip)",
+      "GET /metrics": "200, totals includes ported outcome counters: refused=0, succeeded=3, failed=0",
+      "GET /metrics/prometheus": "200 (63 lines; includes llamacpp:requests_processing, llamacpp:requests_deferred, strata:requests_total 3)"
+    },
+    "benchmarks": {
+      "non_stream_35p_32g": {
+        "reconciled": {"wall_s": 0.71, "prefill_tok_s": 137.7, "decode_tok_s": 71.0, "cache_hit_pct": 53.9, "draft": "1/2", "reply": "Hello — and yes, 2 + 2 is 4."},
+        "upstream":   {"wall_s": 0.71, "prefill_tok_s": 137.4, "decode_tok_s": 71.2, "cache_hit_pct": 53.9, "draft": "1/2", "reply": "Hello — and yes, 2 + 2 is 4."}
+      },
+      "stream_34p_64g": {
+        "reconciled": {"ttft_s": 0.158, "total_s": 0.70, "prefill_tok_s": 228.2, "decode_tok_s": 116.0, "cache_hit_pct": 84.0, "draft": "6/16", "chunks": 67},
+        "upstream":   {"ttft_s": 0.152, "total_s": 0.70, "prefill_tok_s": 238.3, "decode_tok_s": 116.4, "cache_hit_pct": 84.0, "draft": "6/16", "chunks": 67}
+      },
+      "throughput_143p_128g": {
+        "reconciled": {"wall_s": 1.41, "prefill_tok_s": 439.2, "decode_tok_s": 117.9, "cache_hit_pct": 85.1, "draft": "0/5"},
+        "upstream":   {"wall_s": 1.50, "prefill_tok_s": 410.7, "decode_tok_s": 111.7, "cache_hit_pct": 82.3, "draft": "0/5"}
+      }
+    },
+    "qwen4_35b_service_continuity": {
+      "before": "active (running), MainPID=2895616, NRestarts=0, /health 200 ok",
+      "during": "active (running), GPU 0 unchanged at 12948 MiB, /health 200 ok",
+      "after": "active (running), MainPID=2895616, NRestarts=0, /health 200 ok",
+      "port_18099_after": "free",
+      "gpu1_after": "10922/24564 MiB (13191 free)"
+    }
+  },
+  "non_claims": [
+    "kv_failure_injection_test did not compile under GCC 15 due to missing #include <cstring> at line 34.",
+    "lockup_bounds_test was not present in build-cpu-check CTest list (ctest -N).",
+    "Did not test /metrics/prometheus specifically for custom outcome counter names beyond strata:requests_total / llamacpp:requests_* (outcome counters appeared in JSON /metrics totals: refused=0, succeeded=3, failed=0).",
+    "Did not test uncontended full-GPU throughput, context >2048, multi-GPU layer split, or dedicated --mtp draft file."
+  ]
+}

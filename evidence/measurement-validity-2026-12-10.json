@@ -1,0 +1,1099 @@
+{
+  "schema": "strata/evidence/v1",
+  "task": "Record the measurement-validity audit in exactly two owned paths: one dated entry appended to docs/architecture.md and this receipt, evidence/measurement-validity-2026-12-10.json.",
+  "recorded_at": "2026-12-10T10:46:39Z",
+  "agent": "CCR evidence worker",
+  "scope": "Appended exactly one dated work-log entry to docs/architecture.md and wrote this receipt. No Strata C++ code was changed or compiled, no service was started, stopped or restarted, no model or quantization was run, no model was downloaded, and no commit or push was made. The only files written by this worker are the two owned paths.",
+  "source_revision": "1f29fe8b1",
+  "source_dirty": true,
+  "source_dirty_note": "HEAD is 1f29fe8b1. The tree was already dirty at turn start with two evidence files modified by the parent session's corrections (evidence/b550-hil-optane-codesign-2026-12-10.json and evidence/b550-optane-mflashkv-math-2026-12-10.json) and with docs/architecture.md carrying the previous entry's edits. This worker added one entry to docs/architecture.md and added this file; it did not modify the two pre-existing modified files.",
+  "epistemic_status_of_this_receipt": {
+    "synthesis_and_contradictions": "observed. Every number is taken from build/reports/measurement-validity-2026-12-10/synthesis.md, whose anchors were re-verified against the primary artifacts by the audit workers that produced it. Nothing here was re-measured.",
+    "comparability": "observed. From build/reports/measurement-validity-2026-12-10/w2-comparability.txt, a read-only audit of 27 corpus artifacts at 1f29fe8b1 with grep and arithmetic cross-checks.",
+    "resolvability": "observed, computed. From build/reports/measurement-validity-2026-12-10/w3-statistics.txt; the standard errors and rep counts are arithmetic on the recorded per-arm values and the recorded full range, executed and printed by that worker. No measurement was performed.",
+    "instrumentation": "observed, by direct file read. From build/reports/measurement-validity-2026-12-10/w4-instrumentation.txt, which cites the source line for each metric definition.",
+    "arena_correction": "observed, live but read-only. The smaps and Pss read on 2026-12-10 was taken by the parent session; it was not re-probed from this worker.",
+    "hide_window_correction": "observed, arithmetic. Computed from the recorded engine decode values 7.6043 and 8.791 ms/token; no new measurement.",
+    "resident_budget_and_storage_measurement": "observed, carried forward unchanged from the 2026-12-10 hardware-in-the-loop entry, whose numbers were read from the parent's live B550 probe. No budget or storage figure was recomputed here."
+  },
+  "platform": {
+    "host": "main machine, macOS 26.7.1 (build 25G313), arm64",
+    "python": "3.15.2",
+    "measurement_host": "b550 (192.168.1.171, dual RTX 3090 Ti), reached read-only by the parent session",
+    "workspace": "/Users/kearm/Strata"
+  },
+  "four_failure_classes": [
+    {
+      "name": "mislabeled statistics",
+      "example": "the 0.746 range on 9.0416 is 8.25%, published as 4 percent; the real one-standard-deviation figure is 3.547% (SD 0.32072)"
+    },
+    {
+      "name": "non-comparable measurements presented as one family",
+      "example": "the KV win appears as 2.9% engine decode (9.057 -> 8.791), +14% client throughput (74.7 -> 85.2) and -33% TTFT (1147.8 -> 767.8) across three revisions"
+    },
+    {
+      "name": "unresolvable deltas published as results",
+      "example": "no KV decode delta exceeds 2 standard errors at 3 reps; the null cross-session drift of 2.26% is 75% of the claimed 2.94% effect"
+    },
+    {
+      "name": "provenance gaps",
+      "example": "no NVTX anywhere and every serving-path CUDA event is created with cudaEventDisableTiming, so GPU wait, queue time and engine time are not separable from any published latency"
+    }
+  ],
+  "contradiction_table": [
+    {
+      "quantity": "KV bytes per 1024 cells",
+      "value_a": "5.625 MiB (evidence/b550-optuna-and-kv-correction-2026-12-10.json:29-30)",
+      "value_b": "7.14 MiB (evidence/qwen4-35b-published-quant-landscape-and-budget-2026-12-08.json:8)",
+      "root_cause": "stale text (a budget field, not a measurement)",
+      "canonical_value": "5.625 MiB = 576 B/cell/layer x 10 QSA layers; the 7.14 MiB figure leaves only 4.43 GiB against 6.19 GiB of dense weights and does not reconcile (docs/architecture.md:5052-5056)"
+    },
+    {
+      "quantity": "Expert slots",
+      "value_a": "6,300 baseline; 9,305 with kv-resident (:34,:41)",
+      "value_b": "9,311 predicted; delta 3,005 vs 3,011 (:70-71)",
+      "root_cause": "predicted-vs-measured",
+      "canonical_value": "6,300 -> 9,305 measured; 9,311 predicted; the delta is 3,005 measured and 3,011 predicted"
+    },
+    {
+      "quantity": "Expert arena",
+      "value_a": "18.77 GiB payload; 40.88 GiB pair (evidence/b550-optuna-nvlink-dram-2026-12-09.json)",
+      "value_b": "20.267/20.468 GiB live mappings; 39.13 GiB (parent turn, corrected here)",
+      "root_cause": "parsing error",
+      "canonical_value": "20.267 GiB (lane A) and 20.468 GiB (lane B) private rw-p anonymous mappings, pair 40.74 GiB; 18.77 GiB is the payload inside them"
+    },
+    {
+      "quantity": "Noise band",
+      "value_a": "4 percent (evidence/b550-optuna-and-kv-correction-2026-12-10.json:21)",
+      "value_b": "8.25% full range, SD 3.547%",
+      "root_cause": "mislabeled statistic",
+      "canonical_value": "0.746/9.0416 = 8.251%; SD = 0.32072 (n=5) or 0.44064 (n=3); the threshold at a 1% CV floor is 8.9512, not 8.2956"
+    },
+    {
+      "quantity": "Decode throughput",
+      "value_a": "74.7-126.9 tok/s across artifacts",
+      "value_b": "n/a",
+      "root_cause": "different config / metric surface / binary / clocks",
+      "canonical_value": "not one family: engine decode_ms_tok (KV arms), client output_tok_s (serving bench) and total tok_s (two-tier) are three different quantities"
+    },
+    {
+      "quantity": "PLE rows/s",
+      "value_a": "469 (docs/architecture.md:3954)",
+      "value_b": "331,705/348,489 (:3945,:4010)",
+      "root_cause": "different device",
+      "canonical_value": "469 on the rotational USB HDD; 331,705/348,489 on Optane XFS"
+    },
+    {
+      "quantity": "Pinned host allocation",
+      "value_a": "1.80 GiB (docs/architecture.md:151)",
+      "value_b": "3.09 GiB; 5.63 GiB",
+      "root_cause": "different context and format",
+      "canonical_value": "1.80 GiB at 256K INT8 streaming; 3.09 GiB full-context payload arithmetic; 5.63 GiB at 1M Q4_0"
+    },
+    {
+      "quantity": "Cold-KV slowdown",
+      "value_a": "14.84x / 28.97x (evidence/b550-optane-cold-kv-2026-10-20.json:128,:131)",
+      "value_b": "1,348.3 us per read, 63.64 us device",
+      "root_cause": "single pair + aggregation",
+      "canonical_value": "device latency is 4.72% of the per-read cost; 95.28% is exFAT/software/l1=8; the ratios are a single pair with no CI (+/-9.8% imported-CV at n=1) and a configuration-specific L1=8"
+    },
+    {
+      "quantity": "Focused tests",
+      "value_a": "22 focused tests OK (docs/architecture.md:5415)",
+      "value_b": "FAIL (prod-observe-verify.txt:51)",
+      "root_cause": "sandbox limitation, not a false claim",
+      "canonical_value": "the worker's FAIL was its sandbox's bind(2) denial and says so; a verification-state gap, not a contradiction"
+    },
+    {
+      "quantity": "Tetra RAM channels",
+      "value_a": "eight, EDAC-verified (loc-infra/.../2026-11-13-...:83-90)",
+      "value_b": "stale bandwidth-inference non-claim (:303-305)",
+      "root_cause": "stale text",
+      "canonical_value": "eight channels, from guest-readable EDAC sysfs (16 active ranks across two csrows, 16,384 MB each)"
+    }
+  ],
+  "root_cause_histogram": {
+    "different_config": 3,
+    "mislabeled_statistic": 2,
+    "stale_text": 2,
+    "predicted_vs_measured": 1,
+    "parsing_error": 1,
+    "different_device": 1,
+    "contributing_causes": {
+      "different_model": 2,
+      "aggregation_error": 2,
+      "different_binary": 1
+    },
+    "unit_error": 0,
+    "dominant_class": "different config",
+    "verification": "each of the ten contradiction rows was re-verified against its named artifact by the contradiction worker (15 file reads, read-only); every row is assigned exactly one dominant cause",
+    "statement": "The dominant class is different config (3 of 10), ahead of mislabeled statistic and stale text (2 each). No unit error was found anywhere: 5.625 MiB per 1024 cells times 1024 is 5,760 MiB = 5.625 GiB, and all three pinned-allocation figures are GiB. The structural pattern is that the same quantity appears with three values, all three correct, because the configuration that produced each was not carried with it."
+  },
+  "comparability": {
+    "families": [
+      {
+        "family": "A1 KV arms",
+        "artifacts": [
+          "evidence/b550-optuna-and-kv-correction-2026-12-10.json"
+        ],
+        "source_revisions": [
+          "b80d18d2"
+        ],
+        "configuration": "one B550 card with lane B serving but idle, 3 reps after 2 warmups",
+        "missing_provenance_fields": [
+          "engine binary path and sha256",
+          "model artifact name, sha256 and quantization label",
+          "which GPU served the engine",
+          "NVIDIA driver version",
+          "clock SM/memory and thermal state",
+          "prompt token count",
+          "per-rep values per arm"
+        ]
+      },
+      {
+        "family": "A2 Concurrency sweep",
+        "artifacts": [
+          "evidence/b550-serving-benchmark-kv-2026-12-10.json",
+          "evidence/b550-throughput-vs-concurrency-2026-12-10.json",
+          "evidence/b550-high-concurrency-2026-12-10.json"
+        ],
+        "source_revisions": [
+          "951857bd",
+          "6f45a17c",
+          "22f1af37"
+        ],
+        "configuration": "three distinct runs treated as one family: unlocked clocks, pinned 1905/10251, and C=24/48/96",
+        "missing_provenance_fields": [
+          "output tokens per request",
+          "warmup count in the pinned sweep",
+          "prompt token count in the C=24/48/96 run",
+          "engine card count in the pinned sweep",
+          "run identity or timestamp per cell"
+        ]
+      },
+      {
+        "family": "A3 Two-tier and layer split",
+        "artifacts": [
+          "evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json",
+          "evidence/b550-peer-residency-vs-layer-split-2026-12-09.json",
+          "evidence/b550-dual-3090ti-direct-card-tests-2026-12-09.json"
+        ],
+        "source_revisions": [
+          "b78443c8",
+          "84518ae6",
+          "2a1f47ca"
+        ],
+        "configuration": "three artifacts, two revisions 30 minutes apart, the same layer-split arm appearing twice agreeing to 0.9%",
+        "missing_provenance_fields": [
+          "engine binary sha256",
+          "model artifact name and sha256",
+          "NVIDIA driver version",
+          "clock and thermal state",
+          "whether the single-card controls were re-measured or carried over from the other revision",
+          "rep count for the TTFT rows"
+        ]
+      },
+      {
+        "family": "A4 Bounded queue",
+        "artifacts": [
+          "evidence/b550-bounded-queue-2026-12-10.json"
+        ],
+        "source_revisions": [
+          "5892e5a46 (dirty working tree)"
+        ],
+        "configuration": "9 of 24 served (bounded) against 24 of 24 (unbounded), streaming and non-streaming in the same receipt",
+        "missing_provenance_fields": [
+          "resolved engine flags",
+          "NVIDIA driver version",
+          "clock state",
+          "rep count",
+          "the unbounded baseline's prompt and output token counts",
+          "a same-day same-clock control"
+        ]
+      },
+      {
+        "family": "A5 Optane",
+        "artifacts": [
+          "evidence/b550-optane-cold-kv-2026-10-20.json",
+          "evidence/b550-p4800x-optane-live-verification-2026-12-08.json",
+          "evidence/qwen4-35b-optane-move-2026-12-08.json",
+          "evidence/b550-optane-mflashkv-math-2026-12-10.json"
+        ],
+        "source_revisions": [
+          "2026-10-20 (no source_revision field)",
+          "2026-12-08 (no source_revision field)",
+          "a1c3df950 (dirty)"
+        ],
+        "configuration": "one physical device across four artifacts and three filesystem states: exFAT, XFS, and an 84%-full ext4 root probe",
+        "missing_provenance_fields": [
+          "source_revision on three of four artifacts",
+          "queue depth",
+          "block size",
+          "tier file size",
+          "volume fill state",
+          "whether the counters were re-measured or carried over"
+        ]
+      },
+      {
+        "family": "A6 PLE direct-vs-RAM A/B",
+        "artifacts": [
+          "evidence/qwen-b550-longrun-256k.json",
+          "evidence/qwen4-35b-ssd-streaming-and-guard-baseline-2026-12-08.json",
+          "docs/architecture.md:3939-3960"
+        ],
+        "source_revisions": [
+          "ac795e7d",
+          "not recorded",
+          "not recorded"
+        ],
+        "configuration": "three head-to-heads differing in model artifact, table size, medium, prompt length, rep count and engine identity",
+        "missing_provenance_fields": [
+          "model artifact sha256 for the second and third arms",
+          "source revision",
+          "prompt length",
+          "rep count",
+          "the whole provenance of arm B, whose primary artifact lives outside this repository"
+        ]
+      }
+    ],
+    "B11": {
+      "id": "B11",
+      "title": "The hide-window arithmetic has no source field",
+      "unsourced_inputs": [
+        "9.17 ms/token, which has no source anywhere in the corpus",
+        "11.74 ms/token = 1000/client-side output_tok_s (1000/85.2)",
+        "28.82 ms/token = 1000/client-side output_tok_s (1000/34.7)"
+      ],
+      "measured_replacements": [
+        "layer-split engine decode 7.6043 ms/token (evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json:58)",
+        "layer-split engine decode 7.6185 ms/token (evidence/b550-peer-residency-vs-layer-split-2026-12-09.json:56)",
+        "kv-grow engine decode 8.791 ms/token (evidence/b550-optuna-and-kv-correction-2026-12-10.json:57)"
+      ],
+      "consequence": "the 0.92-2.88 ms window drove the Optane capacity claim (17.9-56.2 groups per window) and the 'mFlashKV small-block reads are viable' conclusion; the corrected windows are 0.760 and 0.879 ms, which is 14.8-17.1 groups of 132 KiB or 126-146 blocks of 4 KiB per window"
+    },
+    "B13": {
+      "id": "B13",
+      "title": "Two baseline values for the same configuration",
+      "baseline_values": [
+        {
+          "source": "evidence/b550-optuna-nvlink-dram-2026-12-09.json:96 and evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json:44",
+          "value_ms_per_tok": 8.857,
+          "described_as": "the production baseline"
+        },
+        {
+          "source": "evidence/b550-optuna-and-kv-correction-2026-12-10.json:36",
+          "value_ms_per_tok": 9.057,
+          "described_as": "the KV arms' own baseline"
+        },
+        {
+          "source": "evidence/b550-optuna-and-kv-correction-2026-12-10.json:16",
+          "value_ms_per_tok": 9.0416,
+          "described_as": "the sweep's 3-rep noise-floor median"
+        }
+      ],
+      "drift_percent": 2.25,
+      "claimed_effect_percent": 2.94,
+      "effect_against_857_percent": 0.75,
+      "effect_against_9057_percent": 2.94,
+      "consequence": "the baseline drift is the same order as the claimed effect, so the headline sits inside its own unexplained drift"
+    },
+    "invalid_cross_run_comparisons_index": [
+      "B1 the KV win has three different sizes depending on which artifact is read",
+      "B2 the 'about 20 percent below their own concurrency-1 rate of 74.7' claim compares against an output-token count recorded nowhere",
+      "B3 bounded against unbounded: 9 of 24 served against 24 of 24, different revisions, streaming and non-streaming",
+      "B4 two serving runs report overlapping cells and the corpus cannot say whether they are two runs",
+      "B5 'residency trails a single GPU' uses controls carried over from a different revision",
+      "B6 the same layer-split arm appears twice, 30 minutes apart, at two revisions, agreeing to 0.9%",
+      "B7 'SSD streaming is ideal on NVMe and wrong on rotational' compares different models, table sizes, media and prompt lengths, and arm B lives outside this repository",
+      "B8 the Optane --ple-io A/B against the Flash-Next A/B differ in seven fields",
+      "B9 the cold-KV slowdown against the Optane counterfactual mixes filesystems, models and KV formats",
+      "B10 Optane against NAND device ratios mix a clean region with an 84%-full volume",
+      "B11 the hide-window arithmetic uses one unsourced number (see comparability.B11)",
+      "B12 an engine path is used as if it were engine identity",
+      "B13 two baseline values for the same configuration (see comparability.B13)",
+      "B14 cross-family absolute rates are not comparable on clocks"
+    ]
+  },
+  "resolvability": {
+    "method": "SD is approximated from the recorded full range as Range/d2 with d2(3)=1.693 and d2(5)=2.326, the paired bar is 2*SD/sqrt(n), the unpaired equal-SD bar is 2*SD*sqrt(2/n), and the Welch bar sums the two arms. A delta below the 2 SE bar is not resolvable.",
+    "verdicts": [
+      {
+        "n": 1,
+        "claim": "KV decode, kv_grow vs baseline: 0.266 ms/token (2.94%)",
+        "spread": "0.746 full range, 3 reps/arm, per-rep values absent",
+        "se": "2 SE 0.37034 paired / 0.52374 unpaired / 0.64144 drift-only",
+        "verdict": "unresolvable",
+        "arithmetic": "0.266 = 0.829 SD; null cross-session drift 0.200 ms/token (2.26%) is 75% of the effect"
+      },
+      {
+        "n": 2,
+        "claim": "KV decode, kv_resident_65536: 0.264 ms/token (2.91%)",
+        "spread": "same",
+        "se": "same",
+        "verdict": "unresolvable",
+        "arithmetic": "0.264 < 0.37034"
+      },
+      {
+        "n": 3,
+        "claim": "KV decode, kv_resident_20480 and _20480_grow: 0.174 ms/token (1.92%)",
+        "spread": "same",
+        "se": "same",
+        "verdict": "unresolvable",
+        "arithmetic": "0.174 < 0.37034"
+      },
+      {
+        "n": 4,
+        "claim": "KV engine tok/s 110.0 -> 113.3 (+3.3, 3.00%)",
+        "spread": "no tok/s spread recorded",
+        "se": "2 SE 6.37 unpaired",
+        "verdict": "unresolvable",
+        "arithmetic": "effect 3.00% < 1 SD 3.547%"
+      },
+      {
+        "n": 5,
+        "claim": "KV TTFT 1147.8 -> 767.8 (-380.0 ms, -33.1%)",
+        "spread": "no TTFT dispersion recorded anywhere in evidence/",
+        "se": "not computable; cross-run proxy 2 SE 8.08 ms",
+        "verdict": "cannot tell, provenance missing",
+        "arithmetic": "380 ms = 55.9x the 6.8 ms cross-run difference; no CI quotable"
+      },
+      {
+        "n": 6,
+        "claim": "Sweep threshold arithmetic 9.0416 - 0.746 = 8.2956 and CV floor 8.9512",
+        "spread": "pure arithmetic",
+        "se": "n/a",
+        "verdict": "resolvable",
+        "arithmetic": "both thresholds reproduce the recorded fields exactly"
+      },
+      {
+        "n": 7,
+        "claim": "'no configuration beats the incumbent beyond measurement noise'",
+        "spread": "bar applied = 4.03 SE paired / 2.85 SE unpaired below the median",
+        "se": "n/a",
+        "verdict": "unresolvable, withdraw",
+        "arithmetic": "the real win 8.791 is 0.78 SD from 9.0416"
+      },
+      {
+        "n": 8,
+        "claim": "trials_beating_noise_floor: 0",
+        "spread": "n/a",
+        "se": "n/a",
+        "verdict": "resolvable as a threshold artifact, not a result",
+        "arithmetic": "best trial 8.3775 sits 0.0819 above the 8.2956 range threshold, so no trial can pass"
+      },
+      {
+        "n": 9,
+        "claim": "Aggregate throughput flat across C (74.7->77.2 short, 22.4->22.3 long)",
+        "spread": "3-16 requests/cell, no per-cell dispersion",
+        "se": "cell range 3.35% short / 0.45% long",
+        "verdict": "resolvable",
+        "arithmetic": "per-stream rate collapses as 1/C (0.5100 / 0.2584 / 0.1258); aggregate is 12.6% of the 8x counterfactual (short) and 24.9% of 4x (long)"
+      },
+      {
+        "n": 10,
+        "claim": "'... which is serialization'",
+        "spread": "TTFT slope 3132.9 ms/C short, 11434 ms/C long, residuals <= 3.96%",
+        "se": "n/a",
+        "verdict": "resolvable as far as it excludes batching; queueing versus compute serialization unresolved",
+        "arithmetic": "no per-C engine concurrency, GPU busy fraction or queue-wait split is recorded"
+      },
+      {
+        "n": 11,
+        "claim": "goodput falls 1.00 -> 0.25 -> 0.12 -> 0.06",
+        "spread": "none recorded",
+        "se": "n/a",
+        "verdict": "cannot tell, provenance missing",
+        "arithmetic": "0.25 (throughput:32) against 0.17 (serving-benchmark-kv:48), a 47.1% relative divergence at the same nominal cell"
+      },
+      {
+        "n": 12,
+        "claim": "Two lanes 94.4 vs fast card 98.4 tok/s (-4.00, -4.07%)",
+        "spread": "3 reps/arm, no per-rep values",
+        "se": "2 SE 5.585 Welch, 5.468 pooled",
+        "verdict": "unresolvable",
+        "arithmetic": "4.00 < 5.468 < 5.585"
+      },
+      {
+        "n": 13,
+        "claim": "Layer split 109.13 vs fast card 98.4 tok/s (+10.73, +10.90%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 6.019 Welch, 6.321 pooled",
+        "verdict": "resolvable",
+        "arithmetic": "10.73 > 6.32"
+      },
+      {
+        "n": 14,
+        "claim": "Layer split 109.13 vs two lanes 94.4 tok/s (+14.73, +15.60%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 5.910 Welch, 6.321 pooled",
+        "verdict": "resolvable",
+        "arithmetic": "14.73 > 6.32"
+      },
+      {
+        "n": 15,
+        "claim": "Same-config cross-receipt 109.13 vs 108.034 tok/s (1.01%)",
+        "spread": "one difference, not a spread",
+        "se": "n/a",
+        "verdict": "resolvable, dispersion anchor",
+        "arithmetic": "1.096 tok/s for the identical configuration"
+      },
+      {
+        "n": 16,
+        "claim": "gpu1 vs gpu0 decode 8.511 vs 8.857 (0.346 ms/token, 3.91%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 0.37034 paired / 0.52374 unpaired",
+        "verdict": "unresolvable",
+        "arithmetic": "0.346 misses the paired bar by 6.6%"
+      },
+      {
+        "n": 17,
+        "claim": "Cold-KV prompt slowdown 14.84x",
+        "spread": "single pair, no variance",
+        "se": "not computable; imported-CV 95% half-width +/-9.83% at n=1",
+        "verdict": "cannot tell, provenance missing",
+        "arithmetic": "1086512.9/73222.8 = 14.8385; CI [13.45, 16.37]; arms differ in path and run order is not randomized"
+      },
+      {
+        "n": 18,
+        "claim": "Cold-KV decode slowdown 28.97x",
+        "spread": "single pair",
+        "se": "same",
+        "verdict": "cannot tell, provenance missing",
+        "arithmetic": "7049.2/243.3 = 28.9733; same confounds"
+      },
+      {
+        "n": 19,
+        "claim": "gpu1 vs gpu0 tok/s 98.4 vs 76.5 (28.6%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 5.105",
+        "verdict": "resolvable",
+        "arithmetic": "21.9 >> 5.105"
+      },
+      {
+        "n": 20,
+        "claim": "Peer-residency vs gpu1 tok/s 90.282 vs 98.4 (8.99%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 5.470",
+        "verdict": "resolvable",
+        "arithmetic": "8.118 > 5.47"
+      },
+      {
+        "n": 21,
+        "claim": "Layer-split vs peer-residency decode 7.6185 vs 8.9931 (15.3%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 0.37034 / 0.52374 / 0.64144",
+        "verdict": "resolvable",
+        "arithmetic": "1.3746 > 0.52374"
+      },
+      {
+        "n": 22,
+        "claim": "Peer-residency-fast vs gpu0 decode 8.9931 vs 8.857 (1.54%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 0.37034",
+        "verdict": "unresolvable",
+        "arithmetic": "0.1361 < 0.37034"
+      },
+      {
+        "n": 23,
+        "claim": "Peer-residency-slow vs gpu1 decode 8.9824 vs 8.511 (5.54%)",
+        "spread": "3 reps/arm",
+        "se": "2 SE 0.37034 paired / 0.52374 unpaired",
+        "verdict": "cannot tell, provenance missing",
+        "arithmetic": "0.4714 sits between the paired and unpaired bars"
+      },
+      {
+        "n": 24,
+        "claim": "KV-residency throughput lift, short +14.1% and long +55%",
+        "spread": "3-16 requests/cell, no dispersion",
+        "se": "not derivable",
+        "verdict": "resolvable in sign",
+        "arithmetic": "short delta 10.5 tok/s against a 2.2 tok/s cross-run spread; long delta 12.3 against 0.2"
+      },
+      {
+        "n": 25,
+        "claim": "'the apparent 9% win', single rep (8.0504)",
+        "spread": "5-rep re-measurement",
+        "se": "n/a",
+        "verdict": "unresolvable, already retracted in-repo",
+        "arithmetic": "-9.11% becomes +0.62% after replication"
+      },
+      {
+        "n": 26,
+        "claim": "8.25% range published as a '4 percent noise band'",
+        "spread": "the range itself",
+        "se": "n/a",
+        "verdict": "resolvable",
+        "arithmetic": "0.746/9.0416 = 8.251%; one SD = 3.547%"
+      }
+    ],
+    "verdict_counts": {
+      "resolvable": 8,
+      "unresolvable": 9,
+      "cannot_tell_provenance_missing": 5,
+      "resolvable_in_sign": 1,
+      "resolvable_as_threshold_artifact": 1,
+      "unresolvable_withdraw": 1,
+      "resolvable_dispersion_anchor": 1
+    },
+    "minimum_rep_counts": {
+      "kv_decode_ms_per_token": {
+        "claimed_delta": "0.266 ms/token (2.94%)",
+        "sd_used": "0.32072 (range/2.326, CV 3.547%)",
+        "paired": 6,
+        "unpaired_pooled": 12,
+        "unpaired_welch": 12,
+        "recorded_reps": 3,
+        "status": "recorded 3 is insufficient",
+        "arithmetic": "paired (2*0.32072/0.266)^2 = 5.82 -> 6; unpaired 2*5.82 = 11.63 -> 12"
+      },
+      "kv_decode_sensitivity_n3_spread": {
+        "sd_used": "0.44064 (range/1.693, CV 4.873%)",
+        "paired": 11,
+        "unpaired": 22,
+        "note": "the spread provenance is contested inside the repo: docs/architecture.md:5109 says three baseline runs, the tool default is five"
+      },
+      "kv_decode_drift_only_assumption": {
+        "paired": "no finite n",
+        "unpaired": "no finite n",
+        "note": "if the spread is irreducible between-run drift, replication cannot help and only rig control can"
+      },
+      "kv_engine_tok_s": {
+        "claimed_delta": "3.3 tok/s",
+        "sd_used": "3.962 (CV 3.547%)",
+        "paired": 6,
+        "unpaired": 12,
+        "recorded_reps": 3,
+        "status": "recorded 3 is insufficient"
+      },
+      "kv_ttft": {
+        "claimed_delta": "380.0 ms",
+        "sd_used": "none recorded",
+        "paired": "not derivable",
+        "unpaired": "not derivable",
+        "status": "direction resolvable at 55.9x the 6.8 ms cross-run difference; the blocker is provenance, not reps"
+      },
+      "two_lane_vs_fast_card": {
+        "claimed_delta": "4.00 tok/s (4.07%)",
+        "sd_used": "3.4904 / 3.3485",
+        "per_arm_welch": 6,
+        "per_arm_pooled": 7,
+        "paired": "not applicable: concurrent-load arms cannot be interleaved",
+        "recorded_reps": 3,
+        "status": "recorded 3 is insufficient"
+      },
+      "layer_split_vs_fast_card": {
+        "claimed_delta": "10.73 tok/s (10.90%)",
+        "sd_used": "3.4904",
+        "per_arm": 1,
+        "recorded_reps": 3,
+        "status": "already resolvable at the recorded 3 reps"
+      },
+      "cold_kv_ratio": {
+        "claimed_delta": "the 14.84x / 28.97x ratio itself",
+        "sd_used": "imported CV 3.547%",
+        "pairs_for_plus_minus_5_percent": 4,
+        "pairs_for_plus_minus_3_1_percent": 10,
+        "pairs_for_plus_minus_2_0_percent": 25,
+        "recorded_pairs": 1,
+        "status": "at n=1 the 95% log half-width is 9.83%, so the recorded two-decimal precision is unsupported"
+      }
+    }
+  },
+  "withdrawals": [
+    {
+      "id": "B1",
+      "claim": "no configuration in this knob set beats the incumbent beyond measurement noise, which is what a 4 percent noise band over 3-rep medians can resolve",
+      "file_line": "evidence/b550-optuna-and-kv-correction-2026-12-10.json:21 (optuna_correction.corrected_run.verdict)",
+      "field_to_change": "optuna_correction.corrected_run.verdict",
+      "new_wording_level": "0 of 12 trials beat the recorded range threshold 8.2956 = baseline_median - full range (8.25%, 2.85 SE unpaired / 4.03 SE paired below the median). This is a threshold artifact, not a measurement result. The noise band was 8.25%, not 4%."
+    },
+    {
+      "id": "B2",
+      "claim": "trials_beating_noise_floor: 0",
+      "file_line": "evidence/b550-optuna-and-kv-correction-2026-12-10.json:20",
+      "field_to_change": "optuna_correction.corrected_run.trials_beatching_noise_floor",
+      "new_wording_level": "keep the value, add companion fields threshold_basis 'baseline_median - full range (0.746)', threshold_se_units 4.03, and trials_beating_2se_floor '0 (unresolved: no per-trial spread recorded)'"
+    },
+    {
+      "id": "B3",
+      "claim": "improvement_threshold 8.2956 read as 'the noise floor'",
+      "file_line": "evidence/b550-optuna-and-kv-correction-2026-12-10.json:18",
+      "field_to_change": "optuna_correction.corrected_run.improvement_threshold",
+      "new_wording_level": "keep the number, label it improvement_threshold_basis 'full range, 8.25% of baseline_median' and add cv_floor_threshold 8.9512"
+    },
+    {
+      "id": "B4",
+      "claim": "DRAM is a decode lever here and the KV cache is the lever (performance clause)",
+      "file_line": "evidence/b550-optuna-and-kv-correction-2026-12-10.json:26 (kv_correction.corrected)",
+      "field_to_change": "kv_correction.corrected",
+      "new_wording_level": "mechanism established: residency 0.615 -> 0.909, slots 6300 -> 9306, KV pool 11.54 -> 17.05 GiB, predicted 9311 against measured 9305; the 2.94% decode delta (9.057 -> 8.791) is not resolvable at 3 reps (0.83 SD, below the 2 SE bar)"
+    },
+    {
+      "id": "B5",
+      "claim": "two independent engines contend and deliver less than the fast tier alone",
+      "file_line": "evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json:51",
+      "field_to_change": "twotier_scaling.both_engines_concurrent.verdict",
+      "new_wording_level": "94.4 against 98.4 tok/s (4.07%) is not resolvable at the recorded 3 reps (2 SE 5.47-5.59 tok/s at the recorded 3.547% CV); it needs at least 6 reps per arm (Welch) or 7 (pooled). The 109.13 layer-split comparison is resolvable."
+    },
+    {
+      "id": "B6",
+      "claim": "one engine across both cards is the correct two-tier shape; two engines do not scale on this host",
+      "file_line": "evidence/b550-two-tier-and-emulated-fp8-2026-12-09.json:69",
+      "field_to_change": "twotier_scaling.verdict",
+      "new_wording_level": "keep the 109.13 against 98.4 leg (resolvable, 10.73 > 6.32); the 'two engines do not scale' clause inherits B5"
+    },
+    {
+      "id": "B7",
+      "claim": "Both lanes together delivered 94.4 tok/s against 98.4 tok/s for GPU1 alone",
+      "file_line": "evidence/claims-vision-quantization-2026-12-10.json:944 and :1114",
+      "field_to_change": "the quoted result and parent_and_this_receipt_position strings",
+      "new_wording_level": "carry B5's wording for the 94.4 against 98.4 leg; keep 109.13 as resolvable"
+    },
+    {
+      "id": "B8",
+      "claim": "prompt_slowdown_factor 14.84 and decode_slowdown_factor 28.97",
+      "file_line": "evidence/b550-optane-cold-kv-2026-10-20.json:128 and :131",
+      "field_to_change": "timing.prompt_slowdown_factor and timing.decode_slowdown_factor",
+      "new_wording_level": "single paired run (n=1), no CI computable; imported-CV 95% interval +/-9.8% on the ratio; the arms differ in path (host restore against NVMe device read) and the run order is not randomized; configuration-specific (L1 forced to 8 groups per layer)"
+    },
+    {
+      "id": "B9",
+      "claim": "ttft_scales_linearly_with_concurrency ... which is serialization",
+      "file_line": "evidence/b550-throughput-vs-concurrency-2026-12-10.json:129",
+      "field_to_change": "findings.ttft_scales_linearly_with_concurrency",
+      "new_wording_level": "keep the arithmetic (slope 3132.9 and 11434 ms per C, residuals <= 3.96%); downgrade 'serialization' to 'no batching, so concurrency adds latency and zero aggregate throughput'; the queueing-versus-compute-serialization distinction is unresolved"
+    },
+    {
+      "id": "B10",
+      "claim": "concurrency_buys_no_throughput with the goodput column as a finding",
+      "file_line": "evidence/b550-throughput-vs-concurrency-2026-12-10.json:128 and :131",
+      "field_to_change": "findings.concurrency_buys_no_throughput and findings.goodput_is_an_slo_on_concurrency",
+      "new_wording_level": "the throughput claim stands; the goodput column must be marked not reproducible across receipts (0.25 against 0.17 at the same nominal cell)"
+    },
+    {
+      "id": "B11",
+      "claim": "which is what a 4% noise band over 3-rep medians can resolve (architecture text)",
+      "file_line": "docs/architecture.md:5049 (table text :5046-5049)",
+      "field_to_change": "architecture work-log entry",
+      "new_wording_level": "replace with the 8.25% range / 3.547% SD / 2.85-4.03 SE characterisation, which docs/architecture.md:5110-5111 and :6470 already carry"
+    },
+    {
+      "id": "B12",
+      "claim": "two-lane table row and prose 'delivered less aggregate throughput than the fast tier alone (94.4 against 98.4)'",
+      "file_line": "docs/architecture.md:4899 and :4903",
+      "field_to_change": "architecture table row and prose",
+      "new_wording_level": "annotate as not resolvable at 3 reps per B5; the 109.13 row at docs/architecture.md:6423-6424 stands"
+    },
+    {
+      "id": "B13",
+      "claim": "the earlier C=1 median-decode test saw only 2.9 percent because the benefit is in prefill",
+      "file_line": "evidence/b550-serving-benchmark-kv-2026-12-10.json:187",
+      "field_to_change": "findings.kv_win_is_a_ttft_win",
+      "new_wording_level": "the 2.9% decode figure is unresolvable at 3 reps; the TTFT half (38-45%) is the supportable part, subject to the missing TTFT dispersion"
+    }
+  ],
+  "instrumentation": {
+    "prometheus_surface": [
+      {
+        "metric": "vllm:kv_cache_usage_perc",
+        "source": "serve/prometheus.py:81",
+        "computes": "min(1.0, used/ctx) where used is one running request's prompt_tokens plus generated and ctx is engine.max_context; forced to 0 unless the request is reading or generating",
+        "diverges": "it is one request's share of the context window, not KV-pool occupancy, and it reads exactly 0 whenever the lane is idle"
+      },
+      {
+        "metric": "vllm:prefix_cache_queries_total",
+        "source": "serve/prometheus.py:92",
+        "computes": "the summed prompt tokens of finished requests (serve/server.py:4928)",
+        "diverges": "it is a token count of finished prompts, not a count of block lookups, so hits/queries is not a hit rate"
+      },
+      {
+        "metric": "vllm:prefix_cache_hits_total",
+        "source": "serve/prometheus.py:94",
+        "computes": "the reused prompt tokens of finished requests (serve/server.py:4929)",
+        "diverges": "numerator and denominator are different quantities, so the ratio is not a hit rate; both are lifetime counters with no reset"
+      },
+      {
+        "metric": "vllm:num_preemptions_total",
+        "source": "serve/prometheus.py:100",
+        "computes": "the literal 0, hardcoded",
+        "diverges": "a constant wearing the same counter header as every measured counter, while the engine contains a cooperative-preemption path"
+      },
+      {
+        "metric": "vllm:request_success_total",
+        "source": "serve/prometheus.py:88-91",
+        "computes": "totals.succeeded, silently falling back to totals.requests when the key is absent",
+        "diverges": "a client disconnect or cancel counts as a success by design, and the fallback redefines the metric as attempts on an older server build"
+      },
+      {
+        "metric": "vllm:time_to_first_token_seconds",
+        "source": "serve/prometheus.py:97 fed by serve/server.py:4935-4937",
+        "computes": "ft0 - started from the engine's own time.time() stamps",
+        "diverges": "engine-side adjustable wall clock, while the benchmark's TTFT is client-side time.perf_counter(); the two cannot be differenced"
+      },
+      {
+        "metric": "vllm:inter_token_latency_seconds",
+        "source": "serve/prometheus.py:50 fed by serve/server.py:4936-4937",
+        "computes": "itl.observe(decode_s / (output_tokens - 1), output_tokens - 1), the request's mean token gap replicated output_tokens-1 times",
+        "diverges": "a histogram of per-request averages, so its p99 cannot fire on a stall"
+      },
+      {
+        "metric": "vllm:e2e_request_latency_seconds",
+        "source": "serve/prometheus.py:51 fed by serve/server.py:4937",
+        "computes": "time.time() - started at completion",
+        "diverges": "wall clock, and it starts at the engine stamp so it excludes client connect and admission"
+      },
+      {
+        "metric": "vllm:num_requests_running / _waiting",
+        "source": "serve/prometheus.py:77-80",
+        "computes": "live.running and live.queued plus live.waiting from the newest live request's status",
+        "diverges": "under concurrency the gauges describe one request's snapshot, not the fleet"
+      },
+      {
+        "metric": "strata:last_hit_rate",
+        "source": "serve/prometheus.py:155-156 computed at serve/server.py:4895",
+        "computes": "round(last['hits'] / last['lookups'], 3) for the last request only",
+        "diverges": "one request's routing ratio published under a fleet-sounding name, and the denominator excludes the PCIe-routed share"
+      }
+    ],
+    "statistics": [
+      {
+        "metric": "bench TTFT",
+        "source": "tools/b550_serving_bench.py:431",
+        "computes": "(arrivals[0] - started) * 1000.0 from client-side perf_counter",
+        "diverges": "client-observed, excludes the first byte, and is neither the engine TTFT nor the Prometheus TTFT"
+      },
+      {
+        "metric": "bench ITL",
+        "source": "tools/b550_serving_bench.py:432",
+        "computes": "gaps between successive content arrival timestamps",
+        "diverges": "a coalesced SSE write gives several tokens one timestamp, so the observed gap is not the engine's per-token gap"
+      },
+      {
+        "metric": "bench cell ITL p99",
+        "source": "tools/b550_serving_bench.py:19-20",
+        "computes": "the p99 of pooled ITL samples of every timed request in the cell",
+        "diverges": "pooling across requests then taking a p99 mixes a 3-token request with a 500-token request"
+      },
+      {
+        "metric": "bench per-request ITL p99 (SLO)",
+        "source": "tools/b550_serving_bench.py:587-588",
+        "computes": "percentile(sample.itl_ms, 0.99) per request",
+        "diverges": "one global threshold pair for every cell, so goodput partly measures request length"
+      },
+      {
+        "metric": "bench goodput",
+        "source": "tools/b550_serving_bench.py:577-593",
+        "computes": "the fraction of timed requests meeting TTFT <= --slo-ttft-ms and the request's own ITL p99 <= --slo-itl-p99-ms",
+        "diverges": "one global threshold pair (defaults 2000.0 ms and 50.0 ms) applied to every cell regardless of prompt class"
+      },
+      {
+        "metric": "bench concurrency coverage",
+        "source": "tools/b550_serving_bench.py:924-925",
+        "computes": "the default sweep is --concurrency 1,2,4 and parse_int_list imposes no cap",
+        "diverges": "the harness never observes the concurrency regime its own docstring says is the point"
+      },
+      {
+        "metric": "summarize() dispersion",
+        "source": "tools/b550_hillclimb.py:457-488",
+        "computes": "median, min, max, spread = max - min, and n as the number of requests pooled across reps",
+        "diverges": "no CV, standard error or interval; a full range over a pooled sample is not a noise band, and n reads as a request count"
+      },
+      {
+        "metric": "beats_noise() threshold",
+        "source": "tools/b550_optuna_sweep.py:597-610",
+        "computes": "a win only if value < median - full range, or > median + full range",
+        "diverges": "the bar is the control's minimum observed value, an extreme-value statistic that widens as baseline reps are added and collapses to zero at one rep"
+      },
+      {
+        "metric": "baseline spread",
+        "source": "tools/b550_optuna_sweep.py:717",
+        "computes": "max(values) - min(values) over the baseline runs",
+        "diverges": "the single number that decides whether a sweep reports a win, promoted to the role of the noise band"
+      },
+      {
+        "metric": "--noise-floor-reps 0",
+        "source": "tools/b550_optuna_sweep.py:723-731",
+        "computes": "prints 'noise floor: disabled', sets the floor to None and returns without measuring",
+        "diverges": "every trial then prints 'does not beat the noise floor' although no floor was measured"
+      },
+      {
+        "metric": "engine --stats phases",
+        "source": "src/program/generate.cpp:16737-16749",
+        "computes": "six host wall-clock accumulators in ms/token (PLE, embed, LAYERS, head, readback, sample)",
+        "diverges": "host wall-clock spans around GPU work, not kernel durations, and they carry no rep count"
+      },
+      {
+        "metric": "engine R4 expert-cache hits",
+        "source": "src/program/generate.cpp:16778-16786",
+        "computes": "cache_hits / (cache_hits + cache_admitted + cache_refused) over the whole run",
+        "diverges": "a whole-run stdout ratio with no request attribution, rep count or per-token timestamp"
+      },
+      {
+        "metric": "KV tier counter line",
+        "source": "src/core/kv_tier_session.cpp:169-191",
+        "computes": "cumulative process-lifetime counters printed at session destruction",
+        "diverges": "no timestamps, rates, per-request attribution or latency, and serve/ exposes none of them in /metrics"
+      },
+      {
+        "metric": "KV tier spec gap",
+        "source": "docs/KV_DISAGGREGATION.md:298-310",
+        "computes": "the repo's own spec requires read latency p50/p95/p99, GPU wait on cold reads and distinct cold blocks per attention call",
+        "diverges": "none of the required fields is produced by the counter line"
+      }
+    ],
+    "gpu_side_timing": {
+      "nvtx": "no NVTX anywhere: rg -c nvtx src/ sycl/ include/ returns no match",
+      "cuda_events": "every CUDA event in the serving path is created with cudaEventDisableTiming and used only for synchronization (src/program/generate.cpp:4512,:9293-9294,:10091,:14413); cudaEventElapsedTime appears only in the standalone bandwidth microbenchmark and the kernel parity harnesses",
+      "consequence": "every latency Strata publishes is either client-side time.perf_counter() or engine wall clock, so GPU wait, queue time and engine time are not separable from any published number"
+    },
+    "invariant": "no published number carries the bytes of the binary that produced it, the source revision and dirty flag, the model artifact digest and quantization, the resolved engine flags, the host GPU/driver/PCIe identity, the clock and thermal state, the rep and warmup counts, a dispersion statistic with its definition, or the paired control's identity"
+  },
+  "protocol": [
+    {
+      "rule": 1,
+      "name": "Measurement receipt schema",
+      "owning_file": "tools/measurement_receipt.py (new), with the refusal wired into the gate by scripts/check_measurement_receipt.py and a colocated test in scripts/tests/",
+      "required_fields": [
+        "engine_sha256",
+        "engine_path",
+        "source_revision",
+        "source_dirty",
+        "model_artifact_sha256",
+        "model_name",
+        "quantization",
+        "engine_flags (resolved)",
+        "host_machine_id_sha256",
+        "host_gpu_model",
+        "host_driver_version",
+        "host_pcie_gen",
+        "host_pcie_width",
+        "clock_sm_mhz",
+        "clock_mem_mhz",
+        "clock_pstate",
+        "thermal_gpu_c",
+        "thermal_throttle_reasons",
+        "prompt_shape",
+        "prompt_tokens",
+        "completion_tokens",
+        "concurrency",
+        "reps",
+        "warmup",
+        "dispersion_statistic",
+        "dispersion_definition",
+        "dispersion_value",
+        "dispersion_n",
+        "metric_name",
+        "metric_value",
+        "metric_unit",
+        "control_receipt_id",
+        "non_claims"
+      ],
+      "acceptance_command": "python3 tools/measurement_receipt.py validate --receipt <receipt.json>",
+      "acceptance_behavior": "exits 0 on a complete receipt and non-zero naming every missing field on an incomplete one"
+    },
+    {
+      "rule": 2,
+      "name": "Paired-run rule",
+      "owning_file": "tools/measurement_receipt.py (pair verb)",
+      "required_fields": [
+        "same engine_sha256",
+        "same resolved engine_flags",
+        "same clock_* and thermal_*",
+        "alternating arm order",
+        "both arms in one session",
+        "control_receipt_id on the treatment"
+      ],
+      "acceptance_command": "python3 tools/measurement_receipt.py verify-pair --control <control.json> --treatment <treatment.json>",
+      "acceptance_behavior": "exits 0 only when the digests, flags, clock and thermal fields match, the control id matches and the order alternates; a treatment without a control_receipt_id is refused"
+    },
+    {
+      "rule": 3,
+      "name": "Dispersion rule",
+      "owning_file": "tools/measurement_receipt.py (verdict verb), enforced by scripts/check_measurement_receipt.py",
+      "required_fields": [
+        "dispersion_statistic of standard error or coefficient of variation",
+        "dispersion_definition",
+        "dispersion_value",
+        "dispersion_n",
+        "reps"
+      ],
+      "acceptance_command": "python3 tools/measurement_receipt.py verdict --control <control.json> --treatment <treatment.json>",
+      "acceptance_behavior": "prints 'not resolvable at N reps' and exits non-zero when the delta is below 2 standard errors, and exits non-zero when dispersion_statistic is max-min, range or spread"
+    },
+    {
+      "rule": 4,
+      "name": "Provenance gate",
+      "owning_file": "tools/optimizer_gate.py (a measurement stage in STAGE_REQUIREMENTS, reusing the existing artifact-sha256-plus-verification-command mechanism)",
+      "required_fields": [
+        "a non-empty artifact path",
+        "a 64-lowercase-hex sha256",
+        "a non-empty argv command"
+      ],
+      "acceptance_command": "python3 tools/optimizer_gate.py check --ready <manifest.json>",
+      "acceptance_behavior": "a receipt missing any field makes the check exit 1 with passed false and gpu_allowed false"
+    },
+    {
+      "rule": 5,
+      "name": "Withdrawal rule",
+      "owning_file": "the corrections block inside the receipt, with docs/architecture.md as the append-only work log",
+      "required_fields": [
+        "supersedes",
+        "original_claim (verbatim, never edited)",
+        "corrected_claim",
+        "why",
+        "who",
+        "recorded_at"
+      ],
+      "acceptance_command": "python3 scripts/check_measurement_receipt.py --corrections <receipt.json>",
+      "acceptance_behavior": "exits 0 only when every superseded claim retains its original text verbatim, the correction carries who and why, and the corresponding dated entry exists in docs/architecture.md"
+    }
+  ],
+  "corrections": [
+    {
+      "id": "ARENA-PARSE",
+      "receipt": "evidence/b550-hil-optane-codesign-2026-12-10.json",
+      "original_claim": "the expert arena is a 19.53/19.60 GiB /dev/zero shared mapping and the pair totals 39.13 GiB",
+      "corrected_claim": "the arena is a private rw-p anonymous mapping of 20.267 GiB (lane A) and 20.468 GiB (lane B), with Pss 20.97 and 21.17 GiB against Rss 21.05 and 21.26 GiB, so the two copies total 40.74 GiB and are not shared",
+      "why": "the earlier figures came from a smaps parsing error that read the inode field (0) as a /dev/zero pathname; the 18.77 GiB figure remains the expert payload, and the mapping is larger because of slot alignment and padding",
+      "who": "parent session, 2026-12-10",
+      "recorded_at": "2026-12-10T10:46:39Z",
+      "probe": "read-only smaps and Pss read on 2026-12-10; the only live probe in this audit"
+    },
+    {
+      "id": "HIDE-WINDOW-INPUT",
+      "receipt": "evidence/b550-optane-mflashkv-math-2026-12-10.json",
+      "original_claim": "hide windows of 0.92/1.17/2.88 ms from 9.17/11.74/28.82 ms/token, giving 17.9-56.2 groups per window, including a 14K leg",
+      "corrected_claim": "the two sourced windows are 0.760 and 0.879 ms, taken from the measured engine decode of 7.6043 and 8.791 ms/token, giving 14.8-17.1 groups of 132 KiB or 126-146 blocks of 4 KiB per window",
+      "why": "9.17 has no source in the corpus, and 11.74 and 28.82 are 1000/total-throughput and 1000/client-side output_tok_s, a different metric from engine decode_ms_tok; the 14K leg is withdrawn because no engine decode time is recorded at 14K",
+      "who": "parent session, 2026-12-10",
+      "recorded_at": "2026-12-10T10:46:39Z",
+      "probe": "arithmetic on numbers already recorded in evidence/; no new measurement"
+    }
+  ],
+  "strata_resident_budget": {
+    "unit": "bytes",
+    "resident_terms": [
+      {
+        "name": "non-expert tensors (788 of the 911 in shard 1)",
+        "bytes": 2964966912
+      },
+      {
+        "name": "expert pool blk.0-40 after the 25 percent prune",
+        "bytes": 9468624896
+      }
+    ],
+    "streamed_terms": [
+      {
+        "name": "per_layer_token_embd.weight",
+        "bytes": 11520258048
+      }
+    ],
+    "resident_total_bytes": 12433591808,
+    "total_bytes": 23953849856
+  },
+  "strata_storage_measurement": {
+    "device_key": "b550-p4800x-750g",
+    "media_class": "3d-xpoint",
+    "rotational": false,
+    "metric": "fio_qd_latency_and_bw_4k_128k_132k_1m",
+    "pattern": "fio --direct=1 --ioengine=libaio across 4k QD1..32, 128k QD1/16/32, 132k QD1..32, 1M seq QD16 on XFS /mnt/optane",
+    "role": "the Optane device behind the hide-window group counts quoted in the HIDE-WINDOW-INPUT correction and behind the device-latency term in the cold-KV withdrawal"
+  },
+  "checks": [
+    {
+      "command": "python3 -m json.tool evidence/measurement-validity-2026-12-10.json >/dev/null",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [],
+      "expected_to_exit_zero": true
+    },
+    {
+      "command": "python3 scripts/check_docs.py",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [
+        "PASS readme-reference-split: compact 124-line entry page routes status and reference detail",
+        "PASS docs-authorities: README and architecture retain their status/plan authorities",
+        "PASS docs-index-coverage: 43 nested documents are indexed exactly once",
+        "PASS docs-links: README and index links resolve"
+      ],
+      "expected_to_exit_zero": true
+    },
+    {
+      "command": "python3 scripts/check_resident_budget.py",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [
+        "PASS resident-budget: no residency budget counts the streamed n-gram table"
+      ],
+      "expected_to_exit_zero": true
+    },
+    {
+      "command": "python3 scripts/check_storage_device.py",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [
+        "PASS storage-device: every storage claim names a manifest device"
+      ],
+      "expected_to_exit_zero": true
+    },
+    {
+      "command": "python3 scripts/check_structure.py",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [
+        "PASS claude-symlink: CLAUDE.md -> AGENTS.md",
+        "PASS agent-contract: instruction sections and durable terms are present",
+        "PASS architecture-contract: single architecture authority has stable front matter and work log",
+        "PASS local-state-ignored: worktrees, semantic-index state, and build output are ignored",
+        "PASS github-actions-disabled: no workflow directory exists",
+        "PASS durable-evidence: stand-up evidence binds revision, checks, and non-claims"
+      ],
+      "expected_to_exit_zero": true
+    },
+    {
+      "command": "git diff --check",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [],
+      "expected_to_exit_zero": true
+    },
+    {
+      "command": "git status --short",
+      "cwd": "/Users/kearm/Strata",
+      "exit_code": 0,
+      "output_tail": [
+        "M docs/architecture.md",
+        " M evidence/b550-hil-optane-codesign-2026-12-10.json",
+        " M evidence/b550-optane-mflashkv-math-2026-12-10.json",
+        "?? evidence/measurement-validity-2026-12-10.json"
+      ],
+      "expected_to_exit_zero": false
+    }
+  ],
+  "non_claims": [
+    "No Strata C++ code was changed or compiled, and no backend was built.",
+    "No service was started, stopped or restarted, and no port or listener was touched.",
+    "No model or quantization was run and no model was downloaded.",
+    "The only live probe in this audit was a read-only smaps and Pss read on 2026-12-10, taken by the parent session to resolve the arena contradiction; it was not re-probed from this worker.",
+    "All arithmetic is computed from numbers already recorded in evidence/; no new performance measurement was taken and no host state was observed directly here.",
+    "The two corrections to the previous entry (ARENA-PARSE and HIDE-WINDOW-INPUT) are appended as correction fields in the affected receipts rather than by rewriting history.",
+    "The protocol's five rules are specified, not implemented: tools/measurement_receipt.py, scripts/check_measurement_receipt.py and the measurement stage of tools/optimizer_gate.py do not yet exist.",
+    "This receipt does not claim that any recorded number is wrong beyond the ten contradictions and thirteen withdrawals listed here; it claims that the corpus cannot resolve them as recorded."
+  ],
+  "checks_note": "These are the only commands run for this deliverable; just quality was deliberately not run, because the parent runs it after this worker finishes.",
+  "decision_items_from_verification": [
+    {
+      "id": "C5",
+      "subject": "arena relief is the mapping, not the payload",
+      "detail": "the per-lane relief available from sharing the expert arena is the full mapping (20.27-20.47 GiB), roughly 1.5-1.7 GiB more than the 18.77 GiB payload figure implies, so a --shared-expert-arena plan sized on the payload under-states the win",
+      "unresolved": "the payload-to-mapping residual needs the engine startup INFO line per lane"
+    },
+    {
+      "id": "C6",
+      "subject": "the three pinned host figures are not interchangeable",
+      "detail": "1.80 GiB is the measured Flash-Next 256K INT8 reservation, 3.09 GiB is the conservative arithmetic bound, 5.625 GiB is Qwen4-35B-A3B Q4_0 at 1M; at 5.625 GiB per lane per 1M slot, 24 paused 1M sessions need 135 GiB against a 91 GiB host",
+      "unresolved": "none; every published host-memory plan must state model, KV format and context"
+    }
+  ]
+}

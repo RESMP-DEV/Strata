@@ -10,7 +10,7 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("strata_setup", ROOT / "setup.py")
+SPEC = importlib.util.spec_from_file_location("strata_setup", ROOT / "terminal" / "setup.py")
 setup = importlib.util.module_from_spec(SPEC)
 assert SPEC is not None and SPEC.loader is not None
 SPEC.loader.exec_module(setup)
