@@ -2,6 +2,7 @@
 so every caller and test still reaches them as `serve.server.<name>`."""
 from __future__ import annotations
 
+import difflib
 import hmac
 import json
 import math
@@ -758,6 +759,71 @@ def check_request_sampling(req) -> None:
     lct = (req or {}).get("loop_cd_thinking")
     if lct is not None and not isinstance(lct, bool):
         raise ValueError("loop_cd_thinking: true or false")
+
+
+COMMON_REQUEST_KEYS: frozenset[str] = frozenset({
+    "temperature", "top_p", "top_k", "min_p",
+    "presence_penalty", "frequency_penalty", "repetition_penalty", "repeat_penalty",
+    "penalty_last_n", "repeat_last_n", "seed", "logit_bias", "stop", "stop_sequences",
+    "reasoning_effort", "reasoning_budget_tokens", "reasoning_entropy_stop",
+    "thinking_token_budget", "thinking_budget", "thinking_budget_tokens",
+    "enable_thinking", "preserve_thinking", "preserve_reasoning", "chat_template_kwargs",
+    "experimental_speed_projection", "loop_passes", "loop_cd_omega", "loop_cd_thinking",
+    "return_progress", "strata_prefix", "strata_mcp", "strata_effort",
+    "strata_min_completion_tokens", "strata_default_thinking_budget", "strata_predict",
+    "cache_prompt", "ignore_eos", "allowed_token_ids",
+})
+
+ENDPOINT_REQUEST_KEYS: dict[str, frozenset[str]] = {
+    "/v1/chat/completions": COMMON_REQUEST_KEYS | frozenset({
+        "model", "messages", "max_tokens", "max_completion_tokens", "n_predict",
+        "stream", "stream_options", "tools", "tool_choice", "parallel_tool_calls",
+        "response_format", "logprobs", "top_logprobs", "n", "user", "metadata",
+        "store", "service_tier", "prediction", "reasoning", "thinking",
+        "prompt_cache_key", "prompt_cache_retention", "safety_identifier",
+        "verbosity", "modalities", "audio", "web_search_options",
+        "function_call", "functions", "add_generation_prompt",
+        "continue_final_message", "client_metadata", "output_config", "include",
+    }),
+    "/v1/responses": COMMON_REQUEST_KEYS | frozenset({
+        "model", "input", "instructions", "max_output_tokens", "max_tokens",
+        "stream", "stream_options", "tools", "tool_choice", "parallel_tool_calls",
+        "text", "reasoning", "store", "previous_response_id", "conversation",
+        "include", "metadata", "user", "service_tier", "truncation", "background",
+        "prompt_cache_key", "prompt_cache_retention", "safety_identifier",
+        "top_logprobs", "logprobs", "prediction", "client_metadata",
+    }),
+    "/v1/messages": COMMON_REQUEST_KEYS | frozenset({
+        "model", "messages", "system", "max_tokens", "stream", "tools", "tool_choice",
+        "thinking", "metadata", "output_config", "service_tier", "container",
+        "context_management", "mcp_servers", "speed", "client_metadata",
+    }),
+}
+
+
+def check_known_request_keys(req, endpoint: str) -> None:
+    """Reject unrecognized top-level request keys with ValueError (HTTP 400), naming each
+    triggering key and suggesting the closest known key when it looks like a typo."""
+    if not isinstance(req, dict):
+        return
+    allowed = ENDPOINT_REQUEST_KEYS.get(endpoint)
+    if allowed is None:
+        return
+    unknown = sorted(k for k in req if k not in allowed)
+    if not unknown:
+        return
+    parts: list[str] = []
+    sorted_allowed = sorted(allowed)
+    for key in unknown:
+        matches = difflib.get_close_matches(str(key), sorted_allowed, n=1, cutoff=0.6)
+        if matches:
+            parts.append(f"{key!r} (did you mean {matches[0]!r}?)")
+        else:
+            parts.append(repr(key))
+    raise ValueError(
+        f"unrecognized request key(s) for {endpoint}: {', '.join(parts)}; "
+        "remove unsupported keys or fix the field name"
+    )
 
 
 # the API's model name per model family (the GGUF architecture, "arch" in the config) when the config names none
