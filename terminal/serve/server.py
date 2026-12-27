@@ -9077,7 +9077,7 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
                 last["strata_rejected_tool_calls"] = x["rejected_tool_calls"]     # #3796: only when a call was refused as undeclared
             if x.get("unread_tool_markup"):
                 last["strata_unread_tool_markup"] = x["unread_tool_markup"]
-            if x.get("reasoning_exhausted"):
+            if isinstance(x, dict) and x.get("reasoning_exhausted"):
                 last["strata_reasoning_exhausted"] = x["reasoning_exhausted"]
             yield last
     if not answered_done and not cancel.is_set():
@@ -9231,7 +9231,7 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
                 delta_event["strata_rejected_tool_calls"] = x["rejected_tool_calls"]     # #3796
             if x.get("unread_tool_markup"):
                 delta_event["strata_unread_tool_markup"] = x["unread_tool_markup"]
-            if x.get("reasoning_exhausted"):
+            if isinstance(x, dict) and x.get("reasoning_exhausted"):
                 delta_event["strata_reasoning_exhausted"] = x["reasoning_exhausted"]
             yield "message_delta", delta_event
             yield "message_stop", {"type": "message_stop"}
