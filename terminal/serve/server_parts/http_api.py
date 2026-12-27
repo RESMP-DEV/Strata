@@ -729,8 +729,9 @@ MODEL_CARD_SAMPLING = {
 # NemoChonk-Nano-95B-A7B: the model card's own contract (generation_config.json: temperature 1.0, top_p 1.0, min_p 0.005; repetition penalty STRICTLY off: it crushes the structural tokens), the same
 # in every reasoning effort.  top_p 1.0 is the engine's own "off".  (strata_control/nemochonk_family.py SAMPLING_DEFAULTS)
 MODEL_CARD_SAMPLING["nemochonk"] = {"thinking": {"temperature": 1.0, "top_p": 1.0, "min_p": 0.005}, "instruct": {"temperature": 1.0, "top_p": 1.0, "min_p": 0.005}}
-# Qwen4-35B-A3B (arch qwen4exp_q4_lite; serve/qwen4_dialect.py SAMPLING_THINKING / SAMPLING_NON_THINKING): thinking 1.0 / 0.95 / 20, non-thinking 0.7 / 0.8 / 20 with presence penalty 1.5
-MODEL_CARD_SAMPLING["qwen4exp_q4_lite"] = {"thinking": {"temperature": 1.0, "top_p": 0.95, "top_k": 20},
+# Qwen4-35B-A3B (arch qwen4exp_q4_lite; serve/qwen4_dialect.py SAMPLING_THINKING / SAMPLING_NON_THINKING): thinking 1.0 / 0.95 / 20 with presence penalty 0 (the engine's off), non-thinking 0.7 / 0.8 / 20 with presence penalty 1.5
+MODEL_CARD_SAMPLING["qwen4exp_q4_lite"] = {"thinking": {"temperature": 1.0, "top_p": 0.95, "top_k": 20,
+                                                        "presence_penalty": 0.0},
                                            "instruct": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5}}
 # Inkling-2-Mini (#7092): the model card's own sampling is the generation_config.json of thinkingmachines/Inkling-2-Mini (read 2026-11-25):
 # {"do_sample": true, "temperature": 1.0}.  The README names no other sampling value (no top_p, top_k, min_p or penalty), so only the temperature is set here and the

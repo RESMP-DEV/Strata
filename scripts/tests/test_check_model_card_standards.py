@@ -50,6 +50,8 @@ class ModelCardStandardTests(unittest.TestCase):
                 "generation-config-fixture",
                 "max-context",
                 "default-reasoning-budget",
+                "answer-room-default-off",
+                "thinking-presence-penalty-zero",
             ],
         )
 
@@ -113,6 +115,32 @@ class ModelCardStandardTests(unittest.TestCase):
             )
 
         self._mutate_and_fail("terminal/serve/server.py", mutate)
+
+    def test_answer_room_default_on_fails(self) -> None:
+        def mutate(path: Path) -> None:
+            path.write_text(
+                self._replace(
+                    path.read_text(),
+                    "self.answer_room = False",
+                    "self.answer_room = True",
+                )
+            )
+
+        self._mutate_and_fail("terminal/serve/server.py", mutate)
+
+    def test_thinking_presence_penalty_nonzero_fails(self) -> None:
+        def mutate(path: Path) -> None:
+            text = path.read_text()
+            marker = '"qwen4exp": {"thinking": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}'
+            path.write_text(
+                self._replace(
+                    text,
+                    marker,
+                    marker[:-1] + ', "presence_penalty": 1.5}',
+                )
+            )
+
+        self._mutate_and_fail("terminal/serve/server_parts/http_api.py", mutate)
 
     def test_empty_files_manifest_fails(self) -> None:
         def mutate(path: Path) -> None:

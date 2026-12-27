@@ -1644,9 +1644,25 @@ class StrataEngine:
             self.last.update(offloaded=int(f[15]))
         if getattr(self, "nemochonk_engine", False) and len(f) >= 13:     # strata-nemochonk (nc/fastmtp): `... reused hits lookups pred_drafted pred_accepted`
             self.last.update(pred_drafted=int(f[11]), pred_accepted=int(f[12]))
+
+        def _ent(key, value):
+            """One entropy-stop telemetry field into engine.last["entropy_stop"] (created on the first field)."""
+            ent = dict((self.last or {}).get("entropy_stop") or {})
+            ent[key] = value
+            self.last["entropy_stop"] = ent
+
         for tok in f[16:]:                                # key=value fields after the positional ones (the prompt's
             key, eq, value = tok.partition("=")           # first chunk and its streamed expert blobs)
-            if eq and key in ("chunk", "experts_streamed"):
+            if not eq:
+                continue
+            if key == "ent_reason":                       # Shannon-entropy early stop: why the engine said "hold"
+                if value in ("none", "loop", "converged", "wandering"):
+                    _ent("reason", value)
+            elif key in ("ent_tokens", "ent_mean", "ent_last", "ent_rep", "ent_penalty"):
+                got = entropy_telemetry_value(key, value)
+                if got is not None:
+                    _ent(got[0], got[1])
+            elif key in ("chunk", "experts_streamed"):
                 try:
                     self.last[key] = int(value)
                 except ValueError:
@@ -1893,6 +1909,27 @@ class StrataEngine:
         lct = sampling.get("loop_cd_thinking")
         if not split and isinstance(lct, bool):
             keys += f" loop_cd_thinking={1 if lct else 0}"
+        # Shannon-entropy early stop (reasoning_entropy_stop): the engine ends its reasoning with finish "hold" and
+        # appends the telemetry to DONE / BDONE.  Like the loop keys, never sent to the all-cards split engine.
+        ent = sampling.get(ENT_STOP_KEY)
+        if not split and isinstance(ent, dict):
+            close = ent.get("close_token_id")
+            keys += f" ent_stop=1:{close}" if isinstance(close, int) and not isinstance(close, bool) and close >= 0 else " ent_stop=1"
+            keys += f" ent_lambda={float(ent['lambda_max'])!r}"
+            keys += f" ent_min={int(ent['min_think_tokens'])}"
+            keys += f" ent_ramp={int(ent['ramp_tokens'])}"
+            keys += f" ent_eth={float(ent['entropy_threshold'])!r}"
+            keys += f" ent_gamma={float(ent['entropy_gamma'])!r}"
+            keys += f" ent_tback={float(ent['tool_error_backoff'])!r}"
+            keys += f" ent_lngram={int(ent['loop_ngram'])}"
+            keys += f" ent_rep={float(ent['loop_repeat_threshold'])!r}"
+            keys += f" ent_terr={1 if ent.get('tool_error') is True else 0}"
+            if ent.get("marker_token_ids"):
+                keys += " ent_markers=" + ",".join(str(int(token)) for token in ent["marker_token_ids"])
+            keys += f" ent_cb={float(ent['converge_bits'])!r}"
+            keys += f" ent_cw={int(ent['converge_window'])}"
+            keys += f" ent_wb={float(ent['wandering_bits'])!r}"
+            keys += f" ent_ww={int(ent['wandering_window'])}"
         # Hy4-Flash (serve/hy4_kind.py): its pictures are files the engine reads and encodes itself, one `image=<path>` key each, in prompt order (spaces and % in a path as %20 and %25)
         for p in sampling.get("strata_hy4_images") or []:
             keys += " image=" + hy4_kind.encode_path(p)
@@ -2137,7 +2174,16 @@ class StrataEngine:
                          "generated": int(f[2]) if f[2].isdigit() else None}
             for tok in f[5:]:                                # read=<ms>: the turn's read in the slot itself (slot_read)
                 key, eq, value = tok.partition("=")
-                if eq and key == "read":
+                if not eq:
+                    continue
+                if key == "ent_reason":                      # Shannon-entropy early stop, as on DONE
+                    if value in ("none", "loop", "converged", "wandering"):
+                        self.last = {**self.last, "entropy_stop": {**((self.last or {}).get("entropy_stop") or {}), "reason": value}}
+                elif key in ("ent_tokens", "ent_mean", "ent_last", "ent_rep", "ent_penalty"):
+                    got = entropy_telemetry_value(key, value)
+                    if got is not None:
+                        self.last = {**self.last, "entropy_stop": {**((self.last or {}).get("entropy_stop") or {}), got[0]: got[1]}}
+                elif key == "read":
                     try:
                         self.last["prompt_ms"] = (self.last.get("prompt_ms") or 0.0) + float(value)
                     except ValueError:
@@ -5399,6 +5445,148 @@ def refuse_for_split(engine, req: dict) -> None:
 INKLING_REWRAP_BUDGET = 512
 INKLING_ANSWER_OPENER = "<|message_model|><|content_text|>"     # what opens the model's text turn (finish_prompt's, the empty-reply retry's)
 
+# Shannon-entropy early stop ("reasoning_entropy_stop"): the engine watches its token-entropy series and ends the
+# reasoning with finish reason "hold" when it converges, wanders, or repeats.  The settings below are the wire
+# contract's defaults; the run config's object or a request's object of the same name overrides each field.
+ENT_STOP_KEY = "_strata_entropy_stop"            # the sampling key the server hands its own GEN keys under (never a client's)
+ENT_STOP_DEFAULTS = {
+    "profile": "standard",
+    "lambda_max": 2.0,
+    "min_think_tokens": 128,
+    "ramp_tokens": 128,
+    "entropy_threshold": 0.35,
+    "entropy_gamma": 1.0,
+    "tool_error_backoff": 0.5,
+    "loop_ngram": 8,
+    "loop_repeat_threshold": 0.15,
+    "tool_error": False,
+    "marker_token_ids": [],
+    # legacy engine hold-stop windows stay off (0) by default so mathematical logit intervention runs in-band
+    "converge_bits": 0.50,
+    "converge_window": 0,
+    "wandering_bits": 3.50,
+    "wandering_window": 0,
+    "repeat_threshold": 0.15,
+}
+ENT_STOP_PROFILES = {
+    "standard": {},
+    "idea": {"min_think_tokens": 64, "ramp_tokens": 64,
+             "entropy_threshold": 0.30, "lambda_max": 2.5},
+    "word": {"min_think_tokens": 256, "ramp_tokens": 256,
+             "entropy_threshold": 0.45, "lambda_max": 1.5},
+}
+ENT_STOP_REASONS = ("converged", "loop", "wandering")
+
+
+def entropy_stop_settings(value) -> dict | None:
+    """Normalize `reasoning_entropy_stop` (None/False off, True the defaults, an object the validated overrides).
+    ValueError names the bad field: a request's bad value is a 400, a config's bad value refuses the start."""
+    if value is None or value is False:
+        return None
+    if value is True:
+        return dict(ENT_STOP_DEFAULTS)
+    if not isinstance(value, dict):
+        raise ValueError("reasoning_entropy_stop: true, false or an object")  # noqa: TRY004, RUF100
+    out = dict(ENT_STOP_DEFAULTS)
+    profile = value.get("profile", value.get("mode", out["profile"]))
+    if not isinstance(profile, str) or profile not in ENT_STOP_PROFILES:
+        raise ValueError(f"reasoning_entropy_stop.profile: one of {', '.join(ENT_STOP_PROFILES)}")
+    if "profile" in value and "mode" in value and value["profile"] != value["mode"]:
+        raise ValueError("reasoning_entropy_stop.profile and mode disagree")
+    out.update(ENT_STOP_PROFILES[profile])
+    for alias, canonical in (("min_tokens", "min_think_tokens"),
+                             ("repeat_threshold", "loop_repeat_threshold")):
+        if alias in value and canonical in value and value[alias] != value[canonical]:
+            raise ValueError(f"reasoning_entropy_stop.{alias} and {canonical} disagree")
+    enabled = True
+    for key, val in value.items():
+        if key in ("profile", "mode"):
+            continue
+        number = isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+        whole = isinstance(val, int) and not isinstance(val, bool)
+        if key == "enabled":
+            if not isinstance(val, bool):
+                raise ValueError("reasoning_entropy_stop.enabled: true or false")
+            enabled = val
+        elif key == "converge_bits":
+            if not number or not 0.0 <= float(val) <= 16.0:
+                raise ValueError("reasoning_entropy_stop.converge_bits: a number 0..16 (bits per token)")
+            out[key] = float(val)
+        elif key in ("converge_window", "wandering_window"):
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > 4096:
+                raise ValueError(f"reasoning_entropy_stop.{key}: a whole number 0..4096 tokens")
+            out[key] = int(val)
+        elif key in ("min_tokens", "min_think_tokens"):
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                raise ValueError("reasoning_entropy_stop.min_think_tokens: a whole number of tokens (0: none)")
+            out["min_think_tokens"] = int(val)
+        elif key == "wandering_bits":
+            if not number or not 0.0 <= float(val) <= 16.0:
+                raise ValueError("reasoning_entropy_stop.wandering_bits: a number 0..16 (bits per token)")
+            out[key] = float(val)
+        elif key in ("repeat_threshold", "loop_repeat_threshold"):
+            if not number or not 0.0 <= float(val) <= 1.0:
+                raise ValueError("reasoning_entropy_stop.loop_repeat_threshold: a number 0..1")
+            out["loop_repeat_threshold"] = float(val)
+        elif key == "lambda_max":
+            if not number or float(val) <= 0.0:
+                raise ValueError("reasoning_entropy_stop.lambda_max: a finite number greater than zero")
+            out[key] = float(val)
+        elif key == "ramp_tokens":
+            if not whole or val < 0:
+                raise ValueError("reasoning_entropy_stop.ramp_tokens: a whole number of tokens (0: none)")
+            out[key] = int(val)
+        elif key == "entropy_threshold":
+            if not number or not 0.0 <= float(val) <= 1.0:
+                raise ValueError("reasoning_entropy_stop.entropy_threshold: a number 0..1")
+            out[key] = float(val)
+        elif key == "entropy_gamma":
+            if not number or float(val) < 0.0:
+                raise ValueError("reasoning_entropy_stop.entropy_gamma: a finite number 0 or greater")
+            out[key] = float(val)
+        elif key == "tool_error_backoff":
+            if not number or not 0.0 < float(val) <= 1.0:
+                raise ValueError("reasoning_entropy_stop.tool_error_backoff: a number greater than zero and at most 1")
+            out[key] = float(val)
+        elif key == "tool_error":
+            if not isinstance(val, bool):
+                raise ValueError("reasoning_entropy_stop.tool_error: true or false")
+            out[key] = val
+        elif key == "loop_ngram":
+            if not whole or val < 1:
+                raise ValueError("reasoning_entropy_stop.loop_ngram: a whole number greater than zero")
+            out[key] = int(val)
+        elif key == "marker_token_ids":
+            # [] leaves marker detection off, so a server can start before its tokenizer's vocabulary is known;
+            # the engine bounds-checks every id it receives against n_vocab.
+            if not isinstance(val, list) or any(isinstance(token, bool) or not isinstance(token, int) or token < 0
+                                                for token in val):
+                raise ValueError("reasoning_entropy_stop.marker_token_ids: a list of whole token ids 0 or greater")
+            out[key] = list(val)
+        else:
+            raise ValueError(f"reasoning_entropy_stop: unknown key {key!r}")
+    out["profile"] = profile
+    return out if enabled else None
+
+
+def entropy_telemetry_value(key: str, value: str) -> tuple[str, int | float] | None:
+    """One DONE / BDONE `ent_*` field as its engine.last name and finite parsed value, or None.
+    Non-finite floats (nan / inf from a broken engine line) are dropped, never stored."""
+    try:
+        parsed = int(value) if key == "ent_tokens" else float(value)
+    except (TypeError, ValueError):
+        return None  # fallback-allowed: malformed ent_* telemetry field on DONE/BDONE is dropped rather than failing the completed response
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        return None
+    return {"ent_tokens": ("tokens", parsed), "ent_mean": ("mean", parsed),
+            "ent_last": ("last", parsed), "ent_rep": ("repeat", parsed),
+            "ent_penalty": ("penalty", parsed)}[key]
+
+
+def entropy_stop_telemetry(value) -> dict | None:
+    """An engine segment's entropy-stop telemetry mapping, or None when absent."""
+    return value if isinstance(value, dict) else None
+
 
 class Service:
     def __init__(self, engine: Engine, tokenizer, template: ChatTemplate, model_name: str = "qwen3.8-flash-next",
@@ -5413,7 +5601,8 @@ class Service:
         self.aliases: list[str] = []                  # #297: other names of the model (the config's `aliases`)
         self.strict_model: bool = os.environ.get("STRATA_STRICT_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
         self.any_model: bool = os.environ.get("STRATA_ANY_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
-        self.answer_room = True                       # 0.1.45: see ANSWER_ROOM_MIN_CAP (the config's "answer_room": false turns it off)
+        self.answer_room = False                      # 0.1.45: synthetic answer-room budgets are opt-in (the config's "answer_room": true turns one on)
+        self.reasoning_entropy_stop = None            # Shannon-entropy early stop (config "reasoning_entropy_stop"): None = off, else a normalized dict
         try:                                          # Inkling: one default thinking budget for every level (STRATA_INKLING_THINKING_BUDGET, tokens, 0 = none); None: by level
             env_budget = os.environ.get("STRATA_INKLING_THINKING_BUDGET", "").strip()
             self.inkling_thinking_budget = max(0, int(env_budget)) if env_budget else None
@@ -5495,8 +5684,9 @@ class Service:
                        # request that reached the turn is one of the two, an error being neither refused nor
                        # a success)
                        "refused": 0, "succeeded": 0, "failed": 0,
-                       "drafts_offered": 0, "drafts_accepted": 0}   # #457: the MTP drafts, summed where reported
-        self.last_timings = None                         # the last finished request's, llama.cpp's names (/v1/status)
+                       "drafts_offered": 0, "drafts_accepted": 0,  # #457: the MTP drafts, summed where reported
+                       "entropy_stops": {"converged": 0, "loop": 0, "wandering": 0}}   # reasoning ended by the entropy stop
+        self.last_timings: dict | None = None            # the last finished request's (/v1/status)
         # /metrics/prometheus' two throughput gauges need the totals as they stood at the last scrape, because
         # llama.cpp averages them over the window between two scrapes (#2341).
         self.scrape_bucket = (0, 0.0, 0, 0.0)
@@ -5994,6 +6184,31 @@ class Service:
                           "(inkling_budget_cap false in the run config, or STRATA_INKLING_BUDGET_CAP=0, keeps the full budget)", flush=True)
                 value = cap
         return value if value > 0 else None
+
+    def entropy_stop_for(self, req) -> dict | None:
+        """This request's entropy-stop settings: the config's object, with the request's object (or true/false) over
+        it.  ValueError (a 400) for a request value that does not validate."""
+        req = req if isinstance(req, dict) else {}
+        value = req.get("reasoning_entropy_stop")
+        if value is None:
+            return self.reasoning_entropy_stop
+        if isinstance(value, dict):
+            base = dict(self.reasoning_entropy_stop or {})
+            profile = value.get("profile", value.get("mode"))
+            if profile is not None and profile != base.get("profile", "standard"):
+                # A new profile starts at its own preset, not with another profile's numeric
+                # overrides; only the configured marker vocabulary carries across profiles.
+                markers = base.get("marker_token_ids", ENT_STOP_DEFAULTS["marker_token_ids"])
+                base = entropy_stop_settings({"profile": profile, "marker_token_ids": markers}) or {}
+            merged = {**base, **value}
+            for alias, canonical in (("min_tokens", "min_think_tokens"),
+                                     ("repeat_threshold", "loop_repeat_threshold")):
+                if alias in value and canonical not in value:
+                    merged.pop(canonical, None)   # the base's canonical field is not a caller conflict
+            return entropy_stop_settings(merged)
+        if value is True and self.reasoning_entropy_stop:
+            return dict(self.reasoning_entropy_stop)         # an on override inherits the configured thresholds
+        return entropy_stop_settings(value)
 
     def _release_orphan_encoder(self) -> bool:
         """The engine is not running but its picture encoder still is (the engine died under a request; the encoder is a process of its own): stop it,
@@ -6801,9 +7016,16 @@ class Service:
             ("strata:conversation_cache_evictions_total", "counter", "Parked conversations evicted", cc["evictions"]),
         ]
         refused = "strata:conversation_cache_refused_total"
+        ent = "strata:entropy_stops_total"
+        entropy_totals = t.get("entropy_stops")
+        if not isinstance(entropy_totals, dict):
+            entropy_totals = {}
         return ("".join(f"# HELP {name} {help_}\n# TYPE {name} {kind}\n{name} {value}\n" for name, kind, help_, value in rows) +
                 f"# HELP {refused} Conversations the cache did not park, by reason\n# TYPE {refused} counter\n" +
-                "".join(f'{refused}{{reason="{r}"}} {n}\n' for r, n in sorted(cc["refused"].items())))
+                "".join(f'{refused}{{reason="{r}"}} {n}\n' for r, n in sorted(cc["refused"].items())) +
+                f"# HELP {ent} Replies whose reasoning ended by the Shannon-entropy early stop, by reason\n"
+                f"# TYPE {ent} counter\n" +
+                "".join(f'{ent}{{reason="{r}"}} {n}\n' for r, n in sorted(entropy_totals.items())))
 
     def v1_status(self) -> dict:
         """GET /v1/status: what this server is and does, for a client that would rather ask than guess (a front-end
@@ -6840,6 +7062,7 @@ class Service:
                          "in_flight": running + int(s.get("queued") or 0),
                          "last_request_at": int(last_at) if last_at else None},
             "last_timings": last_t,
+            "entropy_stop": (last_t or {}).get("entropy_stop"),
             **({"ling32": ling32_kind.stats_view(getattr(self.engine, "info", None), getattr(self.engine, "last", None), getattr(self.engine, "stat", None), self.totals, args=(getattr(self.engine, "spawn", None) or (None, []))[1])}
                if getattr(self.engine, "ling32_engine", False) is True else {}),
             **({"nemochonk": nemochonk_kind.stats_view(getattr(self.engine, "info", None), getattr(self.engine, "last", None), getattr(self.engine, "stat", None), self.totals)}
@@ -7642,8 +7865,13 @@ class Service:
         # (the request's or the answer room's) applies to every request: the parser reports the hidden block (`reasoning_now`)
         think_budget = thinking or self.inkling
         budget = self.reasoning_budget(sampling, announce=True) if think_budget else None
+        # Shannon-entropy early stop: thinking requests only (thinking is already false for enable_thinking=false
+        # and effort "off"), on the Qwen4 GEN protocol, and never on the all-cards split engine's strict GEN parser.
+        ent_stop = (self.entropy_stop_for(sampling) if thinking and self.family == "qwen4" else None)
+        if ent_stop and getattr(self.engine, "split_engine", False) is True:
+            ent_stop = None
         room_cap = INKLING_ROOM_MIN_CAP if self.inkling else ANSWER_ROOM_MIN_CAP     # Inkling: whatever max_tokens, the answer keeps its share
-        if think_budget and not budget and self.answer_room and max_new and max_new >= room_cap:
+        if think_budget and not budget and not ent_stop and self.answer_room and max_new and max_new >= room_cap:
             # 0.1.45: max_tokens counts the thinking too.  A client that caps the reply at 8192 (the desktop agent's
             # harness sends max_completion_tokens: 8192 on every request) and a task the model thinks long about got
             # the cut-off in the middle of the thinking and NO answer.  So thinking is closed early enough to leave
@@ -7878,6 +8106,10 @@ class Service:
                         was_banned_step = ban_next_one
                         ban_next_one = False
                         held = hold_end is not None and budget is not None and not was_banned_step
+                        close_ids = self.tok.encode(self.think_end, parse_special=True) if ent_stop else ()
+                        ent_close = close_ids[0] if len(close_ids) == 1 else think_end_special_id
+                        ent_wire = ({**ent_stop, "close_token_id": ent_close}
+                                    if ent_stop and ent_close is not None else dict(ent_stop) if ent_stop else None)
                         if held:   # the reasoning tokens left before the budget (at least one: a cut not yet clean)
                             pass_sampling = {k: v for k, v in (sampling or {}).items() if k != HOLD_KEY}   # (a copy: the hold is this pass's own)
                             pass_sampling[HOLD_KEY] = (max(1, int(budget) + (landing[1] if landing else 0) - thought),
@@ -7886,6 +8118,8 @@ class Service:
                             pass_sampling = {k: v for k, v in sampling.items() if k != HOLD_KEY}
                         else:
                             pass_sampling = sampling   # no hold: the engine gets the caller's own sampler object, as before P2
+                        if ent_wire is not None:
+                            pass_sampling = {**(pass_sampling or {}), ENT_STOP_KEY: ent_wire}   # (a copy: the close id is this request's own)
                         if (pass_n or os.environ.get("STRATA_INKLING_PROMPT_CKPT") == "0") and self.inkling and str((getattr(self.engine, "info", None) or {}).get("ckpt_key")) == "1":
                             # a later pass of this request (the thinking budget's wrap-up, a reply written again): the engine
                             # keeps the checkpoint the first pass saved at the end of the prompt the client sends back next
@@ -8263,6 +8497,7 @@ class Service:
                         # thinking ended, after the blank line the template puts before a call.
                         if wrap:
                             wraps += 1
+                            ent_stop = None             # post-</think> answer pass must never re-arm entropy stop
                             reached, opener = thought, ""
                             if self.inkling and INKLING_REWRAP_BUDGET > 0 and budget:
                                 # #7084: the model may open a second thinking turn after the wrap-up; with the budget cleared nothing capped it (32,000 hidden
@@ -8384,6 +8619,10 @@ class Service:
                                 # #457: the speculative drafts from the DONE line (None: the engine did not say)
                                 "drafts_offered": last.get("drafts_offered"),
                                 "drafts_accepted": last.get("drafts_accepted"),
+                                # the entropy stop's telemetry from DONE / BDONE (None: it did not fire); a wrap-up
+                                # pass's DONE overwrites engine.last, so the firing pass's segment keeps it
+                                "entropy_stop": last.get("entropy_stop")
+                                or next((s.get("entropy_stop") for s in reversed(segments) if s.get("entropy_stop")), None),
                                 # replicas: the one this request ran on (no key without replicas)
                                 **({"replica": st["replica"]} if "replica" in st else {})})
                             if getattr(self.engine, "ling32_engine", False) is True:       # Ling-3.2-Air: the memory tier's numbers of this request (serve/ling32_kind.py stats_view)
@@ -8408,6 +8647,23 @@ class Service:
                                 t["decode_ms"] += last.get("decode_ms") or 0.0
                                 t["drafts_offered"] += last.get("drafts_offered") or 0
                                 t["drafts_accepted"] += last.get("drafts_accepted") or 0
+                                stop = entropy_stop_telemetry(last.get("entropy_stop"))
+                                reason = (stop or {}).get("reason")
+                                if not reason:
+                                    for segment in reversed(segments):
+                                        candidate = entropy_stop_telemetry(
+                                            segment.get("entropy_stop"))
+                                        if candidate:
+                                            stop, reason = candidate, candidate.get("reason")
+                                            break
+                                if isinstance(reason, str) and reason in ENT_STOP_REASONS:
+                                    entropy_counts = t.get("entropy_stops")
+                                    if not isinstance(entropy_counts, dict):
+                                        entropy_counts = {}
+                                        t["entropy_stops"] = entropy_counts
+                                    count = entropy_counts.get(reason, 0)
+                                    prior = count if isinstance(count, int) else 0
+                                    entropy_counts[reason] = prior + 1
                                 ft0 = st.get("first_token")             # this request's own (#465: one per request)
                                 self.latencies.observe(ft0 - started if ft0 else None, n,
                                                        (last.get("decode_ms") or 0.0) / 1000, time.time() - started)
@@ -8415,6 +8671,8 @@ class Service:
                                 if fresh is not None and fresh is not before:      # the engine's clock for THIS request
                                     timings = request_timings(seen, n, last)
                                     self.last_timings = dict(timings, at=int(time.time())) if timings else None
+                                    if self.last_timings is not None and stop:
+                                        self.last_timings["entropy_stop"] = stop
                             self.last_request_at = time.time()
                             now = time.time()
                             el = now - st.get("started", now)
@@ -10343,6 +10601,7 @@ def make_handler(svc: Service):
             if force and use_mcp:
                 raise ValueError("a forced tool_choice with MCP tools is not supported")
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
+            svc.entropy_stop_for(req)                         # ... and so is a bad reasoning_entropy_stop
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             if getattr(svc, "nemochonk", False):              # a predicted output (OpenAI `prediction`): a malformed one is a 400; the ids go to the engine as `predict=` (greedy requests; serve/nemochonk_kind.py)
@@ -10588,6 +10847,7 @@ def make_handler(svc: Service):
                 req = {**req, "max_output_tokens": svc.shared["max_tokens"]}
             try:
                 svc.reasoning_budget(req)                    # a bad value is a 400 before anything is sent
+                svc.entropy_stop_for(req)
             except ValueError as e:
                 raise ResponsesError(str(e), "reasoning_budget_tokens") from None
             try:
@@ -10734,6 +10994,7 @@ def make_handler(svc: Service):
             force = svc.force_text(forced_call(req.get("tool_choice"), tools, callable_tools))   # "any" / {"type": "tool", "name": N}
             max_new = token_limit(req.get("max_tokens"), "max_tokens") or 0   # 0/-1: the rest of the context
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
+            svc.entropy_stop_for(req)                         # ... and so is a bad reasoning_entropy_stop
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
             check_request_sampling(req)                       # ... and a sampling field of the wrong type
             svc.validate_loop_request(req)                    # ... and an unsupported loop_passes value
@@ -11913,7 +12174,15 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
                         pass
         per_replica = requested if isinstance(requested, int) and not isinstance(requested, bool) and requested > 0 else 1
         svc.requested_slots = per_replica * len(groups) if groups else per_replica
-    svc.answer_room = cfg.get("answer_room") is not False
+    svc.answer_room = cfg.get("answer_room") is True      # 0.2.?: strictly opt-in: no synthetic reasoning budget unless the config asks for one
+    if cfg.get("reasoning_entropy_stop") is not None:     # Shannon-entropy early stop: false/None off, true the defaults, an object the validated fields
+        try:
+            svc.reasoning_entropy_stop = entropy_stop_settings(cfg["reasoning_entropy_stop"])
+        except ValueError as e:
+            raise SystemExit(f"[strata] config {e}")
+        if svc.reasoning_entropy_stop:
+            print("[strata] reasoning_entropy_stop: the engine ends a reasoning that has converged, wandered or "
+                  "repeated, and the server closes its thinking and lets it answer", flush=True)
     if svc.inkling:                                     # #7043: a cap on the pictures the CPU picture reader gets (the reader the run config names, else CUDA and cpu), its own setting, 0 = off
         svc.inkling_cfg = cfg
         svc.inkling_cpu_pictures = inkling_kind.cpu_picture_reader(cfg)

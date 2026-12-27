@@ -258,14 +258,18 @@ class MaxTokens(unittest.TestCase):
                 self.assertIn("never truncated", b["error"]["message"])
 
     def test_thinking_budget_follows_the_shortened_cap(self):
-        # answer_room: thinking gets 3/4 of the cap; with the cap cut to the room left the budget is cut with it
+        # answer_room (opt-in): thinking gets 3/4 of the cap; with the cap cut to the room left the budget is cut with it
         import contextlib
         import io
         for api in ("openai", "anthropic", "responses"):
             with self.subTest(api=api):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
-                    s, b, pt, _ = self.call_any(api, max_tokens=CTX)
+                    try:
+                        self.svc.answer_room = True
+                        s, b, pt, _ = self.call_any(api, max_tokens=CTX)
+                    finally:
+                        self.svc.answer_room = False
                 self.assertEqual(s, 200, b)
                 room = CTX - CTX_SLACK - pt
                 text = out.getvalue()
@@ -5426,7 +5430,11 @@ class SoftLanding(unittest.TestCase):
     def test_a_budget_from_max_tokens_lands_too(self):
         from serve.server import REASONING_LANDING_NOTE
         # no budget of its own: answer_room makes one from max_tokens 1024 (1024 - 512 = 512); the note comes 128 before
-        msg = self.openai(max_tokens=1024)["choices"][0]["message"]
+        try:
+            self.svc.answer_room = True
+            msg = self.openai(max_tokens=1024)["choices"][0]["message"]
+        finally:
+            self.svc.answer_room = False
         self.assertIn(REASONING_LANDING_NOTE.split("{left}")[0], msg["reasoning_content"])
         self.assertEqual(msg["content"], SentencesEngine.ANSWER)
 
@@ -5663,10 +5671,15 @@ class ThinkingBudget(unittest.TestCase):
 
     def test_a_cap_that_the_thinking_would_eat_leaves_room_to_answer(self):
         """0.1.45: max_tokens counts the thinking; a thinking that would fill it gets closed with a quarter left (the
-        agent harness sends max_completion_tokens 8192; the pagoda's thinking took all of it and no answer came)."""
+        agent harness sends max_completion_tokens 8192; the pagoda's thinking took all of it and no answer came).
+        answer_room is opt-in now, so this opt-in behaviour is named here."""
         self.engine.THOUGHT = "Let me think step by step about two plus two. " * 40    # 1,800 reasoning tokens
-        code, b = self.post("/v1/chat/completions", {"model": "m", "max_tokens": 1024,
-                                                     "messages": [{"role": "user", "content": "2+2?"}]})
+        try:
+            self.svc.answer_room = True
+            code, b = self.post("/v1/chat/completions", {"model": "m", "max_tokens": 1024,
+                                                         "messages": [{"role": "user", "content": "2+2?"}]})
+        finally:
+            self.svc.answer_room = False
         self.assertEqual(code, 200, b)
         msg = b["choices"][0]["message"]
         self.assertEqual(msg["content"], ThinkingEngine.ANSWER)
