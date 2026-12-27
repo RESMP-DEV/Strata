@@ -24,6 +24,7 @@ from serve.server_parts.base import ENGINE_SILENCE_S
 
 class Engine(Protocol):
     max_context: int
+    info: dict
     def generate(self, ids: list[int], max_new: int, sampling: dict, cancel: threading.Event) -> Iterator[int]: ...
 
 

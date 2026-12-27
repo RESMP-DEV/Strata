@@ -116,6 +116,7 @@ def strata(m: dict, out: list, lab: str):
     live, totals = m.get("live") or {}, m.get("totals") or {}
     hw, eng = m.get("hardware") or {}, m.get("engine") or {}
     reqs = m.get("requests") or []
+    cfg = m.get("config") or {}
 
     typed = set()
 
@@ -152,7 +153,31 @@ def strata(m: dict, out: list, lab: str):
            totals.get("succeeded", totals.get("requests", 0)))
     metric("requests_failed_total", "counter", "Requests that ended with an error (totals.failed).",
            totals.get("failed", 0))
+    for reason in ("stop", "length", "error", "cancel", "hold"):
+        metric("finish_reasons_total", "counter", f"Requests finished with {reason}.",
+               (totals.get("finish_reasons") or {}).get(reason, 0), f',reason="{reason}"')
+    for outcome in ("succeeded", "failed", "refused"):
+        metric("outcomes_total", "counter", f"Requests that ended as {outcome}.",
+               totals.get(outcome, 0), f',outcome="{outcome}"')
+    metric("expert_slots_resident", "gauge", "Expert slots resident (engine.expert_slots).",
+           eng.get("expert_slots") if eng.get("expert_slots") is not None else 0)
+    metric("expert_slots_total", "gauge", "Expert slots configured (engine.experts).",
+           eng.get("experts") if eng.get("experts") is not None else 0)
+    metric("vram_free_mib", "gauge", "Free VRAM, MiB (engine.vram_free_mib).", eng.get("vram_free_mib"))
+    metric("config_max_context", "gauge", "Configured context window (config.max_context).", cfg.get("max_context"))
+    metric("config_answer_room", "gauge", "1 when the answer-room budget is on (config.answer_room).",
+           int(cfg.get("answer_room") is True))
+    metric("config_reasoning_budget_tokens", "gauge", "Configured thinking budget (config.reasoning_budget_tokens).",
+           cfg.get("reasoning_budget_tokens"))
+    metric("config_entropy_stop_enabled", "gauge", "1 when reasoning_entropy_stop is on (config.reasoning_entropy_stop).",
+           int(cfg.get("reasoning_entropy_stop") is True))
     last = reqs[0] if reqs else {}
+    ent = last.get("entropy_stop") if isinstance(last, dict) else None
+    if isinstance(ent, dict):
+        metric("entropy_stop_last_h_bits", "gauge", "The last request's final entropy, bits (requests[0].entropy_stop.last).",
+               ent.get("last"))
+        metric("entropy_stop_last_mean_h_bits", "gauge", "The last request's mean entropy, bits (requests[0].entropy_stop.mean).",
+               ent.get("mean"))
     metric("last_hit_rate", "gauge", "The last request's expert cache hit rate (requests[0].hit_rate).",
            last.get("hit_rate"))
     metric("last_decode_tok_s", "gauge", "The last request's decode rate (requests[0].decode_tok_s).",
