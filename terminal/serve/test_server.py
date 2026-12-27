@@ -4026,7 +4026,7 @@ class LiveRate(unittest.TestCase):
                     live_samples.append((live["generated"], live["tok_s"], live["tok_s_mean"]))
                 time.sleep(0.01)
 
-        body = json.dumps({"model": "m", "max_tokens": self.TOKENS, "temperature": 0,
+        body = json.dumps({"model": "m", "max_tokens": self.TOKENS, "temperature": 0.7,
                            "messages": [{"role": "user", "content": "hi"}]}).encode()
         watcher = threading.Thread(target=poll, daemon=True)
         watcher.start()
@@ -5807,8 +5807,8 @@ class ThinkingBudget(unittest.TestCase):
         self.assertEqual(b["choices"][0]["message"]["reasoning_content"], ThinkingEngine.THOUGHT[:20])
 
     def test_a_reply_cut_while_thinking_is_named_in_the_log(self):
-        """#530: max tokens reached inside the thinking gives an empty answer; the server log says what helps."""
-        hint = "reached max tokens while still thinking"
+        """#530: max tokens reached inside the thinking gives an empty answer; the server log and response say why."""
+        hint = "while still inside reasoning"
         for extra, said in (({"max_tokens": 10}, True), ({}, False)):
             with self.subTest(extra=extra):
                 out = io.StringIO()
@@ -5818,7 +5818,11 @@ class ThinkingBudget(unittest.TestCase):
                 self.assertEqual(b["choices"][0]["finish_reason"], "length" if said else "stop")
                 self.assertEqual(hint in out.getvalue(), said, out.getvalue())
                 if said:
-                    self.assertIn("reasoning_budget_tokens", out.getvalue())
+                    self.assertIn("reasoning_entropy_stop", out.getvalue())
+                    self.assertEqual(
+                        (b.get("strata_reasoning_exhausted") or {}).get("reason"),
+                        "max_tokens_in_reasoning",
+                    )
 
     def test_a_bad_value_is_a_400(self):
         for bad in ("lots", 2.5, True, [1]):

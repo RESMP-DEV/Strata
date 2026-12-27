@@ -310,6 +310,7 @@ from serve.server_parts.http_api import (  # noqa: F401  (moved unchanged, file 
     apply_saved_tuning,
     arm_faulthandler,
     asks_greedy,
+    check_known_request_keys,
     check_request_sampling,
     clean_shared_defaults,
     default_model_name,
@@ -10616,6 +10617,7 @@ def make_handler(svc: Service):
                 tools = (tools or []) + extra or None
             if force and use_mcp:
                 raise ValueError("a forced tool_choice with MCP tools is not supported")
+            check_known_request_keys(req, "/v1/chat/completions")
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             svc.entropy_stop_for(req)                         # ... and so is a bad reasoning_entropy_stop
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences
@@ -10862,6 +10864,10 @@ def make_handler(svc: Service):
             if req.get("max_output_tokens") is None and "max_tokens" in svc.shared:   # the shared Chat settings
                 req = {**req, "max_output_tokens": svc.shared["max_tokens"]}
             try:
+                check_known_request_keys(req, "/v1/responses")
+            except ValueError as e:
+                raise ResponsesError(str(e), "request") from None
+            try:
                 svc.reasoning_budget(req)                    # a bad value is a 400 before anything is sent
                 svc.entropy_stop_for(req)
             except ValueError as e:
@@ -11009,6 +11015,7 @@ def make_handler(svc: Service):
                 tools = callable_tools = None
             force = svc.force_text(forced_call(req.get("tool_choice"), tools, callable_tools))   # "any" / {"type": "tool", "name": N}
             max_new = token_limit(req.get("max_tokens"), "max_tokens") or 0   # 0/-1: the rest of the context
+            check_known_request_keys(req, "/v1/messages")
             svc.reasoning_budget(req)                         # a bad value is a 400 before anything is sent
             svc.entropy_stop_for(req)                         # ... and so is a bad reasoning_entropy_stop
             stop_strings(req)                                 # ... and so is a bad stop / stop_sequences

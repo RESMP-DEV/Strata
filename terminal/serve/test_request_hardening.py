@@ -176,6 +176,31 @@ class Hardening(unittest.TestCase):
                 self.assertEqual(code, 400, (payload, out))
                 self.assertIn(hint, json.dumps(out))
 
+    def test_unknown_top_level_keys_return_descriptive_400(self):
+        code, out = self.post(
+            "/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8,
+             "reasoning_entropy": {"profile": "idea"}},
+        )
+        self.assertEqual(code, 400, out)
+        body = json.dumps(out)
+        self.assertIn("reasoning_entropy", body)
+        self.assertIn("reasoning_entropy_stop", body)
+        code, out = self.post(
+            "/v1/responses",
+            {"model": "m", "input": "hi", "store": False, "max_output_tokens": 8,
+             "max_reasoning_tokens": 256},
+        )
+        self.assertEqual(code, 400, out)
+        self.assertIn("max_reasoning_tokens", json.dumps(out))
+        code, out = self.post(
+            "/v1/messages",
+            {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8,
+             "bogus_thinking_knob": 128},
+        )
+        self.assertEqual(code, 400, out)
+        self.assertIn("bogus_thinking_knob", json.dumps(out))
+
     def test_llama_cpp_names_for_the_repetition_penalty(self):
         """#1819: repeat_penalty / repeat_last_n are repetition_penalty / penalty_last_n; the OpenAI-style name wins."""
         from serve.server import SAMPLING_ALIASES, check_request_sampling, sampling_defaults_from_config
