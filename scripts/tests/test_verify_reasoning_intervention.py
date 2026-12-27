@@ -81,3 +81,23 @@ def test_evaluate_probe_result_rejects_hold_finish_and_empty_content() -> None:
     assert row["passed"] is False
     assert any("empty assistant content" in e for e in row["errors"])
     assert any("finish_reason='hold'" in e for e in row["errors"])
+
+
+def test_zero_temperature_control_passes_on_http_400(monkeypatch) -> None:
+    import io
+    import urllib.error
+    from email.message import Message
+
+    def fake_urlopen(req, timeout=0):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            400,
+            "Bad Request",
+            hdrs=Message(),
+            fp=io.BytesIO(b'{"error":{"message":"temperature: must be > 0"}}'),
+        )
+
+    monkeypatch.setattr(MOD.urllib.request, "urlopen", fake_urlopen)
+    row = MOD.check_zero_temperature_rejected("http://127.0.0.1:18081", "default", 5.0)
+    assert row["passed"] is True
+    assert row["errors"] == []

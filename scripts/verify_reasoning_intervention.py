@@ -57,7 +57,7 @@ DEFAULT_EXAMPLE_PROMPTS: tuple[ExamplePrompt, ...] = (
             "are pinned, how many unpinned entries remain? Answer concisely."
         ),
         reasoning_entropy_stop={"profile": "standard"},
-        max_tokens=1024,
+        max_tokens=2048,
         expected_substring="192",
     ),
     ExamplePrompt(
@@ -167,6 +167,72 @@ def post_chat_completion(
     return body, (time.monotonic() - t0) * 1000.0
 
 
+def check_zero_temperature_rejected(
+    base_url: str,
+    model: str,
+    timeout_s: float,
+    api_key: str | None = None,
+) -> dict[str, Any]:
+    """Negative control: temperature=0 must be rejected with HTTP 400."""
+    url = base_url.rstrip("/") + "/v1/chat/completions"
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with ok."}],
+        "max_tokens": 32,
+        "temperature": 0,
+    }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            status = getattr(resp, "status", 200)
+            elapsed_ms = (time.monotonic() - t0) * 1000.0
+            return {
+                "name": "reject_zero_temperature",
+                "role": "zero_temperature_control",
+                "profile": None,
+                "passed": False,
+                "errors": [f"expected HTTP 400 for temperature=0, got HTTP {status}"],
+                "elapsed_ms": round(elapsed_ms, 1),
+            }
+    except urllib.error.HTTPError as exc:
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        detail = exc.read().decode("utf-8", errors="replace")
+        passed = exc.code == 400 and "temperature" in detail.lower()
+        errors = (
+            []
+            if passed
+            else [f"expected HTTP 400 mentioning temperature, got {exc.code}: {detail[:160]}"]
+        )
+        return {
+            "name": "reject_zero_temperature",
+            "role": "zero_temperature_control",
+            "profile": None,
+            "passed": passed,
+            "errors": errors,
+            "finish_reason": f"http_{exc.code}",
+            "content_chars": 0,
+            "reasoning_chars": 0,
+            "elapsed_ms": round(elapsed_ms, 1),
+        }
+    except (urllib.error.URLError, TimeoutError) as exc:
+        return {
+            "name": "reject_zero_temperature",
+            "role": "zero_temperature_control",
+            "profile": None,
+            "passed": False,
+            "errors": [f"request failed: {exc}"],
+        }
+
+
 def run_suite(
     *,
     base_url: str,
@@ -175,7 +241,9 @@ def run_suite(
     api_key: str | None = None,
     examples: tuple[ExamplePrompt, ...] = DEFAULT_EXAMPLE_PROMPTS,
 ) -> dict[str, Any]:
-    results: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] = [
+        check_zero_temperature_rejected(base_url, model, timeout_s, api_key=api_key)
+    ]
     for example in examples:
         try:
             body, elapsed_ms = post_chat_completion(

@@ -130,6 +130,25 @@ class Hardening(unittest.TestCase):
                                                        "max_tokens": 8, "temperature": "0.7", "top_k": "40"})
         self.assertEqual(code, 200, out)
 
+    def test_zero_and_negative_temperature_are_rejected(self):
+        from serve.server import check_request_sampling
+        for bad in (0, 0.0, "0", "0.0", -0.1, "-1"):
+            with self.subTest(temperature=bad), self.assertRaises(ValueError) as cm:
+                check_request_sampling({"temperature": bad})
+            self.assertIn("temperature", str(cm.exception))
+            self.assertIn("greedy", str(cm.exception))
+        code, out = self.post(
+            "/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, "temperature": 0},
+        )
+        self.assertEqual(code, 400, out)
+        self.assertIn("temperature", json.dumps(out))
+        code, out = self.post(
+            "/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8},
+        )
+        self.assertEqual(code, 200, out)
+
     def test_llama_cpp_names_for_the_repetition_penalty(self):
         """#1819: repeat_penalty / repeat_last_n are repetition_penalty / penalty_last_n; the OpenAI-style name wins."""
         from serve.server import SAMPLING_ALIASES, check_request_sampling, sampling_defaults_from_config
@@ -157,13 +176,15 @@ class Hardening(unittest.TestCase):
         self.assertEqual(code, 200, out)
 
     def test_in_type_values_and_nulls_still_answer(self):
-        chat = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, "temperature": 0, "top_k": 0,
+        chat = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8, "temperature": 0.7, "top_k": 0,
                 "seed": 7}
         code, out = self.post("/v1/chat/completions", chat)
         self.assertEqual(code, 200, out)
-        code, out = self.post("/v1/messages", {**chat, "temperature": -1, "top_k": 100, "presence_penalty": 0.5,
+        code, out = self.post("/v1/messages", {**chat, "temperature": 0.6, "top_k": 100, "presence_penalty": 0.5,
                                                "penalty_last_n": 64})
         self.assertEqual(code, 200, out)
+        code, out = self.post("/v1/messages", {**chat, "temperature": -1})
+        self.assertEqual(code, 400, out)
         code, out = self.post("/v1/responses", {"model": "m", "input": "hi", "store": False, "max_output_tokens": 8,
                                                 "temperature": None, "top_p": None, "seed": None})
         self.assertEqual(code, 200, out)

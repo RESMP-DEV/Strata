@@ -91,10 +91,10 @@ class ModelCardSampling(unittest.TestCase):
         self.assertIn("top_p=0.8", k)
         self.assertIn("penalty_present=1.5", k)
 
-    def test_request_wins_and_zero_is_greedy(self):
-        k = self.keys(temperature=0)
-        self.assertNotIn("temperature", k)
-        self.assertIn("top_k=20", k)
+    def test_request_wins_and_zero_is_rejected(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.keys(temperature=0)
+        self.assertEqual(cm.exception.code, 400)
         k = self.keys(temperature=0.3, top_p=0.5)
         self.assertIn("temperature=0.3", k)
         self.assertIn("top_p=0.5", k)
@@ -112,15 +112,11 @@ class ModelCardSampling(unittest.TestCase):
         self.assertNotIn("temperature", self.keys())     # a config that asks for greedy gets it
 
     def test_greedy_gets_no_card_penalty(self):
-        # temperature 0 asked for stays greedy: no card presence_penalty (it made the engine sample and kept Qwen3.6's
-        # MTP drafts off on every temperature-0 request); a penalty the request or config asks for still applies
-        k = self.keys(temperature=0, reasoning_effort="none")            # Flash-Next, not thinking: the card has 1.5
-        self.assertNotIn("temperature", k)
-        self.assertNotIn("penalty_present", k)
+        # HTTP requests with temperature=0 are rejected with 400; config/shared greedy defaults still omit card penalty
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.keys(temperature=0, reasoning_effort="none")
+        self.assertEqual(cm.exception.code, 400)
         self.svc.model_arch = "qwen35moe"                                # Qwen3.6: 1.5 in both thinking states
-        self.assertNotIn("penalty_present", self.keys(temperature=0))
-        self.assertNotIn("penalty_present", self.keys(temperature=0, reasoning_effort="none"))
-        self.assertIn("penalty_present=1.2", self.keys(temperature=0, presence_penalty=1.2))
         self.assertIn("penalty_present=1.5", self.keys(temperature=0.3))   # not greedy: the card as before
         self.svc.sampling_defaults = {"temperature": 0}                 # a config that asks for greedy
         self.assertNotIn("penalty_present", self.keys())
@@ -158,12 +154,12 @@ class ModelCardSampling(unittest.TestCase):
         self.assertIn("temperature=0.8", k)
         self.assertIn("top_p=0.9", k)
 
-    def test_mtp_explicit_zero_stays_greedy(self):
+    def test_mtp_explicit_zero_is_rejected(self):
         self.svc.model_arch = "qwen35moe"
         self.svc.has_mtp = True
-        k = self.keys(temperature=0)
-        self.assertNotIn("temperature", k)
-        self.assertNotIn("penalty_present", k)
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.keys(temperature=0)
+        self.assertEqual(cm.exception.code, 400)
 
     def test_flash_next_keeps_the_card_with_mtp(self):
         # #7070: Flash-Next (Qwen3.8, Gyro) verifies the drafts of sampled requests, so a request that names no sampling keeps the card's
