@@ -167,6 +167,7 @@ class DefaultsAndParsing(EntropyStopCase):
                           "entropy_threshold": 0.45, "lambda_max": 1.5})
         for profile, preset in ENT_STOP_PROFILES.items():
             got = entropy_stop_settings({"profile": profile})
+            assert got is not None
             self.assertEqual(got, {**ENT_STOP_DEFAULTS, **preset, "profile": profile})
             self.assertEqual(got["profile"], profile)
             self.assertEqual(got["tool_error"], False)
@@ -182,18 +183,20 @@ class DefaultsAndParsing(EntropyStopCase):
                 "wandering_bits": 4.0, "wandering_window": 30}
         got = entropy_stop_settings(want)
         self.assertEqual(got, {**ENT_STOP_DEFAULTS, **want})
-        self.assertEqual(entropy_stop_settings({"min_tokens": 20})["min_think_tokens"], 20)
-        self.assertEqual(entropy_stop_settings({"min_think_tokens": 20})["min_think_tokens"], 20)
+        def _req(val):
+            res = entropy_stop_settings(val)
+            assert res is not None
+            return res
+        self.assertEqual(_req({"min_tokens": 20})["min_think_tokens"], 20)
+        self.assertEqual(_req({"min_think_tokens": 20})["min_think_tokens"], 20)
+        self.assertEqual(_req({"repeat_threshold": 0.2})["loop_repeat_threshold"], 0.2)
+        self.assertEqual(_req({"loop_repeat_threshold": 0.2})["loop_repeat_threshold"], 0.2)
+        self.assertEqual(_req({"min_tokens": 20, "min_think_tokens": 20})["min_think_tokens"], 20)
         self.assertEqual(
-            entropy_stop_settings({"repeat_threshold": 0.2})["loop_repeat_threshold"], 0.2)
-        self.assertEqual(
-            entropy_stop_settings({"loop_repeat_threshold": 0.2})["loop_repeat_threshold"], 0.2)
-        self.assertEqual(
-            entropy_stop_settings(
-                {"min_tokens": 20, "min_think_tokens": 20})["min_think_tokens"], 20)
-        self.assertEqual(entropy_stop_settings(
-            {"repeat_threshold": 0.2, "loop_repeat_threshold": 0.2})["loop_repeat_threshold"], 0.2)
-        self.assertEqual(entropy_stop_settings({"tool_error": True})["tool_error"], True)
+            _req({"repeat_threshold": 0.2, "loop_repeat_threshold": 0.2})["loop_repeat_threshold"],
+            0.2,
+        )
+        self.assertEqual(_req({"tool_error": True})["tool_error"], True)
         bad = (("lambda_max", 0.0), ("lambda_max", -1.0), ("lambda_max", "2"),
                ("min_think_tokens", True), ("min_think_tokens", -1), ("min_think_tokens", 1.5),
                ("ramp_tokens", True), ("ramp_tokens", -1),
@@ -215,8 +218,10 @@ class DefaultsAndParsing(EntropyStopCase):
         got = self.svc.entropy_stop_for({"reasoning_entropy_stop": {"lambda_max": 2.5}})
         self.assertEqual(got, {**ENT_STOP_DEFAULTS, "lambda_max": 2.5})
         got = self.svc.entropy_stop_for({"reasoning_entropy_stop": {"min_tokens": 31}})
+        assert got is not None
         self.assertEqual(got["min_think_tokens"], 31)
         got = self.svc.entropy_stop_for({"reasoning_entropy_stop": {"repeat_threshold": 0.22}})
+        assert got is not None
         self.assertEqual(got["loop_repeat_threshold"], 0.22)
         with self.assertRaises(ValueError):
             self.svc.entropy_stop_for({"reasoning_entropy_stop": {"lambda_max": 0.0}})
@@ -225,11 +230,13 @@ class DefaultsAndParsing(EntropyStopCase):
         self.start()
         self.svc.reasoning_entropy_stop = {**ENT_STOP_DEFAULTS, "marker_token_ids": [7, 11]}
         got = self.svc.entropy_stop_for({"reasoning_entropy_stop": {"profile": "idea"}})
+        assert got is not None
         self.assertEqual(got["profile"], "idea")
         self.assertEqual(got["marker_token_ids"], [7, 11])
         got = self.svc.entropy_stop_for(
             {"reasoning_entropy_stop": {"profile": "word", "lambda_max": 1.25,
                                         "marker_token_ids": []}})
+        assert got is not None
         self.assertEqual(got["profile"], "word")
         self.assertEqual(got["lambda_max"], 1.25)
         self.assertEqual(got["marker_token_ids"], [])
@@ -245,8 +252,9 @@ class DefaultsAndParsing(EntropyStopCase):
             entropy_stop_settings({"profile": "idea", "mode": "word"})
         with self.assertRaises(ValueError):
             entropy_stop_settings({"mode": "unknown"})
-        self.assertEqual(
-            entropy_stop_settings({"profile": "idea", "mode": "idea"})["profile"], "idea")
+        got = entropy_stop_settings({"profile": "idea", "mode": "idea"})
+        assert got is not None
+        self.assertEqual(got["profile"], "idea")
 
 
 class WireAndHold(EntropyStopCase):

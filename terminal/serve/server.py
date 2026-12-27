@@ -6199,7 +6199,7 @@ class Service:
                 # A new profile starts at its own preset, not with another profile's numeric
                 # overrides; only the configured marker vocabulary carries across profiles.
                 markers = base.get("marker_token_ids", ENT_STOP_DEFAULTS["marker_token_ids"])
-                base = entropy_stop_settings({"profile": profile, "marker_token_ids": markers})
+                base = entropy_stop_settings({"profile": profile, "marker_token_ids": markers}) or {}
             merged = {**base, **value}
             for alias, canonical in (("min_tokens", "min_think_tokens"),
                                      ("repeat_threshold", "loop_repeat_threshold")):
