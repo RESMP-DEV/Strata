@@ -472,6 +472,34 @@ struct PrefillRoutingDump {
 
 }  // namespace
 
+// GEN ent_stop marker penalty: rebuild the request's effective bias from its
+// base every time the applied penalty changes, so no delta accumulates across
+// steps.  `set_bias` selects the solo verifier's whole-row bias or a batch
+// slot's row bias.
+template <class Verifier, class SetBias>
+bool ent_bias_push(Verifier& v, strata::core::EntropyStopState& st, std::string& e, SetBias set_bias) {
+    (void) v;   // the verifier is addressed by set_bias; the parameter keeps the call sites symmetric
+    if (!st.cfg.enabled || st.cfg.marker_token_ids.empty() ||
+        st.last_telemetry.penalty == st.pushed_penalty) return true;
+    // The client sent no logit_bias (or an empty one): the marker penalty still
+    // needs a whole-row base to subtract from, so a zero-filled one is made at
+    // the model's vocabulary size.  A vocabulary the request never set cannot
+    // be guessed, so that fails loudly instead of silently doing nothing.
+    if (st.base_bias.empty()) {
+        if (st.cfg.vocab_size <= 0) {
+            e = "the entropy-stop marker penalty has no vocabulary to bias";
+            return false;
+        }
+        st.base_bias.assign((size_t) st.cfg.vocab_size, 0.0f);
+    }
+    std::vector<float> effective = st.base_bias;
+    st.last_telemetry = strata::core::apply_thinking_intervention_to_bias(
+        st.cfg, st.last_telemetry.entropy_bits, st.cfg.vocab_size,
+        !st.finished_reasoning, st.tokens_in_reasoning, effective, st.tool_error);
+    st.pushed_penalty = st.last_telemetry.penalty;
+    return set_bias(effective, e);
+}
+
 // STRATA_DF2_TAP_DUMP=FILE (research, off by default): every prompt tap batch the DFlash2 context takes is appended to FILE as
 // int64 pos0, int64 rows, then rows x floats_per_row float32 (the tap rows [rows][taps][n_embd]), for the layer-major / chunk-major
 // equivalence test (DF-08).  Nothing runs without the variable.
@@ -25066,6 +25094,12 @@ int main(int argc, char** argv) {
                         float ent_h = 0.0f;
                         if (strata::core::verify_entropy_row_bits(&ver, first[t] + j, &ent_h)) ent_hit = sl.ent.observe(y, ent_h);
                     }
+                    if (sl.ent.cfg.enabled &&
+                        !ent_bias_push(ver, sl.ent, err,
+                            [&](const std::vector<float>& bias, std::string& le) { return ver.set_slot_logit_bias(b, bias, le); })) {
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
+                    }
                     const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
                     const char* fin = eos ? "stop" : sl.stop ? "cancel" : ent_hit ? "hold" : sl.produced >= sl.max_new ? "length"
                                     : strata::core::slot_hold_reached(sl.hold, sl.produced, sl.max_new) ? "hold"
@@ -26023,6 +26057,12 @@ int main(int argc, char** argv) {
                         float ent_h = 0.0f;
                         if (strata::core::verify_entropy_row_bits(&vk, blk.f + j, &ent_h)) ent_hit = sl.ent.observe(y, ent_h);
                     }
+                    if (sl.ent.cfg.enabled &&
+                        !ent_bias_push(vk, sl.ent, err,
+                            [&](const std::vector<float>& bias, std::string& le) { return vk.set_slot_logit_bias(blk.b, bias, le); })) {
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
+                    }
                     const char* fin = is_eos(y) ? "stop" : sl.stop ? "cancel" : ent_hit ? "hold" : sl.produced >= sl.max_new ? "length"
                                     : strata::core::slot_hold_reached(sl.hold, sl.produced, sl.max_new) ? "hold"
                                     : sl.p + 2 > o.max_context ? "length" : nullptr;
@@ -26210,6 +26250,12 @@ int main(int argc, char** argv) {
                     if (sl.ent.cfg.enabled) {
                         float ent_h = 0.0f;
                         if (strata::core::verify_entropy_row_bits(&vk, t, &ent_h)) ent_hit = sl.ent.observe(y, ent_h);
+                    }
+                    if (sl.ent.cfg.enabled &&
+                        !ent_bias_push(vk, sl.ent, err,
+                            [&](const std::vector<float>& bias, std::string& le) { return vk.set_slot_logit_bias(b, bias, le); })) {
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
                     }
                     const bool eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end();
                     const char* fin = eos ? "stop" : sl.stop ? "cancel" : ent_hit ? "hold" : sl.produced >= sl.max_new ? "length"
@@ -27530,6 +27576,7 @@ int main(int argc, char** argv) {
             // ent_min: converge; ent_wb / ent_ww: wander; ent_rep: the 8-gram loop floor.  Absent = the stop is off and
             // the request's wire lines are byte-identical.
             strata::core::EntropyStopConfig req_ent_cfg;
+            bool req_ent_terr_bad = false;   // ent_terr other than 0 / 1 rejects the request below
             // tuning keys (setup's calibration measures settings without restarting the engine): the PCIe share of
             // the missed experts and the draft-probability floor, for this request only
             double req_pcie_frac = o.pcie_frac, req_spec_min_p = o.spec_min_p;
@@ -27587,10 +27634,29 @@ int main(int argc, char** argv) {
                     }
                     else if (key == "ent_cb") req_ent_cfg.converge_bits = fv;
                     else if (key == "ent_cw") req_ent_cfg.converge_window = std::atoi(tok.c_str() + eq + 1);
-                    else if (key == "ent_min") req_ent_cfg.min_tokens = std::atoi(tok.c_str() + eq + 1);
+                    else if (key == "ent_min") req_ent_cfg.min_tokens = req_ent_cfg.min_think_tokens = std::atoi(tok.c_str() + eq + 1);
                     else if (key == "ent_wb") req_ent_cfg.wandering_bits = fv;
                     else if (key == "ent_ww") req_ent_cfg.wandering_window = std::atoi(tok.c_str() + eq + 1);
-                    else if (key == "ent_rep") req_ent_cfg.repeat_threshold = fv;
+                    else if (key == "ent_rep") req_ent_cfg.repeat_threshold = req_ent_cfg.loop_repeat_threshold = fv;
+                    else if (key == "ent_lambda") req_ent_cfg.lambda_max = fv;
+                    else if (key == "ent_ramp") req_ent_cfg.ramp_tokens = std::atoi(tok.c_str() + eq + 1);
+                    else if (key == "ent_eth") req_ent_cfg.entropy_threshold = fv;
+                    else if (key == "ent_gamma") req_ent_cfg.entropy_gamma = fv;
+                    else if (key == "ent_tback") req_ent_cfg.tool_error_backoff = fv;
+                    else if (key == "ent_terr") {
+                        const std::string v = tok.substr(eq + 1);
+                        if (v == "0") req_ent_cfg.tool_error = false;
+                        else if (v == "1") req_ent_cfg.tool_error = true;
+                        else req_ent_terr_bad = true;
+                    }
+                    else if (key == "ent_lngram") req_ent_cfg.loop_ngram = std::atoi(tok.c_str() + eq + 1);
+                    else if (key == "ent_markers") {
+                        if (!strata::core::parse_marker_token_ids(tok.c_str() + eq + 1, &req_ent_cfg.marker_token_ids)) {
+                            std::printf("ERR ent_markers: expected non-negative int32 ids, comma-separated\n");
+                            req_ent_cfg.marker_token_ids.clear();
+                            continue;
+                        }
+                    }
                     else if (key == "temperature") req_temperature = fv;
                     else if (key == "top_p") req_top_p = fv;
                     else if (key == "top_k") req_top_k = std::atoi(tok.c_str() + eq + 1);
@@ -27671,6 +27737,61 @@ int main(int argc, char** argv) {
             if (req_bias_present && !strata::core::parse_logit_bias(req_bias_text, (int) n_vocab, req_bias, bias_error)) {
                 std::printf("ERR logit_bias: %s\n", bias_error.c_str());
                 continue;
+            }
+            req_ent_cfg.vocab_size = (int32_t) n_vocab;   // the penalty normalizes by this model's vocabulary
+            // GEN ent_* numbers are validated, not clamped: an out-of-range or
+            // non-finite value is a rejected request, and a marker id outside
+            // the vocabulary could never be adjusted.
+            if (!std::isfinite(req_ent_cfg.lambda_max) || req_ent_cfg.lambda_max <= 0.0f) {
+                std::printf("ERR ent_lambda: expected a finite number > 0\n");
+                continue;
+            }
+            if (req_ent_cfg.min_tokens < 0 || req_ent_cfg.min_think_tokens < 0) {
+                std::printf("ERR ent_min: expected >= 0\n");
+                continue;
+            }
+            if (req_ent_cfg.ramp_tokens < 0) {
+                std::printf("ERR ent_ramp: expected >= 0\n");
+                continue;
+            }
+            if (!std::isfinite(req_ent_cfg.entropy_threshold) || req_ent_cfg.entropy_threshold < 0.0f ||
+                req_ent_cfg.entropy_threshold > 1.0f) {
+                std::printf("ERR ent_eth: expected a finite number in [0, 1]\n");
+                continue;
+            }
+            if (!std::isfinite(req_ent_cfg.entropy_gamma) || req_ent_cfg.entropy_gamma < 0.0f) {
+                std::printf("ERR ent_gamma: expected a finite number >= 0\n");
+                continue;
+            }
+            if (!std::isfinite(req_ent_cfg.tool_error_backoff) || req_ent_cfg.tool_error_backoff <= 0.0f ||
+                req_ent_cfg.tool_error_backoff > 1.0f) {
+                std::printf("ERR ent_tback: expected a finite number in (0, 1]\n");
+                continue;
+            }
+            if (req_ent_cfg.loop_ngram <= 0) {
+                std::printf("ERR ent_lngram: expected > 0\n");
+                continue;
+            }
+            if (!std::isfinite(req_ent_cfg.repeat_threshold) || req_ent_cfg.repeat_threshold < 0.0f ||
+                req_ent_cfg.repeat_threshold > 1.0f || !std::isfinite(req_ent_cfg.loop_repeat_threshold) ||
+                req_ent_cfg.loop_repeat_threshold < 0.0f || req_ent_cfg.loop_repeat_threshold > 1.0f) {
+                std::printf("ERR ent_rep: expected a finite number in [0, 1]\n");
+                continue;
+            }
+            if (req_ent_terr_bad) {
+                std::printf("ERR ent_terr: expected 0 or 1\n");
+                continue;
+            }
+            {
+                bool ent_marker_bad = false;
+                for (const int32_t id : req_ent_cfg.marker_token_ids)
+                    if (id < 0 || (int64_t) id >= n_vocab) {
+                        std::printf("ERR ent_markers: id %d is outside the vocabulary [0, %lld)\n",
+                                    id, (long long) n_vocab);
+                        ent_marker_bad = true;
+                        break;
+                    }
+                if (ent_marker_bad) continue;
             }
             if (linear_on && !(req_temperature <= 0.0f)) {
                 std::printf("ERR linear requires greedy decoding\n");
@@ -32783,6 +32904,7 @@ int main(int argc, char** argv) {
             auto cap_now = [&]() -> int64_t { return hold_on ? std::min<int64_t>(max_new, req_hold_n) : (int64_t) max_new; };
             // GEN ent_stop=1: the request's own state (the batch slots below make one of their own at admission)
             strata::core::EntropyStopState req_ent{req_ent_cfg};
+            req_ent.base_bias = req_bias;   // every marker delta is rebuilt from this, never accumulated
             const Clock::time_point d0 = Clock::now();
             // STRATA_DECODE_TIMING=1: where a request's decode time goes (one line per request)
             static const bool dec_timing = ::strata::program::RuntimeConfig::value("STRATA_DECODE_TIMING") != nullptr;
@@ -33448,6 +33570,12 @@ int main(int argc, char** argv) {
                         float ent_h = 0.0f;
                         if (req_ent.cfg.enabled && strata::core::verify_entropy_row_bits(&V1(A), i, &ent_h) &&
                             req_ent.observe((int32_t) outp[(size_t) i], ent_h)) ent_stop_now = true;   // a committed token only
+                        if (req_ent.cfg.enabled &&
+                            !ent_bias_push(V1(A), req_ent, err,
+                                [&](const std::vector<float>& b, std::string& e) { return V1(A).set_logit_bias(b, e); })) {
+                            std::printf("ERR %s\n", err.c_str());
+                            return 1;
+                        }
                         if (dump_on) dump_ids.push_back(outp[(size_t) i]);
                         if (req_logprobs >= 0) emit_lp_line(V1(A), i, outp[(size_t) i]);
                         strata::core::progress_beat();
@@ -35490,6 +35618,12 @@ int main(int argc, char** argv) {
                         float ent_h = 0.0f;
                         if (strata::core::verify_entropy_row_bits(&ver, i, &ent_h) &&
                             req_ent.observe((int32_t) outv[(size_t) i], ent_h)) ent_hit = true;
+                    }
+                    if (req_ent.cfg.enabled &&
+                        !ent_bias_push(ver, req_ent, err,
+                            [&](const std::vector<float>& b, std::string& e) { return ver.set_logit_bias(b, e); })) {
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
                     }
                     if (dump_on) dump_ids.push_back(outv[(size_t) i]);
                     if (req_logprobs >= 0) emit_lp_line(ver, i, outv[(size_t) i]);

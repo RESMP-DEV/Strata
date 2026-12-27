@@ -1658,7 +1658,7 @@ class StrataEngine:
             if key == "ent_reason":                       # Shannon-entropy early stop: why the engine said "hold"
                 if value in ("none", "loop", "converged", "wandering"):
                     _ent("reason", value)
-            elif key in ("ent_tokens", "ent_mean", "ent_last", "ent_rep"):
+            elif key in ("ent_tokens", "ent_mean", "ent_last", "ent_rep", "ent_penalty"):
                 got = entropy_telemetry_value(key, value)
                 if got is not None:
                     _ent(got[0], got[1])
@@ -1915,12 +1915,21 @@ class StrataEngine:
         if not split and isinstance(ent, dict):
             close = ent.get("close_token_id")
             keys += f" ent_stop=1:{close}" if isinstance(close, int) and not isinstance(close, bool) and close >= 0 else " ent_stop=1"
+            keys += f" ent_lambda={float(ent['lambda_max'])!r}"
+            keys += f" ent_min={int(ent['min_think_tokens'])}"
+            keys += f" ent_ramp={int(ent['ramp_tokens'])}"
+            keys += f" ent_eth={float(ent['entropy_threshold'])!r}"
+            keys += f" ent_gamma={float(ent['entropy_gamma'])!r}"
+            keys += f" ent_tback={float(ent['tool_error_backoff'])!r}"
+            keys += f" ent_lngram={int(ent['loop_ngram'])}"
+            keys += f" ent_rep={float(ent['loop_repeat_threshold'])!r}"
+            keys += f" ent_terr={1 if ent.get('tool_error') is True else 0}"
+            if ent.get("marker_token_ids"):
+                keys += " ent_markers=" + ",".join(str(int(token)) for token in ent["marker_token_ids"])
             keys += f" ent_cb={float(ent['converge_bits'])!r}"
             keys += f" ent_cw={int(ent['converge_window'])}"
-            keys += f" ent_min={int(ent['min_tokens'])}"
             keys += f" ent_wb={float(ent['wandering_bits'])!r}"
             keys += f" ent_ww={int(ent['wandering_window'])}"
-            keys += f" ent_rep={float(ent['repeat_threshold'])!r}"
         # Hy4-Flash (serve/hy4_kind.py): its pictures are files the engine reads and encodes itself, one `image=<path>` key each, in prompt order (spaces and % in a path as %20 and %25)
         for p in sampling.get("strata_hy4_images") or []:
             keys += " image=" + hy4_kind.encode_path(p)
@@ -2170,7 +2179,7 @@ class StrataEngine:
                 if key == "ent_reason":                      # Shannon-entropy early stop, as on DONE
                     if value in ("none", "loop", "converged", "wandering"):
                         self.last = {**self.last, "entropy_stop": {**((self.last or {}).get("entropy_stop") or {}), "reason": value}}
-                elif key in ("ent_tokens", "ent_mean", "ent_last", "ent_rep"):
+                elif key in ("ent_tokens", "ent_mean", "ent_last", "ent_rep", "ent_penalty"):
                     got = entropy_telemetry_value(key, value)
                     if got is not None:
                         self.last = {**self.last, "entropy_stop": {**((self.last or {}).get("entropy_stop") or {}), got[0]: got[1]}}
@@ -5440,8 +5449,32 @@ INKLING_ANSWER_OPENER = "<|message_model|><|content_text|>"     # what opens the
 # reasoning with finish reason "hold" when it converges, wanders, or repeats.  The settings below are the wire
 # contract's defaults; the run config's object or a request's object of the same name overrides each field.
 ENT_STOP_KEY = "_strata_entropy_stop"            # the sampling key the server hands its own GEN keys under (never a client's)
-ENT_STOP_DEFAULTS = {"converge_bits": 0.50, "converge_window": 4, "min_tokens": 12,
-                     "wandering_bits": 3.50, "wandering_window": 20, "repeat_threshold": 0.15}
+ENT_STOP_DEFAULTS = {
+    "profile": "standard",
+    "lambda_max": 2.0,
+    "min_think_tokens": 128,
+    "ramp_tokens": 128,
+    "entropy_threshold": 0.35,
+    "entropy_gamma": 1.0,
+    "tool_error_backoff": 0.5,
+    "loop_ngram": 8,
+    "loop_repeat_threshold": 0.15,
+    "tool_error": False,
+    "marker_token_ids": [],
+    # legacy engine hold-stop windows stay off (0) by default so mathematical logit intervention runs in-band
+    "converge_bits": 0.50,
+    "converge_window": 0,
+    "wandering_bits": 3.50,
+    "wandering_window": 0,
+    "repeat_threshold": 0.15,
+}
+ENT_STOP_PROFILES = {
+    "standard": {},
+    "idea": {"min_think_tokens": 64, "ramp_tokens": 64,
+             "entropy_threshold": 0.30, "lambda_max": 2.5},
+    "word": {"min_think_tokens": 256, "ramp_tokens": 256,
+             "entropy_threshold": 0.45, "lambda_max": 1.5},
+}
 ENT_STOP_REASONS = ("converged", "loop", "wandering")
 
 
@@ -5455,9 +5488,22 @@ def entropy_stop_settings(value) -> dict | None:
     if not isinstance(value, dict):
         raise ValueError("reasoning_entropy_stop: true, false or an object")  # noqa: TRY004, RUF100
     out = dict(ENT_STOP_DEFAULTS)
+    profile = value.get("profile", value.get("mode", out["profile"]))
+    if not isinstance(profile, str) or profile not in ENT_STOP_PROFILES:
+        raise ValueError(f"reasoning_entropy_stop.profile: one of {', '.join(ENT_STOP_PROFILES)}")
+    if "profile" in value and "mode" in value and value["profile"] != value["mode"]:
+        raise ValueError("reasoning_entropy_stop.profile and mode disagree")
+    out.update(ENT_STOP_PROFILES[profile])
+    for alias, canonical in (("min_tokens", "min_think_tokens"),
+                             ("repeat_threshold", "loop_repeat_threshold")):
+        if alias in value and canonical in value and value[alias] != value[canonical]:
+            raise ValueError(f"reasoning_entropy_stop.{alias} and {canonical} disagree")
     enabled = True
     for key, val in value.items():
+        if key in ("profile", "mode"):
+            continue
         number = isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+        whole = isinstance(val, int) and not isinstance(val, bool)
         if key == "enabled":
             if not isinstance(val, bool):
                 raise ValueError("reasoning_entropy_stop.enabled: true or false")
@@ -5467,23 +5513,59 @@ def entropy_stop_settings(value) -> dict | None:
                 raise ValueError("reasoning_entropy_stop.converge_bits: a number 0..16 (bits per token)")
             out[key] = float(val)
         elif key in ("converge_window", "wandering_window"):
-            if isinstance(val, bool) or not isinstance(val, int) or val < 1 or val > 4096:
-                raise ValueError(f"reasoning_entropy_stop.{key}: a whole number 1..4096 tokens")
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0 or val > 4096:
+                raise ValueError(f"reasoning_entropy_stop.{key}: a whole number 0..4096 tokens")
             out[key] = int(val)
-        elif key == "min_tokens":
+        elif key in ("min_tokens", "min_think_tokens"):
             if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-                raise ValueError("reasoning_entropy_stop.min_tokens: a whole number of tokens (0: none)")
-            out[key] = int(val)
+                raise ValueError("reasoning_entropy_stop.min_think_tokens: a whole number of tokens (0: none)")
+            out["min_think_tokens"] = int(val)
         elif key == "wandering_bits":
             if not number or not 0.0 <= float(val) <= 16.0:
                 raise ValueError("reasoning_entropy_stop.wandering_bits: a number 0..16 (bits per token)")
             out[key] = float(val)
-        elif key == "repeat_threshold":
+        elif key in ("repeat_threshold", "loop_repeat_threshold"):
             if not number or not 0.0 <= float(val) <= 1.0:
-                raise ValueError("reasoning_entropy_stop.repeat_threshold: a number 0..1")
+                raise ValueError("reasoning_entropy_stop.loop_repeat_threshold: a number 0..1")
+            out["loop_repeat_threshold"] = float(val)
+        elif key == "lambda_max":
+            if not number or float(val) <= 0.0:
+                raise ValueError("reasoning_entropy_stop.lambda_max: a finite number greater than zero")
             out[key] = float(val)
+        elif key == "ramp_tokens":
+            if not whole or val < 0:
+                raise ValueError("reasoning_entropy_stop.ramp_tokens: a whole number of tokens (0: none)")
+            out[key] = int(val)
+        elif key == "entropy_threshold":
+            if not number or not 0.0 <= float(val) <= 1.0:
+                raise ValueError("reasoning_entropy_stop.entropy_threshold: a number 0..1")
+            out[key] = float(val)
+        elif key == "entropy_gamma":
+            if not number or float(val) < 0.0:
+                raise ValueError("reasoning_entropy_stop.entropy_gamma: a finite number 0 or greater")
+            out[key] = float(val)
+        elif key == "tool_error_backoff":
+            if not number or not 0.0 < float(val) <= 1.0:
+                raise ValueError("reasoning_entropy_stop.tool_error_backoff: a number greater than zero and at most 1")
+            out[key] = float(val)
+        elif key == "tool_error":
+            if not isinstance(val, bool):
+                raise ValueError("reasoning_entropy_stop.tool_error: true or false")
+            out[key] = val
+        elif key == "loop_ngram":
+            if not whole or val < 1:
+                raise ValueError("reasoning_entropy_stop.loop_ngram: a whole number greater than zero")
+            out[key] = int(val)
+        elif key == "marker_token_ids":
+            # [] leaves marker detection off, so a server can start before its tokenizer's vocabulary is known;
+            # the engine bounds-checks every id it receives against n_vocab.
+            if not isinstance(val, list) or any(isinstance(token, bool) or not isinstance(token, int) or token < 0
+                                                for token in val):
+                raise ValueError("reasoning_entropy_stop.marker_token_ids: a list of whole token ids 0 or greater")
+            out[key] = list(val)
         else:
             raise ValueError(f"reasoning_entropy_stop: unknown key {key!r}")
+    out["profile"] = profile
     return out if enabled else None
 
 
@@ -5497,7 +5579,8 @@ def entropy_telemetry_value(key: str, value: str) -> tuple[str, int | float] | N
     if isinstance(parsed, float) and not math.isfinite(parsed):
         return None
     return {"ent_tokens": ("tokens", parsed), "ent_mean": ("mean", parsed),
-            "ent_last": ("last", parsed), "ent_rep": ("repeat", parsed)}[key]
+            "ent_last": ("last", parsed), "ent_rep": ("repeat", parsed),
+            "ent_penalty": ("penalty", parsed)}[key]
 
 
 def entropy_stop_telemetry(value) -> dict | None:
@@ -6111,7 +6194,18 @@ class Service:
             return self.reasoning_entropy_stop
         if isinstance(value, dict):
             base = dict(self.reasoning_entropy_stop or {})
-            return entropy_stop_settings({**base, **value})
+            profile = value.get("profile", value.get("mode"))
+            if profile is not None and profile != base.get("profile", "standard"):
+                # A new profile starts at its own preset, not with another profile's numeric
+                # overrides; only the configured marker vocabulary carries across profiles.
+                markers = base.get("marker_token_ids", ENT_STOP_DEFAULTS["marker_token_ids"])
+                base = entropy_stop_settings({"profile": profile, "marker_token_ids": markers})
+            merged = {**base, **value}
+            for alias, canonical in (("min_tokens", "min_think_tokens"),
+                                     ("repeat_threshold", "loop_repeat_threshold")):
+                if alias in value and canonical not in value:
+                    merged.pop(canonical, None)   # the base's canonical field is not a caller conflict
+            return entropy_stop_settings(merged)
         if value is True and self.reasoning_entropy_stop:
             return dict(self.reasoning_entropy_stop)         # an on override inherits the configured thresholds
         return entropy_stop_settings(value)
@@ -7871,7 +7965,6 @@ class Service:
         recovery_count, reasoning_text, repeat_coverage = 0, "", 0.0
         looped, next_loop_check = False, LOOP_CHECK_EVERY       # #728: reasoning that repeats whole passages
         loop_wrap = False       # a loop closed like the budget (no effort sentence to swap)
-        ent_wrap = False        # Shannon-entropy stop closed the reasoning (do not re-arm on answer pass)
         raw_ids = []                                    # every generated id (STRATA_DEBUG: dump raw model text)
         admission_rejected = False                      # #3040: the engine's batch slots refused it before it read anything
         emb, self.embeddings.path = getattr(self.embeddings, "path", None), None   # this run's to delete now
@@ -8316,18 +8409,6 @@ class Service:
                             # tokens, a tag held back) or the reasoning count is short: on from the live session
                             prompt = prompt + seg
                             continue
-                        if (ent_stop and not (wrap or opens) and not cancel.is_set() and finish != "stop"
-                                and not repeated and not looped and n < max_new
-                                and len(segments) > segments_before
-                                and segments[-1].get("finish") == "hold"
-                                and (parser.state == "reasoning" or getattr(parser, "reasoning_now", False))):
-                            # the Shannon-entropy early stop fired (the engine ends the reasoning with "hold"): close it the
-                            # way the budget does, with no token-count budget of its own, and let the model answer
-                            print(f"[strata] the reasoning's entropy stopped it at {thinking_n} tokens "
-                                  "(reasoning_entropy_stop): wrapping up the thinking", flush=True)
-                            ent_stop = None
-                            ent_wrap = True
-                            wrap = True
                         if (hold.armed and not hold.calls and finish == "stop" and not (wrap or opens)
                                 and not cancel.is_set() and not repeated and not looped
                                 and parser.state != "reasoning" and not getattr(parser, "reasoning_now", False)
@@ -8451,8 +8532,6 @@ class Service:
                             print(f"[strata] repeated reasoning detected at {n} tokens (coverage={repeat_coverage:.3f}) "
                                   "and no effort sentence to swap: wrapping up the thinking (reasoning_loop_recovery)",
                                   flush=True)
-                        elif wrap and ent_wrap:
-                            ent_wrap = False
                         elif wrap:
                             print(f"[strata] thinking budget reached ({reached} tokens): wrapping up the thinking"
                                   + (" (a thinking turn the model opened again: the answer is opened too)" if opener else "")
